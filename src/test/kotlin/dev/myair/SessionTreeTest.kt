@@ -40,24 +40,44 @@ class SessionTreeTest {
     fun `a dropped folder goes before the folder it lands in front of, last above sessions, or last inside a folder`() {
         val root = foldersTree(structure, sessions, "")
         val shop = TreePath(arrayOf(root, root.getChildAt(0)))
-        fun drop(id: String, path: TreePath, childIndex: Int) = dropChange(structure, listOf(structure.find(id)!!), path, childIndex)?.invoke(structure)
-        assertEquals(listOf("experiments", "shop"), drop("shop", TreePath(root), 2)!!.children(null).map { it.name })
-        assertEquals(listOf("experiments", "shop"), drop("empty", TreePath(root), 0)!!.children(null).map { it.name })
-        assertEquals(listOf("fixes", "experiments"), drop("empty", shop, -1)!!.children("shop").map { it.name })
-        assertEquals(listOf("shop", "fixes", "experiments"), drop("fix", TreePath(root), 1)!!.children(null).map { it.name })
+        fun drop(id: String, path: TreePath, childIndex: Int) = dropChange(structure, listOf(structure.find(id)!!), path, childIndex)
+        fun names(drop: Drop?, parentId: String?) = drop!!.change(structure).children(parentId).map { it.name }
+        assertEquals(listOf("experiments", "shop"), names(drop("shop", TreePath(root), 2), null))
+        assertEquals(listOf("experiments", "shop"), names(drop("empty", TreePath(root), 0), null))
+        assertEquals(listOf("fixes", "experiments"), names(drop("empty", shop, -1), "shop"))
+        assertEquals(listOf("shop", "fixes", "experiments"), names(drop("fix", TreePath(root), 1), null))
         assertNull(drop("shop", shop, -1))
         assertNull(dropChange(structure.createFolder(null, "f2", "fixes"), listOf(structure.find("fix")!!), TreePath(root), 0))
         assertNull(dropChange(structure.createFolder(null, "f2", "Fixes"), listOf(Folder("f2", "Fixes")), shop, -1))
     }
 
     @Test
-    fun `dropped sessions are filed in the folder they land on, unassigned under sessions, refused between top-level rows`() {
+    fun `a folder drop shows where the folder lands, not where the pointer is`() {
+        val root = foldersTree(structure, sessions, "")
+        val shop = TreePath(arrayOf(root, root.getChildAt(0)))
+        fun drop(path: TreePath, childIndex: Int) = dropChange(structure, listOf(structure.find("empty")!!), path, childIndex)!!
+        fun shown(path: TreePath, childIndex: Int) = drop(path, childIndex).let { it.path to it.childIndex }
+        // Below `sessions` at the end of the tree: the folder goes last above `sessions`, so the line is there too.
+        assertEquals(TreePath(root) to 2, shown(TreePath(root), 3))
+        assertEquals(listOf("shop", "experiments"), drop(TreePath(root), 3).change(structure).children(null).map { it.name })
+        assertEquals(TreePath(root) to 0, shown(TreePath(root), 0))
+        // Between shop's sessions: the folder goes after shop's last subfolder.
+        assertEquals(shop to 1, shown(shop, 2))
+        assertEquals(shop to -1, shown(shop, -1))
+    }
+
+    @Test
+    fun `dropped sessions are filed in the folder they land on, shown as that folder, refused between top-level rows`() {
         val root = foldersTree(structure, sessions, "")
         val dragged = listOf(sessions[1], sessions[2])
-        val onShop = dropChange(structure, dragged, TreePath(arrayOf(root, root.getChildAt(0))), -1)!!.invoke(structure)
-        assertEquals(listOf("shop", "shop"), dragged.map { onShop.folderOf(it.id) })
-        val onSessions = dropChange(structure, dragged, TreePath(arrayOf(root, root.getChildAt(2))), 0)!!.invoke(structure)
-        assertEquals(listOf(null, null), dragged.map { onSessions.folderOf(it.id) })
+        val shop = TreePath(arrayOf(root, root.getChildAt(0)))
+        val onSession = dropChange(structure, dragged, shop.pathByAddingChild(root.getChildAt(0).getChildAt(1)), -1)!!
+        assertEquals(listOf("shop", "shop"), dragged.map { onSession.change(structure).folderOf(it.id) })
+        assertEquals(shop to -1, onSession.path to onSession.childIndex)
+        val unfiled = TreePath(arrayOf(root, root.getChildAt(2)))
+        val underSessions = dropChange(structure, dragged, unfiled.pathByAddingChild(root.getChildAt(2).getChildAt(0)), 0)!!
+        assertEquals(listOf(null, null), dragged.map { underSessions.change(structure).folderOf(it.id) })
+        assertEquals(unfiled to -1, underSessions.path to underSessions.childIndex)
         assertNull(dropChange(structure, dragged, TreePath(root), 1))
     }
 
