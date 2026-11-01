@@ -85,8 +85,21 @@ class PlanTest {
         assertEquals("shop", filed.placeOf(session("s1", "/x", "T2")))
         assertEquals("other", filed.placeOf(session("s1", "/x", "T99")))
         assertEquals("shop", filed.placeOf(session("s2", "/shop-front/wt")))
-        assertEquals("shop", filed.planFolderOf(Path.of("/shop-front"))?.id)
-        assertNull(filed.planFolderOf(Path.of("/elsewhere")))
+        assertEquals(listOf("shop"), filed.planFoldersOf(Path.of("/shop-front")).map { it.id })
+        assertEquals(listOf("shop"), filed.bind("sub", Path.of("/shop/sub").toString()).planFoldersOf(Path.of("/shop/sub")).map { it.id })
+        assertEquals(emptyList(), filed.planFoldersOf(Path.of("/elsewhere")))
+    }
+
+    @Test
+    fun `a directory has every plan folder inside its bound folder, in tree order`() {
+        val air = SessionFolders()
+            .createFolder(null, "air", "air", dirs = listOf(Path.of("/air").toString()))
+            .createFolder("air", "a", "a", plan = Plan(null, emptyList()))
+            .createFolder("air", "fixes", "fixes")
+            .createFolder("fixes", "b", "b", plan = Plan(null, emptyList()))
+            .createFolder(null, "c", "c", plan = Plan(null, emptyList()))
+        assertEquals(listOf("a", "b"), air.planFoldersOf(Path.of("/air/.claude/worktrees/x")).map { it.id })
+        assertEquals(emptyList(), air.unbind(Path.of("/air").toString()).planFoldersOf(Path.of("/air")))
     }
 
     @Test
