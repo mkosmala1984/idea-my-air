@@ -56,7 +56,7 @@ class FolderQueriesTest {
 
     @Test
     fun `a session in its bound project's folder counts as filed there`() {
-        val bound = structure.createFolder("shop", "tf", "store", project = Path.of("/store").toString())
+        val bound = structure.createFolder("shop", "tf", "store", dirs = listOf(Path.of("/store").toString()))
         fun ids(folder: String? = null, unfiled: Boolean? = null) =
             findSessions(sessions, bound, now, null, null, null, folder, unfiled, null, null).sessions.map { it.id }
         assertEquals(listOf("tf"), ids(folder = "shop/store"))
@@ -65,7 +65,7 @@ class FolderQueriesTest {
         val page = findSessions(sessions, bound, now, null, null, "store", null, null, null, null)
         assertEquals("shop/store", JsonParser.parseString(page.toJson(bound, zone)).asJsonObject.getAsJsonArray("sessions")[0].asJsonObject["folder"].asString)
         val folder = JsonParser.parseString(bound.treeJson()).asJsonArray[0].asJsonObject.getAsJsonArray("folders")[1].asJsonObject
-        assertEquals(Path.of("/store").toString(), folder["project"].asString)
+        assertEquals(Path.of("/store").toString(), folder["dirs"].asJsonArray.single().asString)
     }
 
     @Test
