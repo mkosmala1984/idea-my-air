@@ -398,14 +398,18 @@ class ClaudeSessionScannerTest {
     }
 
     @Test
-    fun `filter matches every word against title or project path, ignoring case`() {
-        val s = ClaudeSession("s1", Path.of("E:\\dev\\projects\\shop-cloud"), "Rebase na branch release", Instant.EPOCH, emptyList(), emptyList())
-        assertTrue(s.matches(""))
-        assertTrue(s.matches("REBASE"))
-        assertTrue(s.matches("shop-cloud"))
-        assertTrue(s.matches("rebase  shop"))
-        assertFalse(s.matches("rebase store"))
-        assertFalse(s.matches("merge"))
+    fun `filter matches every word against title, project path, start branch or current branch, ignoring case`() {
+        val s = ClaudeSession("s1", Path.of("E:\\dev\\projects\\shop-cloud"), "Rebase na branch release", Instant.EPOCH, emptyList(), emptyList(), startBranch = "feature/ABC-12-export")
+        assertTrue(s.matches("", null))
+        assertTrue(s.matches("REBASE", null))
+        assertTrue(s.matches("shop-cloud", null))
+        assertTrue(s.matches("rebase  shop", null))
+        assertFalse(s.matches("rebase store", null))
+        assertFalse(s.matches("merge", null))
+        assertTrue(s.matches("abc-12", null))
+        assertFalse(s.matches("hotfix", null))
+        assertTrue(s.matches("HOTFIX", "worktree-hotfix-2026"))
+        assertTrue(s.matches("export hotfix", "worktree-hotfix-2026"))
     }
 
     @Test
