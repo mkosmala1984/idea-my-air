@@ -28,7 +28,7 @@ The My Air tools offered to agents through the IDE's MCP server. They cover find
   - `my_air_canvas_patch(folder, frame, patch, expect, snapshot)`
   - `my_air_canvas_get(folder, frame)`
   - `my_air_canvas_apply(folder, changes)`
-  - `my_air_canvas_language()`
+  - `my_air_canvas_language(components?)`
 - `CanvasJson.kt`: `resolveCanvasFolder(structure, canvases, folder)`, `data class CanvasCheck(validated, ok, errors, unresolved, orphaned, note, boards)` with `CanvasCheck.of(validated)`, `CanvasCheck.unchecked(note)` and the notes `NO_PAGE`, `TIMEOUT`, `CLOSED`, `INVALID`, `WARNINGS`; `data class CanvasSnapshot(file, note)` with the notes `NOT_SHOWN`, `HIDDEN`, `NOT_RENDERED`, `FAILED`; `canvasShowJson(folderId, path, frame, check, merge, snapshot)`, `canvasGetJson(folderId, path, canvas, frameId)`.
 - `SessionSearch.kt`:
   - `data class SessionPage(total, offset, sessions, snippets)`

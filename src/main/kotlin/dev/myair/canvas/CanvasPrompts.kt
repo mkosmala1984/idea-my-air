@@ -42,8 +42,9 @@ fun canvasRules(): String = """
       PNG of the frame as the canvas tab shows it; Read it to see what the user sees, and fix what looks wrong.
     - my_air_canvas_get(folder, frame?) lists the frames and gives the newest frame's document and its form state, and the named
       frame's too: get an older frame this way before you patch it. my_air_canvas_apply(folder, changes)
-      removes frames, retitles them or clears the canvas. my_air_canvas_language() returns these rules and the OpenUI reference again.
-    - The OpenUI reference below describes the language of the openui argument only. Your replies in the terminal stay ordinary text;
+      removes frames, retitles them or clears the canvas. my_air_canvas_language() returns these rules and the OpenUI reference again;
+      my_air_canvas_language(components) only the parts for the components named, such as "Table, BarChart".
+    - The OpenUI reference describes the language of the openui argument only. Your replies in the terminal stay ordinary text;
       write OpenUI only inside my_air_canvas_show, never in a reply.
     - Write the whole document in one call; frames do not stream. Keep it focused: one frame answers one request.
     - Query() and Mutation() and tool calls from the canvas are not available: put the data into the document itself.
@@ -57,21 +58,24 @@ const val CANVAS_MANAGER_FIRST_MESSAGE =
     "Read the canvas with my_air_canvas_get. Then tell me in one line that the canvas is ready, and wait for my request."
 
 /**
- * What `my_air_canvas_set_manager` sends the session it makes the manager of the canvas of folder [folderId], named [name]:
- * a session already running keeps its system prompt until its process starts again, so this says what
- * [canvasManagerPrompt] would and points to the rules.
+ * What `my_air_canvas_set_manager` and Add Canvas... send the session they make the manager of [canvas], of folder
+ * [folderId] and named [name]: a session already running keeps its system prompt until its process starts again, so
+ * this carries [canvasManagerPrompt] but the OpenUI reference, which `my_air_canvas_language` gives.
  */
-fun canvasHandoverMessage(folderId: String, name: String): String =
-    "This session now manages the My Air canvas \"$name\" (folder $folderId), shown in its tab beside this terminal. Before you " +
-        "show a frame, read my_air_canvas_language and follow it; pass folder '$folderId' to the canvas tools. A message that starts " +
-        "with [canvas <folder> · <frame>] is a click on frame <frame> of the canvas, not typed by the user. Tell me in one line " +
-        "that the canvas is ready."
+fun canvasHandoverMessage(folderId: String, name: String, canvas: Canvas): String =
+    "This session now manages the My Air canvas \"$name\", shown in its tab beside this terminal. What follows is the canvas " +
+        "manager's brief. The OpenUI Lang reference is in your system prompt only when your process started as this canvas's " +
+        "manager; otherwise read it with my_air_canvas_language before you show your first frame (components narrows it to the " +
+        "components you will use).\n\n" + managerBrief(folderId, canvas) + "\n\nTell me in one line that the canvas is ready."
 
 /**
  * The canvas manager's system prompt (`--append-system-prompt-file`, so it may span lines): the canvas it manages, named
  * by id, which a rename keeps, how clicks from the canvas arrive, then [canvasRules] and the OpenUI reference.
  */
-fun canvasManagerPrompt(folderId: String, canvas: Canvas): String = """
+fun canvasManagerPrompt(folderId: String, canvas: Canvas): String = withReference(managerBrief(folderId, canvas), openUiPrompt)
+
+/** [canvasManagerPrompt] without the OpenUI reference. */
+private fun managerBrief(folderId: String, canvas: Canvas): String = """
     |You manage My Air canvas folder $folderId. Pass folder '$folderId' to my_air_canvas_show, my_air_canvas_patch, my_air_canvas_get and my_air_canvas_apply.
     |It holds ${canvas.frames.size} frames now${canvas.newest?.let { ", the newest ${it.id}" } ?: ""}; my_air_canvas_get gives the current ones.
     |Answer the user in the terminal and show results worth looking at on the canvas with my_air_canvas_show;
@@ -84,10 +88,48 @@ fun canvasManagerPrompt(folderId: String, canvas: Canvas): String = """
     |not you; read that frame with my_air_canvas_get before acting on it.
     |
     |${canvasRules().replace("\n", "\n|")}
-    |
-    |# OpenUI Lang reference
-    |
-""".trimMargin() + "\n" + openUiPrompt
+""".trimMargin()
 
-/** What `my_air_canvas_language` returns: [canvasRules], then the OpenUI reference. */
-fun canvasLanguage(): String = canvasRules() + "\n\n# OpenUI Lang reference\n\n" + openUiPrompt
+private fun withReference(text: String, reference: String) = "$text\n\n# OpenUI Lang reference\n\n$reference"
+
+/**
+ * What `my_air_canvas_language` returns: [canvasRules], then the OpenUI reference, whole when [components] is null,
+ * else as [openUiReference] cuts it.
+ */
+fun canvasLanguage(components: Set<String>? = null): String = withReference(canvasRules(), components?.let(::openUiReference) ?: openUiPrompt)
+
+/** [openUiPrompt] cut before every `## ` and `### ` heading: the text before the first, then each heading with its text. */
+private val openUiBlocks: List<String> by lazy {
+    val blocks = mutableListOf(StringBuilder())
+    openUiPrompt.lines().forEach { line ->
+        if (line.startsWith("## ") || line.startsWith("### ")) blocks += StringBuilder()
+        blocks.last().append(line).append('\n')
+    }
+    blocks.map { it.toString() }
+}
+
+private fun heading(block: String) = block.substringBefore('\n')
+
+private val SIGNATURE = Regex("""^([A-Z]\w*)\(""", RegexOption.MULTILINE)
+
+/** The components whose signatures a `### ` group of the reference holds. */
+private fun componentsOf(group: String) = SIGNATURE.findAll(group).map { it.groupValues[1] }.toList()
+
+/**
+ * The OpenUI reference for a session that names the [components] it will use: every section but the examples, and of
+ * the component groups (`### Layout`, `### Tables`...) only Layout, which holds the root's Stack, and those holding one of
+ * [components]; then the names of the other groups' components, to ask for. An unknown name fails naming the components.
+ */
+fun openUiReference(components: Set<String>): String {
+    val groups = openUiBlocks.filter { heading(it).startsWith("### ") }
+    val known = groups.flatMap(::componentsOf)
+    val unknown = components - known.toSet()
+    require(unknown.isEmpty()) { "unknown components: ${unknown.joinToString()}; the canvas has ${known.joinToString()}" }
+    val layout = groups.single { heading(it) == "### Layout" }
+    check("Stack" in componentsOf(layout)) { "the OpenUI reference's Layout group has no Stack" }
+    check(openUiBlocks.any { heading(it) == "## Examples" }) { "the OpenUI reference has no examples section" }
+    val rest = groups.filterNot { it == layout || componentsOf(it).any(components::contains) }
+    return openUiBlocks.filter { heading(it) != "## Examples" && it !in rest }.joinToString("") +
+        "\n## Other components\n\nNot described here; pass their names in components to my_air_canvas_language to get them.\n" +
+        rest.joinToString("\n") { "- ${heading(it).removePrefix("### ")}: ${componentsOf(it).joinToString()}" }
+}

@@ -320,8 +320,8 @@ class FoldersMcpToolset : McpToolset {
             "my_air_folders_apply (create with canvas true), then pass the session's id here. Call it only when the user asked for " +
             "it in this conversation. The session must manage no plan, review or canvas already, nor run outside this IDE or as a " +
             "background job. It is filed in the canvas folder and shows in the canvas's tab, opened here, its own tab closing while " +
-            "its process runs on there; it is told it manages the canvas and to read my_air_canvas_language, and gets the canvas " +
-            "rules in its system prompt from its next start. A previous manager's process runs on without a tab until it is idle. " +
+            "its process runs on there; it is sent the canvas manager's brief (the canvas rules, without the OpenUI reference, which " +
+            "my_air_canvas_language gives), and gets the whole manager prompt in its system prompt from its next start. A previous manager's process runs on without a tab until it is idle. " +
             "my_air_history_restore does not undo it. Returns canvas (the folder's path), manager (id, cwd, project) and previous " +
             "(the previous manager's id, null when the canvas had none).",
     )
@@ -333,7 +333,7 @@ class FoldersMcpToolset : McpToolset {
         return withFolders { service, folders ->
             val target = requireNotNull(folders.findByPath(folder)?.takeIf { it.id in CanvasService.getInstance().canvases }) { "no canvas folder at '$folder'" }
             val (tab, running, manager) = handover(service, folders, target.id, session)
-            val message = canvasHandoverMessage(target.id, target.name)
+            val message = canvasHandoverMessage(target.id, target.name, CanvasService.getInstance().canvas(target.id))
             val (editor, previous) = CanvasTabs.getInstance().adopt(project, target.id, manager, running, listOf("--", message))
             editor.takeOver(tab, running, message)
             canvasManagerSetJson(folders.pathOf(target.id), manager, previous)
