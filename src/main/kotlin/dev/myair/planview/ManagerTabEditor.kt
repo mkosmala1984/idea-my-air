@@ -71,6 +71,12 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
     var gone = false
         private set
     private var shown = false
+    /** Whether the left side shows; hidden, the manager's terminal takes the whole tab. */
+    var contentVisible = true
+        set(value) {
+            field = value
+            splitter.firstComponent?.isVisible = value
+        }
     // The tab's title shown, the folder's name; null until the content first shows, when the platform reads it anyway.
     private var title: String? = null
 
@@ -114,7 +120,7 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
         title = name
         if (shown) return render()
         shown = true
-        show(splitter.apply { firstComponent = content() })
+        show(splitter.apply { firstComponent = content().apply { isVisible = contentVisible } })
         bindManager()
     }
 

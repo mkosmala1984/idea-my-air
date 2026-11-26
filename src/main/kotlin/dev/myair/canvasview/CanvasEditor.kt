@@ -1,9 +1,14 @@
 package dev.myair.canvasview
 
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.fileEditor.FileEditor
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import dev.myair.canvas.CanvasService
@@ -64,4 +69,26 @@ class CanvasEditor(project: Project, private val file: CanvasVirtualFile) : Mana
         canvasStartDir(service.folders, file.folderId),
         canvases.canvases[file.folderId]?.getOrNull()?.manager?.cwd,
     ).distinct()
+}
+
+/** Show Canvas Panel on a canvas tab's menu: hides the canvas page so the manager's terminal fills the tab, or shows it again. */
+class ToggleCanvasPanelAction : DumbAwareToggleAction("Show Canvas Panel", "Show or hide the canvas page beside the manager's terminal", null) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+    private fun editorOf(e: AnActionEvent): CanvasEditor? {
+        val project = e.project ?: return null
+        val file = e.getData(CommonDataKeys.VIRTUAL_FILE) as? CanvasVirtualFile ?: return null
+        return FileEditorManager.getInstance(project).getEditors(file).filterIsInstance<CanvasEditor>().singleOrNull()
+    }
+
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.presentation.isEnabledAndVisible = editorOf(e) != null
+    }
+
+    override fun isSelected(e: AnActionEvent) = editorOf(e)?.contentVisible ?: true
+
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        checkNotNull(editorOf(e)).contentVisible = state
+    }
 }
