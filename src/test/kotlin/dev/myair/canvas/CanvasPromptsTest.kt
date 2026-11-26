@@ -6,6 +6,7 @@ import dev.myair.store.Canvas
 import org.junit.jupiter.api.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -32,6 +33,41 @@ class CanvasPromptsTest {
         assertTrue(language.endsWith(openUiPrompt))
         tools.forEach { assertContains(canvasRules(), it) }
         assertContains(CANVAS_MANAGER_FIRST_MESSAGE, "my_air_canvas_get")
+    }
+
+    @Test
+    fun `the language for named components holds the rules, Layout and their groups, no examples, and names the other components`() {
+        val language = canvasLanguage(setOf("Table", "Board"))
+        assertTrue(language.startsWith(canvasRules()))
+        listOf("\nStack(", "\nTable(", "\nCol(", "\nBoard(", "\nEdge(", "## Syntax Rules", "## Action").forEach { assertContains(language, it) }
+        assertFalse("\nBarChart(" in language || "## Examples" in language)
+        assertContains(language, "- Charts (2D): ")
+        assertContains(language, "BarChart")
+        assertTrue(language.length < canvasLanguage().length * 2 / 3, "${language.length} of ${canvasLanguage().length}")
+    }
+
+    @Test
+    fun `every component of the reference is described or named among the others, whichever are asked for`() {
+        val other = openUiReference(setOf("Stack")).substringAfter("## Other components")
+        val signatures = Regex("""^([A-Z]\w*)\(""", RegexOption.MULTILINE).findAll(openUiPrompt.substringBefore("## Action")).map { it.groupValues[1] }.toSet()
+        assertTrue(signatures.size > 40)
+        signatures.forEach { assertTrue("\n$it(" in openUiReference(setOf("Stack")) || Regex("""\b$it\b""").containsMatchIn(other), it) }
+    }
+
+    @Test
+    fun `an unknown component fails naming it and the components there are`() {
+        val e = assertFailsWith<IllegalArgumentException> { canvasLanguage(setOf("Table", "Chart3D")) }
+        assertContains(e.message!!, "Chart3D")
+        assertContains(e.message!!, "BarChart")
+        assertFalse("Table," in e.message!!.substringBefore(";"))
+    }
+
+    @Test
+    fun `a session handed a canvas gets the manager's brief without the OpenUI reference`() {
+        val message = canvasHandoverMessage("f1", "Canvas: x", Canvas(null, 1, emptyList()))
+        assertEquals(prompt.removeSuffix(openUiPrompt).removeSuffix("\n\n# OpenUI Lang reference\n\n"), message.substringAfter("\n\n").substringBeforeLast("\n\n"))
+        listOf("\"Canvas: x\"", "folder 'f1'", "[canvas <folder> · <frame>]", "Say each thing once", "my_air_canvas_language").forEach { assertContains(message, it) }
+        assertFalse(openUiPrompt.lines().first() in message)
     }
 
     @Test

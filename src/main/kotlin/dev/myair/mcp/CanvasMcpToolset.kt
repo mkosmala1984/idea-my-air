@@ -188,10 +188,19 @@ class CanvasMcpToolset : McpToolset {
 
     @McpTool
     @McpDescription(
-        "My Air's canvas rules and the OpenUI Lang reference of the canvas's components (about 9k tokens): read it once before your " +
-            "first my_air_canvas_show unless you are the canvas's manager, whose prompt holds it already.",
+        "My Air's canvas rules and the OpenUI Lang reference of the canvas's components (about 11k tokens whole): read it once before " +
+            "your first my_air_canvas_show unless you are the canvas's manager, whose prompt holds it already. With components it " +
+            "gives the reference without its examples and, of the component groups, only Layout and the groups holding the components " +
+            "named, then the names of the other components; an unknown name fails listing them all.",
     )
-    suspend fun my_air_canvas_language(): String = canvasLanguage()
+    suspend fun my_air_canvas_language(
+        @McpDescription("Optional: the components you will use, comma-separated, such as Table, BarChart, Board; omit it for the whole reference.")
+        components: String? = null,
+    ): String = try {
+        canvasLanguage(components?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)?.toSet()?.takeIf { it.isNotEmpty() })
+    } catch (e: IllegalArgumentException) {
+        throw McpExpectedError(e.message ?: e.toString())
+    }
 
     private class Shown(
         val id: String, val path: String, val frame: Frame, val merge: OpenUiMerge?,

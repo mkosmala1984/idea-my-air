@@ -108,7 +108,7 @@ class AddCanvasAction(private val selected: () -> List<ClaudeSession>) :
         val (tab, running) = sessionTabAndProcess(session.id)
         val manager = PlanManager(session.id, running?.cwd ?: session.cwd, running?.project ?: session.project, running?.profile?.name ?: session.profile)
         val id = createCanvas(name, place) { manager }
-        val message = canvasHandoverMessage(id, checkNotNull(ClaudeSessionsService.getInstance().folders.find(id)).name)
+        val message = canvasHandoverMessage(id, checkNotNull(ClaudeSessionsService.getInstance().folders.find(id)).name, CanvasService.getInstance().canvas(id))
         val (editor, _) = CanvasTabs.getInstance().adopt(project, id, manager, running, listOf("--", message))
         editor.takeOver(tab, running, message)
     }
