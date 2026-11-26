@@ -75,20 +75,37 @@ class CanvasEditor(project: Project, private val file: CanvasVirtualFile) : Mana
 class ToggleCanvasPanelAction : DumbAwareToggleAction("Show Canvas Panel", "Show or hide the canvas page beside the manager's terminal", null) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
-    private fun editorOf(e: AnActionEvent): CanvasEditor? {
-        val project = e.project ?: return null
-        val file = e.getData(CommonDataKeys.VIRTUAL_FILE) as? CanvasVirtualFile ?: return null
-        return FileEditorManager.getInstance(project).getEditors(file).filterIsInstance<CanvasEditor>().singleOrNull()
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.presentation.isEnabledAndVisible = canvasEditorOf(e) != null
     }
+
+    override fun isSelected(e: AnActionEvent) = canvasEditorOf(e)?.contentVisible ?: true
+
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        checkNotNull(canvasEditorOf(e)).contentVisible = state
+    }
+}
+
+/** Canvas Above Terminal on a canvas tab's menu: stacks the canvas page over the manager's terminal, its divider dragging the height, or puts them side by side again. */
+class StackCanvasPanelAction : DumbAwareToggleAction("Canvas Above Terminal", "Show the canvas page above the manager's terminal instead of beside it", null) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
         super.update(e)
-        e.presentation.isEnabledAndVisible = editorOf(e) != null
+        e.presentation.isEnabledAndVisible = canvasEditorOf(e) != null
     }
 
-    override fun isSelected(e: AnActionEvent) = editorOf(e)?.contentVisible ?: true
+    override fun isSelected(e: AnActionEvent) = canvasEditorOf(e)?.stacked ?: false
 
     override fun setSelected(e: AnActionEvent, state: Boolean) {
-        checkNotNull(editorOf(e)).contentVisible = state
+        checkNotNull(canvasEditorOf(e)).stacked = state
     }
+}
+
+/** The canvas editor of the tab an action was invoked on, else null. */
+private fun canvasEditorOf(e: AnActionEvent): CanvasEditor? {
+    val project = e.project ?: return null
+    val file = e.getData(CommonDataKeys.VIRTUAL_FILE) as? CanvasVirtualFile ?: return null
+    return FileEditorManager.getInstance(project).getEditors(file).filterIsInstance<CanvasEditor>().singleOrNull()
 }
