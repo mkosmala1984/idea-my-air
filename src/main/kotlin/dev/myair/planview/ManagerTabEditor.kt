@@ -71,6 +71,12 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
     var gone = false
         private set
     private var shown = false
+    /** Whether the content lies above the terminal (its divider drags the height) instead of beside it. */
+    var stacked = false
+        set(value) {
+            field = value
+            splitter.orientation = value
+        }
     /** Whether the left side shows; hidden, the manager's terminal takes the whole tab. */
     var contentVisible = true
         set(value) {

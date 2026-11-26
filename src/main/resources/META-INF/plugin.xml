@@ -114,6 +114,11 @@
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
+    <action id="dev.myair.StackCanvasPanel" class="dev.myair.canvasview.StackCanvasPanelAction" text="Canvas Above Terminal"
+            description="Show the canvas page above the manager's terminal instead of beside it">
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
     <group id="dev.myair.MainToolbar">
       <reference ref="dev.myair.NewSessionWithPrompt"/>
       <reference ref="dev.myair.NewClaudeSession"/>
