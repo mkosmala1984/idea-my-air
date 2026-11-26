@@ -109,6 +109,11 @@
             description="Close the session tab, ending its claude, and mark the session settled" icon="AllIcons.Actions.Checked">
       <add-to-group group-id="CloseEditorsGroup" anchor="after" relative-to-action="CloseContent"/>
     </action>
+    <action id="dev.myair.ToggleCanvasPanel" class="dev.myair.canvasview.ToggleCanvasPanelAction" text="Show Canvas Panel"
+            description="Show or hide the canvas page beside the manager's terminal">
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
     <group id="dev.myair.MainToolbar">
       <reference ref="dev.myair.NewSessionWithPrompt"/>
       <reference ref="dev.myair.NewClaudeSession"/>
