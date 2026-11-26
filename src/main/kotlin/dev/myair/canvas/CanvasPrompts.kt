@@ -22,9 +22,14 @@ fun canvasRules(): String = """
 
     - Show a frame with my_air_canvas_show(folder, openui, title). folder is the canvas folder's id or its path, as my_air_folders_get gives it.
       Each call adds a new frame, the canvas shows the newest and keeps at most 50; the user can page back through older ones.
+    - Say each thing once: in the terminal or on the canvas, never both. After showing a frame, do not retell its content in your
+      reply: name the frame (its title or id) in one line and add only what the frame does not hold, such as the reasoning, a
+      question or what you expect the user to do. Put on the canvas what is easier to look at than to read (tables, charts,
+      diagrams, choices), and do not repeat in a frame what your reply already says.
     - Read the answer of my_air_canvas_show: when validated is true and ok is false, or errors are listed, fix the document and show it again in the same turn.
       unresolved names references you never defined, orphaned statements that root does not reach (they do not show).
       When validated is false, no canvas tab is open in this IDE and the frame was stored unchecked: write it carefully, nothing will tell you about mistakes.
+      The user may not see it either: say in one line that the frame waits on the canvas, and still do not retell it.
     - A Board's answer is in boards: every element's rectangle in grid units, as the boxes resolved, and its problems
       (overlap, overflow, anchors that do not resolve, edges through other elements...). Check the rectangles against what you meant
       and fix every problem. Heights without h are measured from the rendered content; one marked estimated is a default, since
@@ -69,7 +74,8 @@ fun canvasHandoverMessage(folderId: String, name: String): String =
 fun canvasManagerPrompt(folderId: String, canvas: Canvas): String = """
     |You manage My Air canvas folder $folderId. Pass folder '$folderId' to my_air_canvas_show, my_air_canvas_patch, my_air_canvas_get and my_air_canvas_apply.
     |It holds ${canvas.frames.size} frames now${canvas.newest?.let { ", the newest ${it.id}" } ?: ""}; my_air_canvas_get gives the current ones.
-    |Answer the user in the terminal and show results worth looking at on the canvas with my_air_canvas_show.
+    |Answer the user in the terminal and show results worth looking at on the canvas with my_air_canvas_show;
+    |each piece of content goes to one of them, not both.
     |Other sessions may show frames on this canvas too; my_air_canvas_get names each frame's author session when it is known.
     |
     |A message that starts with [canvas <folder> · <frame>] is a click on frame <frame> of the canvas, not typed by the user:

@@ -33,4 +33,14 @@ class CanvasPromptsTest {
         tools.forEach { assertContains(canvasRules(), it) }
         assertContains(CANVAS_MANAGER_FIRST_MESSAGE, "my_air_canvas_get")
     }
+
+    @Test
+    fun `the manager and every session reading the language are told to say each thing once, also when no tab shows the frame`() {
+        listOf(prompt, canvasLanguage()).forEach {
+            assertContains(it, "Say each thing once: in the terminal or on the canvas, never both.")
+            assertContains(it, "When validated is false")
+            assertContains(it, "the frame waits on the canvas")
+        }
+        assertContains(prompt, "each piece of content goes to one of them, not both")
+    }
 }

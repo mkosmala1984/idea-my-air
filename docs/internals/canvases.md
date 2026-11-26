@@ -81,7 +81,7 @@ A frame's `author` is learned from transcripts. The scanner keeps `my_air_canvas
 
 ## Prompts
 
-`canvas/CanvasPrompts.kt` holds `canvasRules()` (what the canvas is for, how to read the check, that the OpenUI reference applies to the `openui` argument only and replies stay ordinary text, no `Query()`/`Mutation()`, no network), `canvasManagerPrompt(folderId, canvas)` (the canvas it manages by id, how clicks arrive as `[canvas <folder> · <frame>]` messages with their JSON, then the rules and the OpenUI reference) and `CANVAS_MANAGER_FIRST_MESSAGE`. The manager prompt is long and spans lines, so it must go through `--append-system-prompt-file`, as plan prompts do. `SessionTerminals` writes it to a prompt file for a canvas's manager (see the tab below).
+`canvas/CanvasPrompts.kt` holds `canvasRules()` (what the canvas is for, that each thing is said once, in the terminal or on the canvas, never both, also when no tab checked the frame, how to read the check, that the OpenUI reference applies to the `openui` argument only and replies stay ordinary text, no `Query()`/`Mutation()`, no network), `canvasManagerPrompt(folderId, canvas)` (the canvas it manages by id, how clicks arrive as `[canvas <folder> · <frame>]` messages with their JSON, then the rules and the OpenUI reference) and `CANVAS_MANAGER_FIRST_MESSAGE`. The manager prompt is long and spans lines, so it must go through `--append-system-prompt-file`, as plan prompts do. `SessionTerminals` writes it to a prompt file for a canvas's manager (see the tab below).
 
 ## The tab
 
