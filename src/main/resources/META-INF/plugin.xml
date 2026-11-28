@@ -114,6 +114,11 @@
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
+    <action id="dev.myair.ReadOnlyCanvas" class="dev.myair.canvasview.ReadOnlyCanvasAction" text="Read-Only Board"
+            description="Prevent the user from editing and moving the board (clicks and the terminal keep working)">
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
     <action id="dev.myair.StackCanvasPanel" class="dev.myair.canvasview.StackCanvasPanelAction" text="Canvas Above Terminal"
             description="Show the canvas page above the manager's terminal instead of beside it">
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>

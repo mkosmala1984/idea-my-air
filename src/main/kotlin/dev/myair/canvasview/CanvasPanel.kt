@@ -67,10 +67,21 @@ class CanvasPanel(
     private val source = JBTextArea().apply { isEditable = false; font = JBUI.Fonts.create("Monospaced", font.size) }
 
     private var canvas: Canvas? = null
+
+    private data class Pushed(val id: String, val text: String, val dark: Boolean, val readOnly: Boolean)
     private var selection: String? = null
     private var newest: String? = null
-    /** The id, text and theme last pushed to the page. */
-    private var pushed: Triple<String, String, Boolean>? = null
+    /** The id, text, theme and read-only flag last pushed to the page. */
+    private var pushed: Pushed? = null
+    /** Whether the board is read-only: the page is told, and edit/move messages are ignored. */
+    var readOnly = false
+        set(value) {
+            if (field == value) return
+            field = value
+            pushed = null
+            display()
+        }
+
     private val parsed = HashMap<String, CanvasMessage.Parsed>()
     private val rendered = HashMap<String, List<CanvasError>>()
     /** The page's script errors since the last push. */
@@ -144,11 +155,11 @@ class CanvasPanel(
         if (browser != null) {
             val id = frame?.id ?: EMPTY_FRAME_ID
             val text = frame?.openui ?: EMPTY_DOCUMENT
-            val key = Triple(id, text, CanvasBrowser.dark())
+            val key = Pushed(id, text, CanvasBrowser.dark(), readOnly)
             if (key != pushed) {
                 pushed = key
                 scriptErrors.clear()
-                browser.show(CanvasFrame(id, text, key.third, frame?.state))
+                browser.show(CanvasFrame(id, text, key.dark, frame?.state, readOnly))
             }
         } else if (source.text != frame?.openui.orEmpty()) {
             source.text = frame?.openui.orEmpty()
@@ -159,7 +170,7 @@ class CanvasPanel(
     }
 
     private fun showProblems() {
-        val id = pushed?.first
+        val id = pushed?.id
         val found = id?.let { canvasProblems(parsed[it], rendered[it].orEmpty(), scriptErrors) }
         problems.isVisible = found != null
         if (found == null) return
@@ -195,6 +206,7 @@ class CanvasPanel(
 
     /** Writes where the user dragged a board element into its frame's document, so the agent and a reload see it. */
     private fun move(message: CanvasMessage.Move) {
+        if (readOnly) return
         if (frames().none { it.id == message.frame }) return
         try {
             CanvasService.getInstance().update(folderId) { c ->
@@ -209,6 +221,7 @@ class CanvasPanel(
 
     /** Writes what the user changed on a board (added, connected, removed, retitled) into the frame's document. */
     private fun editBoard(message: CanvasMessage.Edit) {
+        if (readOnly) return
         if (frames().none { it.id == message.frame }) return
         try {
             CanvasService.getInstance().update(folderId) { c ->

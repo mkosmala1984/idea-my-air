@@ -33,6 +33,9 @@ import { selectionContext, selectionMessage } from "./selection";
 /** Whether the page shows the dark theme; main.tsx provides it from the plugin's frame. */
 export const DarkContext = createContext(false);
 
+/** Whether the board is read-only; main.tsx provides it from the plugin's frame. No edits, moves or selection. */
+export const ReadOnlyContext = createContext(false);
+
 /** Where the user dropped a board element, in grid units of its container's content area, with its box's own w and h. */
 export type BoardMove = { element: string; x: number; y: number; w: number | null; h: number | null };
 
@@ -135,18 +138,22 @@ const Handles = () => (
 );
 
 /** Handles on a selected element's corners and sides; the end of a resize goes to the plugin as the box's new x, y, w and h. */
-const Resizer = ({ data, selected }: { data: ElementData; selected: boolean }) =>
-  data.free ? (
+const Resizer = ({ data, selected }: { data: ElementData; selected: boolean }) => {
+  const readOnly = useContext(ReadOnlyContext);
+  return data.free && !readOnly ? (
     <NodeResizer isVisible={selected} minWidth={data.unit} minHeight={data.unit} color="var(--openui-interactive-accent-default, #3574f0)"
       onResizeEnd={(_, p) => data.onResized(data.spec.id, p)} />
   ) : null;
+};
 
 /**
  * An element's text that a double click turns into a text box: Enter (Ctrl+Enter in a multi-line one) or leaving it
  * saves through [onSave] when it changed, Escape gives up.
  */
 function EditableText({ text, multiline, className, onSave }: { text: string; multiline?: boolean; className?: string; onSave: (text: string) => void }) {
+  const readOnly = useContext(ReadOnlyContext);
   const [editing, setEditing] = useState<string | null>(null);
+  if (readOnly) return <div className={className}>{text}</div>;
   if (editing == null)
     return <div className={className} onDoubleClick={() => setEditing(text)} title="Double-click to edit">{text}</div>;
   const done = (save: boolean) => {
@@ -314,6 +321,7 @@ function FitOnResize({ height }: { height: number }) {
 
 export function BoardView({ props, renderNode, statementId }: { props: BoardProps; renderNode: (v: unknown) => ReactNode; statementId?: string }) {
   const dark = useContext(DarkContext);
+  const readOnly = useContext(ReadOnlyContext);
   const onMove = useContext(BoardMoveContext);
   const onReport = useContext(BoardReportContext);
   const onEditBoard = useContext(BoardEditContext);
@@ -339,14 +347,15 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
   // Sizes the user resized to, in pixels, until the plugin's document arrives with them.
   const [resized, setResized] = useState<Record<string, { width: number; height: number }>>({});
   const onNodesChange = useCallback((changes: NodeChange<Node<ElementData>>[]) => {
+    if (readOnly) return;
     const moves = changes.flatMap((c) => (c.type === "position" && c.position ? [[c.id, c.position] as const] : []));
     if (moves.length > 0) setDragged((d) => ({ ...d, ...Object.fromEntries(moves) }));
     // Only a resize sets the attributes; React Flow's own measuring reports dimensions too.
     const sizes = changes.flatMap((c) => (c.type === "dimensions" && c.setAttributes && c.dimensions ? [[c.id, c.dimensions] as const] : []));
     if (sizes.length > 0) setResized((r) => ({ ...r, ...Object.fromEntries(sizes) }));
     setSelected((s) => applySelect(s, changes));
-  }, []);
-  const onEdgesChange = useCallback((changes: EdgeChange[]) => setSelectedEdges((s) => applySelect(s, changes)), []);
+  }, [readOnly]);
+  const onEdgesChange = useCallback((changes: EdgeChange[]) => { if (!readOnly) setSelectedEdges((s) => applySelect(s, changes)); }, [readOnly]);
   // A changed layout places everything itself, the moves the user made included once the plugin wrote them. Keyed on
   // the specs' text, not their identity: the renderer may hand over new item objects for an unchanged document.
   const layoutKey = useMemo(() => JSON.stringify(spec.elements), [spec]);
@@ -362,15 +371,16 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
     return map;
   }, [spec]);
   const onNodeDragStop = useCallback((_: unknown, _node: Node, dropped: Node[]) => {
+    if (readOnly) return;
     for (const n of dropped) {
       const found = parents.get(n.id);
       if (found) onMove({ element: n.id, ...movedBox(n.position, unit, found.el, found.parent) });
     }
-  }, [parents, unit, onMove]);
+  }, [parents, unit, onMove, readOnly]);
   const onResized = useCallback((id: string, px: { x: number; y: number; width: number; height: number }) => {
     const found = parents.get(id);
     if (found) onMove({ element: id, ...resizedBox(px, unit, found.parent) });
-  }, [parents, unit, onMove]);
+  }, [parents, unit, onMove, readOnly]);
 
   const nodes = useMemo(() => {
     const list: Node<ElementData>[] = [];
@@ -388,7 +398,7 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
           height: resized[el.id]?.height ?? r.h * unit,
           parentId: parent?.id,
           extent: parent ? "parent" : undefined,
-          draggable: free,
+          draggable: free && !readOnly,
           dragHandle: el.kind === "frame" ? ".myair-board-drag" : undefined,
           selected: selected.has(el.id),
           data: { spec: el, node: spec.nodes.get(el.id)!, renderNode, measure, autoHeight, free, unit, onResized, onText },
@@ -452,22 +462,24 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         multiSelectionKeyCode={MULTI_SELECT_KEYS}
-        onNodeDragStop={onNodeDragStop}
+        onNodeDragStop={readOnly ? undefined : onNodeDragStop}
         colorMode={dark ? "dark" : "light"}
         snapToGrid
         snapGrid={[unit, unit]}
         fitView
         minZoom={0.2}
         nodesConnectable={false}
+        nodesDraggable={!readOnly}
+        elementsSelectable={!readOnly}
         proOptions={{ hideAttribution: true }}
-        deleteKeyCode={["Delete", "Backspace"]}
-        onDelete={({ nodes: n, edges: e }) => {
+        deleteKeyCode={readOnly ? null : ["Delete", "Backspace"]}
+        onDelete={readOnly ? undefined : ({ nodes: n, edges: e }) => {
           const ids = [...n.map((x) => x.id), ...e.map((x) => x.id)];
           if (ids.length > 0) edit({ op: "remove", ids });
         }}
       >
         <FitOnResize height={height} />
-        <Palette unit={unit} onAdd={(kind, x, y) => edit({ op: "add", kind, x, y })} />
+        {!readOnly ? <Palette unit={unit} onAdd={(kind, x, y) => edit({ op: "add", kind, x, y })} /> : null}
         <Background variant={BackgroundVariant.Dots} gap={unit} />
         {showMap ? <MiniMap pannable zoomable /> : null}
         <Controls showInteractive={false}>
@@ -476,7 +488,7 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
           </ControlButton>
         </Controls>
       </ReactFlow>
-      {selected.size + selectedEdges.size > 0 ? (
+      {!readOnly && (selected.size + selectedEdges.size > 0) ? (
         <SelectionBar
           count={selected.size + selectedEdges.size}
           onConnect={selected.size === 2 && selectedEdges.size === 0 ? () => {

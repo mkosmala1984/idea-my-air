@@ -14,8 +14,8 @@
 
 import type { BoardReport } from "./board/layout";
 
-/** `window.myAir.show`: frame [frame]'s OpenUI Lang text, its saved form state, in the IDE's theme. */
-export type ShowCall = { frame: string; openui: string; state?: Record<string, unknown> | null; dark: boolean };
+/** `window.myAir.show`: frame [frame]'s OpenUI Lang text, its saved form state, in the IDE's theme, read-only when the plugin says so. */
+export type ShowCall = { frame: string; openui: string; state?: Record<string, unknown> | null; dark: boolean; readOnly?: boolean };
 
 /** `window.myAir.validate`: check [openui] against the canvas library; the answer is `validated` with the same [id]. */
 export type ValidateCall = { id: string; openui: string };
