@@ -41,7 +41,7 @@ Session Context panel:
   - Formatting: `modelName`, `backgroundState`, `countText`, `durationText`, `fileLabel`.
   - `OUTPUT_EXTENSIONS` (`md`, `html`), `BACKGROUND_ORDER` (the order of background tasks, shared with the tree's `AgentsGroup`).
 - Cards (`ContextCards.kt`): `ContextCard`, `ShrinkingLine`, `Chip`, `commentLabel`, `Cell.shrinkable`, `WrapLine` and `wrapRows` (parts wrapped onto rows when narrow), `horizontallyScrolled`.
-- Changes tree (`ChangeTree.kt`): `ChangesFilter` (All, Not pushed, Uncommitted), `openByDefault`, `changeTree(changes, filter): ChangeDir`, the changed files as folders (`ChangeDir`, with file and line counts) and files (`ChangeFile`, with its index in the list), single-folder chains merged as Branch Diff does.
+- Changes tree (`ChangeTree.kt`): `ChangesFilter` (All, Not pushed, Uncommitted, Commits: the branch's commits instead of files), `openByDefault`, `changeTree(changes, filter): ChangeDir`, the changed files as folders (`ChangeDir`, with file and line counts) and files (`ChangeFile`, with its index in the list), single-folder chains merged as Branch Diff does.
 - `CommandDialog` (`CommandDialog.kt`): shows a full command or prompt, with a Copy button.
 - `PaneFont` (`PaneFont.kt`): the font-size offset shared by both windows (`points`, `RANGE` -4..12, `subscribe`, `grow`, `growAll`).
 

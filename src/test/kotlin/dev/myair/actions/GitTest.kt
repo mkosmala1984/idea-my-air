@@ -306,6 +306,46 @@ class GitTest {
     }
 
     @Test
+    fun `the commits of a branch since its merge base are listed newest first, those its upstream lacks unpushed`() {
+        val repo = clone()
+        git(repo, "checkout", "-q", "-b", "topic")
+        commit(repo, "pushed.txt", "p\n")
+        git(repo, "push", "-q", "-u", "origin", "topic")
+        commit(repo, "local.txt", "l\n")
+        // A commit the base gets after the fork is no commit of the branch.
+        commit(dir.resolve("upstream"), "u.txt", "u\n")
+        git(repo, "fetch", "-q")
+        val state = state(repo)
+        assertEquals(
+            listOf(Commit(git(repo, "rev-parse", "HEAD"), "local.txt", false), Commit(git(repo, "rev-parse", "HEAD^"), "pushed.txt", true)),
+            Git.commits(repo, checkNotNull(state.mergeBase), "topic"),
+        )
+        // Without an upstream, and detached, nothing is pushed.
+        assertEquals(listOf(false, false), Git.commits(repo, checkNotNull(state.mergeBase), null).map { it.pushed })
+    }
+
+    @Test
+    fun `a commit's changes are the files it changed against its parent`() {
+        val repo = init("plain")
+        commit(repo, "kept.txt", "a\nb\n")
+        commit(repo, "gone.txt", "g\n")
+        repo.resolve("kept.txt").writeText("a\nc\nd\n")
+        repo.resolve("new.txt").writeText("n\n")
+        git(repo, "rm", "-q", "gone.txt")
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "edit")
+        // Uncommitted edits are not the commit's.
+        repo.resolve("new.txt").writeText("changed\n")
+        assertEquals(
+            listOf(
+                FileChange("gone.txt", FileChange.Kind.DELETED, 0, 1, PUSHED), FileChange("kept.txt", FileChange.Kind.MODIFIED, 2, 1, PUSHED),
+                FileChange("new.txt", FileChange.Kind.ADDED, 1, 0, PUSHED),
+            ),
+            Git.commitChanges(repo, git(repo, "rev-parse", "HEAD"), PUSHED),
+        )
+    }
+
+    @Test
     fun `commits the upstream got meanwhile do not make pushed changes unpushed`() {
         val repo = clone()
         git(repo, "checkout", "-q", "-b", "topic")
@@ -376,6 +416,23 @@ class GitTest {
         assertEquals("main", state.base)
         assertEquals(git(repo, "rev-parse", "HEAD"), state.mergeBase)
         assertEquals(listOf(FileChange("a.txt", FileChange.Kind.MODIFIED, 3, 1, UNCOMMITTED), FileChange("b.txt", FileChange.Kind.DELETED, 0, 2, UNCOMMITTED)), state.changes)
+    }
+
+    @Test
+    fun `uncommitted changes count against HEAD, not the merge base`() {
+        val repo = init("sinceHead")
+        git(repo, "checkout", "-q", "-b", "feature")
+        commit(repo, "a.txt", "1\n2\n")
+        commit(repo, "b.txt", "1\n")
+        repo.resolve("a.txt").writeText("1\n2\n3\n")
+        repo.resolve("c.txt").writeText("c\n")
+        val state = state(repo)
+        // Against the merge base a.txt is new, with all its lines; against HEAD it gained one; b.txt is only committed.
+        assertEquals(FileChange("a.txt", FileChange.Kind.ADDED, 3, 0, UNCOMMITTED), state.changes!!.first { it.path == "a.txt" })
+        assertEquals(
+            listOf(FileChange("a.txt", FileChange.Kind.MODIFIED, 1, 0, UNCOMMITTED), FileChange("c.txt", FileChange.Kind.UNTRACKED, 1, 0, UNCOMMITTED)),
+            state.uncommitted,
+        )
     }
 
     @Test

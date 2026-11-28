@@ -36,11 +36,12 @@ data class FileChange(val path: String, val kind: Kind, val added: Int, val remo
  * work tree root. [base]: the base stored for the branch ([baseStored]), else the default branch; null without commits
  * and when no default branch can be told. [changes]: the files changed since the merge base of [base] and HEAD,
  * untracked ones included; null exactly when [problem] says why they cannot be read. [mergeBase] is null then and
- * without commits.
+ * without commits. [uncommitted]: the files the work tree changed since HEAD, untracked ones included, counted against
+ * HEAD; null exactly when [changes] is.
  */
 data class GitState(
     val branch: String, val detached: Boolean, val root: Path, val base: String?, val baseStored: Boolean,
-    val mergeBase: String?, val changes: List<FileChange>?, val problem: String?,
+    val mergeBase: String?, val changes: List<FileChange>?, val uncommitted: List<FileChange>?, val problem: String?,
 ) {
     val added get() = changes.orEmpty().sumOf { it.added }
     val removed get() = changes.orEmpty().sumOf { it.removed }
@@ -52,6 +53,9 @@ fun lineCount(bytes: ByteArray): Int {
     val newline = '\n'.code.toByte()
     return bytes.count { it == newline } + if (bytes.isNotEmpty() && bytes.last() != newline) 1 else 0
 }
+
+/** A commit of a branch since its merge base with the base; [pushed]: the branch's upstream has it. */
+data class Commit(val sha: String, val subject: String, val pushed: Boolean)
 
 /** The size of a git range `<start>..<end>`: its [commits] and the [files] `git diff` of it names. */
 data class RangeSize(val commits: Int, val files: Int)
@@ -101,16 +105,19 @@ object Git {
         val root = Path.of(run(dir, "rev-parse", "--show-toplevel").trim())
         val current = run(root, "branch", "--show-current").trim().ifEmpty { null }
         // A repository without commits has no HEAD to diff against: all its files are untracked.
-        if (!isCommit(root, "HEAD")) return GitState(checkNotNull(current), false, root, null, false, null, untracked(root), null)
+        if (!isCommit(root, "HEAD")) return untracked(root).let { GitState(checkNotNull(current), false, root, null, false, null, it, it, null) }
         val branch = current ?: ("detached at " + run(root, "rev-parse", "--short=7", "HEAD").trim())
         val stored = current?.let { storedBase(root, it) }
-        fun problem(base: String?, problem: String) = GitState(branch, current == null, root, base, stored != null, null, null, problem)
+        fun problem(base: String?, problem: String) = GitState(branch, current == null, root, base, stored != null, null, null, null, problem)
         // defaultBranch throws when the repository names no default; the branch row stays, the reason goes to Changes.
         val base = against ?: runCatching { baseFrom(root, stored) }.getOrElse { return problem(null, it.message.orEmpty()) }
         if (!isCommit(root, base)) return problem(base, "Base $base no longer exists")
         // merge-base exits 1, saying nothing, when the two share no commit.
         val mergeBase = run(root, "merge-base", base, "HEAD", ok = setOf(0, 1)).trim().ifEmpty { return problem(base, "Base $base shares no history with $branch") }
-        return GitState(branch, current == null, root, base, stored != null, mergeBase, tracked(root, mergeBase, stages(root, current)) + untracked(root), null)
+        val untracked = untracked(root)
+        val uncommitted = diffed(root, listOf("HEAD")) { FileChange.Stage.UNCOMMITTED }
+        val changes = tracked(root, mergeBase, stages(root, current, uncommitted.mapTo(HashSet()) { it.path })) + untracked
+        return GitState(branch, current == null, root, base, stored != null, mergeBase, changes, uncommitted + untracked, null)
     }
 
     /**
@@ -290,8 +297,11 @@ object Git {
      * gives both the status (`--raw`: `:<modes> <shas> <status>`, then the path) and the counts (`--numstat`), so a
      * file the session writes meanwhile cannot be in one list and not the other.
      */
-    private fun tracked(root: Path, mergeBase: String, stage: (String) -> FileChange.Stage): List<FileChange> {
-        val entries = nulSeparated(run(root, "--no-optional-locks", "diff", "--no-renames", "--raw", "--numstat", "-z", mergeBase))
+    private fun tracked(root: Path, mergeBase: String, stage: (String) -> FileChange.Stage) = diffed(root, listOf(mergeBase), stage)
+
+    /** The files `git diff` of [revisions] names, with their kinds and line counts, as [tracked] reads them. */
+    private fun diffed(root: Path, revisions: List<String>, stage: (String) -> FileChange.Stage): List<FileChange> {
+        val entries = nulSeparated(run(root, "--no-optional-locks", "diff", "--no-renames", "--raw", "--numstat", "-z", *revisions.toTypedArray()))
         // Raw entries take two fields each, a meta line and a path that may itself start with ':'.
         var raw = 0
         while (raw < entries.size && entries[raw].startsWith(":")) raw += 2
@@ -304,12 +314,11 @@ object Git {
 
     /**
      * The [FileChange.Stage] of a tracked path of the work tree [root] on [branch] (null: detached): uncommitted when it
-     * differs from HEAD, else pushed unless it changed in the commits HEAD has and its upstream lacks
+     * is one of [uncommitted], the paths that differ from HEAD, else pushed unless it changed in the commits HEAD has and its upstream lacks
      * (`<upstream>...HEAD`: since their merge base, so commits the upstream got meanwhile do not count).
      */
-    private fun stages(root: Path, branch: String?): (String) -> FileChange.Stage {
-        val uncommitted = nulSeparated(run(root, "--no-optional-locks", "diff", "--no-renames", "--name-only", "-z", "HEAD")).toSet()
-        val upstream = branch?.let { run(root, "for-each-ref", "--format=%(upstream)", "refs/heads/$it").trim().ifEmpty { null } }?.takeIf { isCommit(root, it) }
+    private fun stages(root: Path, branch: String?, uncommitted: Set<String>): (String) -> FileChange.Stage {
+        val upstream = upstreamOf(root, branch)
         val unpushed = upstream?.let { nulSeparated(run(root, "diff", "--no-renames", "--name-only", "-z", "$it...HEAD")).toSet() }
         return { path ->
             when {
@@ -319,6 +328,25 @@ object Git {
             }
         }
     }
+
+    /** The upstream of [branch] (null: detached) when it has one that names a commit. */
+    private fun upstreamOf(root: Path, branch: String?) =
+        branch?.let { run(root, "for-each-ref", "--format=%(upstream)", "refs/heads/$it").trim().ifEmpty { null } }?.takeIf { isCommit(root, it) }
+
+    /**
+     * The commits HEAD of the work tree [root] on [branch] (null: detached) has and [mergeBase] lacks, the newest first;
+     * pushed as [stages] counts files: those its upstream has, none without one.
+     */
+    fun commits(root: Path, mergeBase: String, branch: String?): List<Commit> {
+        val unpushed = upstreamOf(root, branch)?.let { run(root, "--no-optional-locks", "rev-list", "$it..HEAD").lines().filter(String::isNotEmpty).toSet() }
+        return nulSeparated(run(root, "--no-optional-locks", "log", "-z", "--format=%H%x1f%s", "$mergeBase..HEAD")).map {
+            val (sha, subject) = it.split('\u001f', limit = 2)
+            Commit(sha, subject, unpushed != null && sha !in unpushed)
+        }
+    }
+
+    /** The files [commit] changed against its first parent; [stage] for each of them. */
+    fun commitChanges(root: Path, commit: String, stage: FileChange.Stage): List<FileChange> = diffed(root, listOf("$commit^", commit)) { stage }
 
     private fun kindOf(status: String) = when (status) {
         "A" -> FileChange.Kind.ADDED

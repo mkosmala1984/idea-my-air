@@ -68,7 +68,7 @@ class ReviewPromptsTest {
 
     @Test
     fun `run problem names why a run cannot start`() {
-        val state = GitState("feat", false, Path.of("."), "main", false, "mb", emptyList(), null)
+        val state = GitState("feat", false, Path.of("."), "main", false, "mb", emptyList(), emptyList(), null)
         fun git(state: GitState?, since: Int? = null, error: String? = null) = ReviewGit(state, "h", since, emptyMap(), null, null, null, null, error)
         assertEquals("Git not read yet", runProblem(null, null, newOnly = false))
         assertEquals("boom", runProblem(git(null, error = "boom"), null, newOnly = false))

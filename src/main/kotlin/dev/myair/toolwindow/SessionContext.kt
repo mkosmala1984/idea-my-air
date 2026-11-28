@@ -1,5 +1,6 @@
 package dev.myair.toolwindow
 
+import dev.myair.actions.Commit
 import dev.myair.actions.Git
 import dev.myair.actions.GitState
 import dev.myair.claude.Artifact
@@ -30,14 +31,14 @@ val OUTPUT_EXTENSIONS = setOf("md", "html")
  * latest end first; [live] whether it has a process; [git] null outside a work tree and while it is being read.
  * [cwd] is the folder it works in: where it started, unless it moved to another work tree, whose root it is then.
  * [startedIn] is where it started when that is another work tree; [startBranch] the branch it started on when that is
- * not the one checked out now. [gitError]: why git could not read [cwd].
+ * not the one checked out now. [commits]: [git]'s branch since its merge base ([Git.commits]). [gitError]: why git could not read [cwd].
  */
 data class SessionContext(
     val title: String, val lastMessage: Instant, val model: String?, val effort: String?, val profile: String,
     val project: String, val projectPath: Path, val cwd: Path, val worktree: Boolean, val startedIn: Path?, val startBranch: String?,
     val desktop: Boolean,
     val addedDirs: List<AddedDirBranch>, val brief: Brief?, val files: List<Path>, val outputs: List<Path>, val artifacts: List<Artifact>,
-    val background: List<BackgroundTask>, val live: Boolean, val cwdExists: Boolean, val git: GitState?, val gitError: String?,
+    val background: List<BackgroundTask>, val live: Boolean, val cwdExists: Boolean, val git: GitState?, val commits: List<Commit>, val gitError: String?,
     val mcpServers: List<String>, val skills: List<String>,
 )
 
@@ -46,9 +47,9 @@ data class AddedDirBranch(val path: Path, val branch: String?, val error: String
 
 /**
  * What git said of a session, read together: the [state] of the folder it works in, which is [workTree] ([workTreeOf]),
- * and the branch of each directory added to it.
+ * the [commits] of its branch since the merge base (none without one), and the branch of each directory added to it.
  */
-data class GitRead(val state: Result<GitState?>, val workTree: Path, val addedBranches: Map<Path, Result<String?>>)
+data class GitRead(val state: Result<GitState?>, val commits: List<Commit>, val workTree: Path, val addedBranches: Map<Path, Result<String?>>)
 
 /** [git]: null while not read. [ClaudeSession.changedFiles] keeps the order files were first written, without repeats. */
 fun contextOf(session: ClaudeSession, cwdExists: Boolean, live: Boolean, read: GitRead?): SessionContext {
@@ -66,15 +67,16 @@ fun contextOf(session: ClaudeSession, cwdExists: Boolean, live: Boolean, read: G
         session.brief, session.changedFiles.filterNot { git != null && it.startsWith(git.root) },
         session.changedFiles.filter { it.extension.lowercase() in OUTPUT_EXTENSIONS }.reversed(), session.artifacts,
         session.background.sortedWith(BACKGROUND_ORDER),
-        live, cwdExists, git, read?.state?.exceptionOrNull()?.let { it.message.orEmpty() }, session.mcpServers, session.skills,
+        live, cwdExists, git, read?.commits.orEmpty(), read?.state?.exceptionOrNull()?.let { it.message.orEmpty() }, session.mcpServers, session.skills,
     )
 }
 
 /** Reads what git says of [session]'s folders, off the EDT; an added directory that is gone has no branch. */
 fun gitRead(session: ClaudeSession): GitRead {
     val state = runCatching { Git.state(session.workDir) }
+    val commits = state.getOrNull()?.let { git -> git.mergeBase?.let { Git.commits(git.root, it, git.branch.takeUnless { git.detached }) } }.orEmpty()
     return GitRead(
-        state, state.getOrNull()?.let { workTreeOf(session.cwd, session.workDir, it.root) } ?: session.cwd,
+        state, commits, state.getOrNull()?.let { workTreeOf(session.cwd, session.workDir, it.root) } ?: session.cwd,
         session.addedDirs.associateWith { runCatching { if (it.exists()) Git.branchOf(it) else null } },
     )
 }
