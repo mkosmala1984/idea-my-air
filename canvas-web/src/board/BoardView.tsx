@@ -62,6 +62,26 @@ export const MIN_HEIGHT = 320;
 /** The canvas's bottom padding (canvas.css `.canvas`), kept below a board that fills the view. */
 const BOTTOM_GAP = 12;
 
+/** Board backgrounds the user can pick; the choice is kept in localStorage and applies to every board. */
+const BOARD_BACKGROUNDS: { id: string; label: string; value: string }[] = [
+  { id: "white", label: "White", value: "#ffffff" },
+  { id: "light", label: "Light gray", value: "#f4f4f5" },
+  { id: "cream", label: "Cream", value: "#fdf6e3" },
+  { id: "pale", label: "Pale blue", value: "#eef4fb" },
+  { id: "dark", label: "Dark", value: "#1e1f24" },
+  { id: "midnight", label: "Midnight", value: "#0f1115" },
+  { id: "theme", label: "Theme default", value: "var(--openui-background)" },
+];
+const BOARD_BG_KEY = "myair-board-bg";
+
+function readBackground(): string {
+  try {
+    const v = localStorage.getItem(BOARD_BG_KEY);
+    if (v && BOARD_BACKGROUNDS.some((b) => b.value === v)) return v;
+  } catch { /* localStorage unavailable */ }
+  return "#ffffff";
+}
+
 /**
  * The height of the board in [ref]: from where it starts on the page down to the bottom of the view, so a board fills
  * the canvas tab, and never less than [least] (the Board's height, else [MIN_HEIGHT]). Follows the window's size.
@@ -414,11 +434,16 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
   const [showReport, setShowReport] = useState(false);
   // Off by default: in its corner it covers the board's content, a frame's table or buttons included.
   const [showMap, setShowMap] = useState(false);
+  const [bg, setBgState] = useState(readBackground);
+  const setBg = useCallback((value: string) => {
+    setBgState(value);
+    try { localStorage.setItem(BOARD_BG_KEY, value); } catch { /* ignore */ }
+  }, []);
   const errors = geometry.problems.filter((p) => p.severity === "error").length;
   const warnings = geometry.problems.length - errors;
 
   return (
-    <div ref={boardRef} className="myair-board" style={{ height }}>
+    <div ref={boardRef} className="myair-board" style={{ height, background: bg, ["--xy-background-color" as string]: bg }}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -464,6 +489,9 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
         />
       ) : null}
       <div className="myair-board-report nodrag">
+        <select className="myair-board-bg" aria-label="Board background" value={bg} onChange={(e) => setBg(e.target.value)}>
+          {BOARD_BACKGROUNDS.map((b) => <option key={b.id} value={b.value}>{b.label}</option>)}
+        </select>
         <button type="button" onClick={() => setShowReport((s) => !s)}>
           {geometry.problems.length === 0 ? "Geometry: OK" : `Geometry: ${errors} errors, ${warnings} warnings`}
         </button>
