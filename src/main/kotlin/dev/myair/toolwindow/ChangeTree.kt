@@ -18,11 +18,12 @@ data class ChangeDir(override val name: String, val children: List<ChangeNode>) 
 /** A changed file; [index] is its place in the list the tree was built from, files filtered out included, which [dev.myair.actions.showBaseDiff] takes. */
 data class ChangeFile(override val name: String, val index: Int, val change: FileChange) : ChangeNode
 
-/** Which of the changes against the base Changes vs base shows, by how far each has gone. */
+/** Which of the changes against the base Changes vs base shows, by how far each has gone; [COMMITS] lists the branch's commits instead of files. */
 enum class ChangesFilter(val label: String, private val stages: Set<Stage>) {
     ALL("All", Stage.entries.toSet()),
     NOT_PUSHED("Not pushed", setOf(Stage.UNCOMMITTED, Stage.COMMITTED)),
-    UNCOMMITTED("Uncommitted", setOf(Stage.UNCOMMITTED));
+    UNCOMMITTED("Uncommitted", setOf(Stage.UNCOMMITTED)),
+    COMMITS("Commits", emptySet());
 
     fun shows(change: FileChange) = change.stage in stages
 }

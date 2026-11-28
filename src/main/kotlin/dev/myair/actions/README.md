@@ -23,9 +23,11 @@ there by class name, so moving or renaming one means updating that file too.
   - `mainCheckout(dir)`: the same read from the files git keeps, so callable on the EDT.
   - `worktrees(mainRoot): List<Worktree>`: the main checkout first, after pruning those whose directory is gone.
   - `changedLines(root, from)`: old-side line ranges by path of `git diff -U0 <from>`; null when `from` is no commit or not an ancestor of HEAD (after a rebase).
+  - `commits(root, mergeBase, branch)`: `Commit(sha, subject, pushed)` of `<mergeBase>..HEAD`, newest first; pushed when the branch's upstream has it.
+  - `commitChanges(root, commit, stage)`: the files `commit` changed against its first parent.
   - `commitsBetween(root, from)`: commits HEAD has and `from` lacks; null when `from` is no commit or not an ancestor of HEAD.
   - `repo(dir): GitRepo`: local and remote branches (without `<remote>/HEAD`) and the default branch.
-  - `state(dir, against)`: the work tree against `against`, else its base, with changed files since `merge-base <base> HEAD` (untracked ones included). Returns null only when no `.git` exists up the path.
+  - `state(dir, against)`: the work tree against `against`, else its base, with changed files since `merge-base <base> HEAD` (untracked ones included), and `uncommitted`, the files changed since HEAD, counted against it. Returns null only when no `.git` exists up the path.
   - `baseOf(root)`: the stored base for the current branch, else the default branch.
   - `root(dir)`, `branchOf(dir)`, `currentBranch(dir)` (`detached at <sha7>` on a detached HEAD).
   - `head(dir): Head?` (`Head(root, branch)`, branch null when detached) / `headBranch(dir)`: read from the HEAD file without running git; null for a missing folder.
@@ -81,7 +83,7 @@ there by class name, so moving or renaming one means updating that file too.
 
 ### Diffs against the base (`BaseDiff.kt`)
 
-- `showBaseDiff(project, state, selected)` (in the editor's preview tab), `showCombinedBaseDiff(project, state)`, `showBaseChangesTree(project, state)`.
+- `showBaseDiff(project, state, selected)` (in the editor's preview tab), `showCombinedBaseDiff(project, state)`, `showBaseChangesTree(project, state)`, `showCommitDiff(project, root, commit, files, selected)` (the diff of a commit's files, in the preview tab), `showUncommittedDiff(project, state, selected)` (the work tree against HEAD, in the preview tab).
 - `plannotator: File?` (looked up on PATH once) and `reviewInPlannotator(project, state)`.
 - `ShowChangesVsBaseAction(selected)`: on a session's menu.
 - `val Kind.status: FileStatus`.

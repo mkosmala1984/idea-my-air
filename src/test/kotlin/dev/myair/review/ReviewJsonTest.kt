@@ -34,7 +34,7 @@ class ReviewJsonTest {
     private val structure = SessionFolders().createFolder(null, "shop", "shop").createFolder("shop", "r", "Review: b").createFolder("shop", "p", "Feature", plan = Plan())
 
     private val git = ReviewGit(
-        GitState("b", false, Path.of("E:/d"), "main", false, "mb", emptyList(), null), "c2", 1,
+        GitState("b", false, Path.of("E:/d"), "main", false, "mb", emptyList(), emptyList(), null), "c2", 1,
         mapOf("c1" to mapOf("a.kt" to listOf(12..12)), "gone" to null), null, "ABC-1", "mb..c2", RangeSize(3, 2), null,
     )
 

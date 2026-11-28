@@ -51,9 +51,13 @@ import dev.myair.actions.basePopup
 import dev.myair.actions.openInIdea
 import dev.myair.actions.openInTerminal
 import dev.myair.actions.showBaseDiff
+import dev.myair.actions.showUncommittedDiff
 import dev.myair.actions.plannotator
 import dev.myair.actions.reviewInPlannotator
 import dev.myair.actions.showBaseChangesTree
+import dev.myair.actions.showCommitDiff
+import dev.myair.actions.Commit
+import dev.myair.actions.FileChange
 import dev.myair.actions.showCombinedBaseDiff
 import dev.myair.actions.status
 import com.intellij.ui.ColoredTreeCellRenderer
@@ -122,6 +126,8 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
     private val fullLists = HashSet<String>()
     /** The folders of the changes tree opened or closed by hand, by path relative to the work tree; the others as [openByDefault]. */
     private val changeFolders = HashMap<String, Boolean>()
+    /** The opened commits of Changes vs base by sha, with their files once read (null while reading). */
+    private val commitFiles = HashMap<String, Result<List<FileChange>>?>()
     /** The opened skills by the session's folder and name, with their files once read (null while reading). */
     private val skills = HashMap<Pair<Path, String>, Result<SkillFiles?>?>()
     /** The folders opened in each skill's tree. */
@@ -155,6 +161,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
             gitReads.forget()
             fullLists.clear()
             changeFolders.clear()
+            commitFiles.clear()
         }
         shownId = id
         render()
@@ -172,7 +179,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         val session = service.sessions.firstOrNull { it.id == id }
         val context = session?.let { contextOf(it, it.workDir.exists(), it.id in service.live, git) }
         val plan = session?.let { planContextOf(it, service.folders, service.sessions) }
-        val shown = listOf(id, context, plan, context?.let { shortAge(it.lastMessage, Instant.now()) }, fullLists.toSet(), skills.toMap(), pinnedSkills(), changesAsTree(), changesFilter())
+        val shown = listOf(id, context, plan, context?.let { shortAge(it.lastMessage, Instant.now()) }, fullLists.toSet(), skills.toMap(), commitFiles.toMap(), pinnedSkills(), changesAsTree(), changesFilter())
         if (!force && shown == rendered) return
         rendered = shown
         val content = when {
@@ -243,39 +250,63 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                 val filter = changesFilter()
                 if (changes == null) row { comment(checkNotNull(git.problem)) }
                 else {
-                    val shown = changes.withIndex().filter { filter.shows(it.value) }
+                    val uncommitted = checkNotNull(git.uncommitted)
+                    // Uncommitted lists the work tree against HEAD, the others against the merge base.
+                    val (listed, diff) = if (filter == ChangesFilter.UNCOMMITTED) uncommitted to ::showUncommittedDiff else changes to ::showBaseDiff
+                    val shown = listed.withIndex().filter { filter.shows(it.value) }
+                    val commits = context.commits
                     // Which changes show, each choice with its count (the chosen one plain text), then the view toggle and the menu.
-                    if (changes.isEmpty()) row { comment("No changes") }
-                    else row {
-                        val parts = ChangesFilter.entries.map<ChangesFilter, JComponent> { choice ->
-                            val text = "${choice.label} ${changes.count(choice::shows)}"
-                            if (choice == filter) JBLabel(text).apply { font = font.deriveFont(Font.BOLD) }
-                            else ActionLink(text) {
-                                PropertiesComponent.getInstance().setValue(CHANGES_FILTER, choice.name)
-                                render()
-                            }
-                        } + InplaceButton(if (asTree) "Show as list" else "Show as tree", if (asTree) AllIcons.Actions.ListFiles else AllIcons.Actions.ShowAsTree) {
-                            PropertiesComponent.getInstance().setValue(CHANGES_AS_TREE, !asTree)
-                            render()
-                        } + InplaceButton("Review all changes against ${git.base}", AllIcons.Actions.More) {
-                            // InplaceButton passes its mouse event as the action's source, not itself.
-                            showChangesMenu(git, (it.source as MouseEvent).component as JComponent)
-                        }
-                        cell(WrapLine(parts)).align(AlignX.FILL)
-                    }
-                    if (changes.isNotEmpty() && shown.isEmpty()) row { comment("No ${filter.label.lowercase()} changes") }
-                    else if (asTree) {
-                        if (shown.isNotEmpty()) row { cell(wrapped(horizontallyScrolled(changesTree(git, changeTree(changes, filter))))).align(AlignX.FILL) }
-                    } else paged("Changes", shown) { (index, change), _ ->
+                    if (changes.isEmpty() && uncommitted.isEmpty() && commits.isEmpty()) row { comment("No changes") }
+                    else {
                         row {
-                            label(KIND_LETTERS.getValue(change.kind)).applyToComponent { foreground = change.kind.status.color }
-                            // The name stays whole; the folder gives way first.
-                            link(change.path.substringAfterLast('/')) { showBaseDiff(project, git, index) }
-                                .applyToComponent { toolTipText = change.path }
-                            val folder = change.path.substringBeforeLast('/', "")
-                            if (folder.isNotEmpty()) cell(commentLabel(folder)).applyToComponent { toolTipText = change.path }.shrinkable()
-                            comment("+${change.added} −${change.removed}")
+                            val parts = ChangesFilter.entries.map<ChangesFilter, JComponent> { choice ->
+                                val count = when (choice) {
+                                    ChangesFilter.COMMITS -> commits.size
+                                    ChangesFilter.UNCOMMITTED -> uncommitted.size
+                                    else -> changes.count(choice::shows)
+                                }
+                                val text = "${choice.label} $count"
+                                if (choice == filter) JBLabel(text).apply { font = font.deriveFont(Font.BOLD) }
+                                else ActionLink(text) {
+                                    PropertiesComponent.getInstance().setValue(CHANGES_FILTER, choice.name)
+                                    render()
+                                }
+                            } + InplaceButton(if (asTree) "Show as list" else "Show as tree", if (asTree) AllIcons.Actions.ListFiles else AllIcons.Actions.ShowAsTree) {
+                                PropertiesComponent.getInstance().setValue(CHANGES_AS_TREE, !asTree)
+                                render()
+                            } + InplaceButton("Review all changes against ${git.base}", AllIcons.Actions.More) {
+                                // InplaceButton passes its mouse event as the action's source, not itself.
+                                showChangesMenu(git, (it.source as MouseEvent).component as JComponent)
+                            }
+                            cell(WrapLine(parts)).align(AlignX.FILL)
                         }
+                        if (filter == ChangesFilter.COMMITS) {
+                            if (commits.isEmpty()) row { comment("No commits since ${git.base}") }
+                            // The newest first; ↑ marks the ones the upstream lacks. A click opens a commit's files under it.
+                            paged("Commits", commits) { commit, _ ->
+                                val opened = commit.sha in commitFiles
+                                row {
+                                    icon(if (opened) AllIcons.General.ArrowDown else AllIcons.General.ArrowRight)
+                                    if (!commit.pushed) label("↑").applyToComponent { foreground = JBColor.ORANGE; toolTipText = "Not pushed" }
+                                    link(commit.subject) { toggleCommit(git, commit) }.applyToComponent { toolTipText = commit.sha }.shrinkable()
+                                    comment(commit.sha.take(7))
+                                }
+                                if (opened) indent {
+                                    val files = commitFiles[commit.sha]
+                                    when {
+                                        files == null -> row { comment("Reading...") }
+                                        files.isFailure -> row { comment(files.exceptionOrNull()?.message.orEmpty()) }
+                                        // As the tree of All, its folders kept apart from the branch's by the commit's sha.
+                                        else -> files.getOrThrow().let { all ->
+                                            val tree = changesTree(changeTree(all, ChangesFilter.ALL), "${commit.sha}:") { showCommitDiff(project, git.root, commit, all, it) }
+                                            row { cell(wrapped(horizontallyScrolled(tree))).align(AlignX.FILL) }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (shown.isEmpty()) row { comment("No ${filter.label.lowercase()} changes") }
+                        else if (asTree) row { cell(wrapped(horizontallyScrolled(changesTree(changeTree(listed, filter)) { diff(project, git, it) }))).align(AlignX.FILL) }
+                        else paged("Changes", shown) { (index, change), _ -> changeRow(change) { diff(project, git, index) } }
                     }
                 }
             }
@@ -412,9 +443,9 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
 
     /**
      * [root]'s folders and files as Branch Diff shows them, every folder open but test folders ([openByDefault]) until opened
-     * or closed here (kept by path across renders, until another session is shown); a click on a file opens its diff against the base.
+     * or closed here (kept by [keys] and path across renders, until another session is shown); a click on a file runs [open] with its index.
      */
-    private fun changesTree(git: GitState, root: ChangeDir): Tree {
+    private fun changesTree(root: ChangeDir, keys: String = "", open: (Int) -> Unit): Tree {
         val nodes = HashMap<String, DefaultMutableTreeNode>()
         fun node(change: ChangeNode, path: String): DefaultMutableTreeNode = DefaultMutableTreeNode(change).also { node ->
             if (change is ChangeDir) {
@@ -423,7 +454,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
             }
         }
         val top = node(root, "")
-        val keys = nodes.entries.associate { (path, node) -> node to path }
+        val folderKeys = nodes.entries.associate { (path, node) -> node to keys + path }
         return Tree(DefaultTreeModel(top)).apply {
             isRootVisible = false
             showsRootHandles = true
@@ -453,21 +484,21 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                     if (removed > 0) append("  −$removed", SimpleTextAttributes(SimpleTextAttributes.STYLE_SMALLER, FileStatus.DELETED.color))
                 }
             }
-            fun open(node: DefaultMutableTreeNode) = node.isRoot || changeFolders[keys.getValue(node)] ?: openByDefault(node.userObject as ChangeDir)
+            fun opened(node: DefaultMutableTreeNode) = node.isRoot || changeFolders[folderKeys.getValue(node)] ?: openByDefault(node.userObject as ChangeDir)
             // Only a folder with no closed folder above it: expanding one opens its parents too.
             for (node in nodes.values) {
-                if (node.path.all { open(it as DefaultMutableTreeNode) }) expandPath(TreePath(node.path))
+                if (node.path.all { opened(it as DefaultMutableTreeNode) }) expandPath(TreePath(node.path))
             }
             addTreeExpansionListener(object : TreeExpansionListener {
-                override fun treeExpanded(event: TreeExpansionEvent) { changeFolders[keys.getValue(event.path.lastPathComponent as DefaultMutableTreeNode)] = true }
-                override fun treeCollapsed(event: TreeExpansionEvent) { changeFolders[keys.getValue(event.path.lastPathComponent as DefaultMutableTreeNode)] = false }
+                override fun treeExpanded(event: TreeExpansionEvent) { changeFolders[folderKeys.getValue(event.path.lastPathComponent as DefaultMutableTreeNode)] = true }
+                override fun treeCollapsed(event: TreeExpansionEvent) { changeFolders[folderKeys.getValue(event.path.lastPathComponent as DefaultMutableTreeNode)] = false }
             })
             addMouseListener(object : MouseAdapter() {
                 override fun mouseClicked(event: MouseEvent) {
                     // The second click of a double-click would open the diff again; the preview tab is kept by a double-click on it.
                     if (event.clickCount != 1) return
                     val file = (getPathForLocation(event.x, event.y)?.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? ChangeFile ?: return
-                    showBaseDiff(project, git, file.index)
+                    open(file.index)
                 }
             })
         }
@@ -502,6 +533,30 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         val host = FileEditorManager.getInstance(project).openFile(tabFileOf(tab), true).filterIsInstance<SessionPaneHost>().single()
         val pane = checkNotNull(host.pane) { "the tab of session ${tab.sessionId} shows no terminal" }
         if (!pane.type(command)) Messages.showInfoMessage(project, "The session's tab does not run claude.", "Paste Skill Command")
+    }
+
+    /** A row of a changed file: its kind, name, folder and line counts; a click on the name runs [open]. */
+    private fun Panel.changeRow(change: FileChange, open: () -> Unit) = row {
+        label(KIND_LETTERS.getValue(change.kind)).applyToComponent { foreground = change.kind.status.color }
+        // The name stays whole; the folder gives way first.
+        link(change.path.substringAfterLast('/')) { open() }.applyToComponent { toolTipText = change.path }
+        val folder = change.path.substringBeforeLast('/', "")
+        if (folder.isNotEmpty()) cell(commentLabel(folder)).applyToComponent { toolTipText = change.path }.shrinkable()
+        comment("+${change.added} −${change.removed}")
+    }
+
+    /** Opens or closes [commit] of [git]'s branch in Changes vs base, reading its files off the EDT. */
+    private fun toggleCommit(git: GitState, commit: Commit) {
+        if (commit.sha in commitFiles) commitFiles -= commit.sha
+        else {
+            commitFiles[commit.sha] = null
+            val stage = if (commit.pushed) FileChange.Stage.PUSHED else FileChange.Stage.COMMITTED
+            background(project, "Reading commit", { runCatching { Git.commitChanges(git.root, commit.sha, stage) } }) {
+                if (commit.sha in commitFiles) commitFiles[commit.sha] = it
+                render()
+            }
+        }
+        render()
     }
 
     /** Opens or closes the skill [key], reading its files off the EDT from [profile]'s directory. */

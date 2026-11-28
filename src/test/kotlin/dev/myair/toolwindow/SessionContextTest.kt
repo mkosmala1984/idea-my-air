@@ -63,10 +63,10 @@ class SessionContextTest {
     fun `a session moved to another work tree shows that one and where it started, a changed branch the one it started on`() {
         val worktree = main.resolve(".claude/worktrees/x")
         val started = session(main).copy(workDir = worktree, startBranch = "main")
-        val git = GitState("worktree-x", false, worktree, "main", true, null, emptyList(), null)
-        val moved = contextOf(started, cwdExists = true, live = false, read = GitRead(Result.success(git), worktree, emptyMap()))
+        val git = GitState("worktree-x", false, worktree, "main", true, null, emptyList(), emptyList(), null)
+        val moved = contextOf(started, cwdExists = true, live = false, read = GitRead(Result.success(git), emptyList(), worktree, emptyMap()))
         assertEquals(listOf(worktree, true, main, "main"), listOf(moved.cwd, moved.worktree, moved.startedIn, moved.startBranch))
-        val stayed = contextOf(started, cwdExists = true, live = false, read = GitRead(Result.success(git.copy(branch = "main", root = main)), main, emptyMap()))
+        val stayed = contextOf(started, cwdExists = true, live = false, read = GitRead(Result.success(git.copy(branch = "main", root = main)), emptyList(), main, emptyMap()))
         assertEquals(listOf(main, false, null, null), listOf(stayed.cwd, stayed.worktree, stayed.startedIn, stayed.startBranch))
         // Before git is read the branch now is unknown, so no start branch is told.
         assertEquals(null, contextOf(started, cwdExists = true, live = false, read = null).startBranch)
@@ -96,7 +96,7 @@ class SessionContextTest {
         val gone = Path.of("E:/gone")
         val session = session(main).copy(addedDirs = listOf(plans, docs, gone))
         val read = GitRead(
-            Result.failure(IllegalStateException("git: not a work tree")), main,
+            Result.failure(IllegalStateException("git: not a work tree")), emptyList(), main,
             mapOf(plans to Result.success("main"), docs to Result.failure(IllegalStateException("git: broken")), gone to Result.success(null)),
         )
         val context = contextOf(session, cwdExists = true, live = false, read = read)
@@ -121,8 +121,8 @@ class SessionContextTest {
         val inside = main.resolve("src/A.kt")
         val outside = Path.of("C:/Users/me/.claude/scripts/s.mjs")
         val written = session(main, listOf(inside, outside))
-        val git = GitState("main", false, main, "origin/main", true, null, emptyList(), null)
-        assertEquals(listOf(outside), contextOf(written, cwdExists = true, live = false, read = GitRead(Result.success(git), main, emptyMap())).files)
+        val git = GitState("main", false, main, "origin/main", true, null, emptyList(), emptyList(), null)
+        assertEquals(listOf(outside), contextOf(written, cwdExists = true, live = false, read = GitRead(Result.success(git), emptyList(), main, emptyMap())).files)
         assertEquals(listOf(inside, outside), contextOf(written, cwdExists = true, live = false, read = null).files)
     }
 
