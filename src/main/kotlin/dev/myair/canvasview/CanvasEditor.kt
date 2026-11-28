@@ -52,6 +52,11 @@ class CanvasEditor(project: Project, private val file: CanvasVirtualFile) : Mana
 
     override fun profileToCheck() = CanvasTabs.getInstance().profileToCheck(file.folderId)
 
+    /** Whether the board is read-only: the page is told, and the panel ignores board edits and moves. */
+    var readOnly: Boolean
+        get() = panel?.readOnly ?: false
+        set(value) { panel?.readOnly = value }
+
     override fun forgetManager() {
         CanvasTabs.getInstance().tabs.forgetManager(file.folderId)
     }
@@ -100,6 +105,22 @@ class StackCanvasPanelAction : DumbAwareToggleAction("Canvas Above Terminal", "S
 
     override fun setSelected(e: AnActionEvent, state: Boolean) {
         checkNotNull(canvasEditorOf(e)).stacked = state
+    }
+}
+
+/** Read-Only Board on a canvas tab's menu: stops the user editing and moving board shapes; clicks still work. */
+class ReadOnlyCanvasAction : DumbAwareToggleAction("Read-Only Board", "Prevent the user from editing and moving the board (clicks and the terminal keep working)", null) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.presentation.isEnabledAndVisible = canvasEditorOf(e) != null
+    }
+
+    override fun isSelected(e: AnActionEvent) = canvasEditorOf(e)?.readOnly ?: false
+
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        checkNotNull(canvasEditorOf(e)).readOnly = state
     }
 }
 

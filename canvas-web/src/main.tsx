@@ -9,7 +9,7 @@ import { installBridge, parseSummary, wireAction, wireErrors } from "./bridge";
 import { canvasLibrary } from "./library";
 import type { ShowCall } from "./protocol";
 import { BOARD_SAMPLE, SAMPLE } from "./sample";
-import { BoardEditContext, BoardMoveContext, BoardReportContext, DarkContext } from "./board/BoardView";
+import { BoardEditContext, BoardMoveContext, BoardReportContext, DarkContext, ReadOnlyContext } from "./board/BoardView";
 import type { BoardReport } from "./board/layout";
 
 const started = performance.now();
@@ -89,6 +89,7 @@ function Canvas() {
   }, []);
   return (
     <DarkContext.Provider value={frame.dark}>
+    <ReadOnlyContext.Provider value={frame.readOnly ?? false}>
     <BoardMoveContext.Provider value={(move) => bridge.post({ type: "move", frame: frame.frame, ...move })}>
     <BoardEditContext.Provider value={(board, edit) => bridge.post({ type: "edit", frame: frame.frame, board, ...edit })}>
     <ThemeProvider mode={frame.dark ? "dark" : "light"}>
@@ -108,6 +109,7 @@ function Canvas() {
     </ThemeProvider>
     </BoardEditContext.Provider>
     </BoardMoveContext.Provider>
+    </ReadOnlyContext.Provider>
     </DarkContext.Provider>
   );
 }
