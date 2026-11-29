@@ -413,6 +413,62 @@ internal fun sessionListRow(
     return row
 }
 
+/** Generic selectable row for Plans, Reviews, Scheduled Alerts, and Orphaned Worktrees. */
+internal fun attentionListRow(
+    icon: Icon,
+    title: String,
+    pills: List<Triple<String, SemanticTone, String?>>,
+    subtitle: String?,
+    trailingText: String?,
+    accent: Color?,
+    boldTitle: Boolean = false,
+    trailingAction: JComponent? = null,
+    onSelect: () -> Unit,
+    onOpen: () -> Unit,
+): SelectableRowPanel {
+    val row = SelectableRowPanel(accent, onSelect, onOpen)
+    val left = JPanel().apply {
+        layout = BoxLayout(this, BoxLayout.Y_AXIS)
+        isOpaque = false
+    }
+    val topLine = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+        isOpaque = false
+        alignmentX = 0f
+    }
+    topLine.add(JBLabel(icon))
+    topLine.add(JBLabel(title).apply {
+        font = if (boldTitle) JBUI.Fonts.label().asBold() else JBUI.Fonts.label()
+    })
+    for ((text, tone, tip) in pills) {
+        topLine.add(StatusPill(text, tone, tip))
+    }
+    left.add(topLine)
+    if (!subtitle.isNullOrBlank()) {
+        left.add(JBLabel(subtitle).apply {
+            alignmentX = 0f
+            border = JBUI.Borders.empty(2, 22, 0, 0)
+            foreground = UIUtil.getContextHelpForeground()
+            font = JBUI.Fonts.smallFont()
+        })
+    }
+    if (trailingText != null || trailingAction != null) {
+        val right = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+            isOpaque = false
+            trailingText?.let {
+                add(JBLabel(it).apply {
+                    foreground = UIUtil.getContextHelpForeground()
+                    font = JBUI.Fonts.smallFont()
+                })
+            }
+            trailingAction?.let(::add)
+        }
+        row.add(right, BorderLayout.EAST)
+    }
+    row.add(left, BorderLayout.CENTER)
+    row.wireInteractions()
+    return row
+}
+
 /** Section header inside the list pane. */
 internal fun listSectionHeader(title: String, count: Int, tone: SemanticTone? = null, trailing: JComponent? = null): JPanel {
     return object : JPanel(BorderLayout()) {

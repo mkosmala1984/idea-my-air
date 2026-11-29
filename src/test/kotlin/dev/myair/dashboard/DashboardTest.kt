@@ -13,10 +13,24 @@ import dev.myair.folders.PlanStatus
 import dev.myair.folders.PlanTask
 import dev.myair.folders.Milestone
 import dev.myair.folders.SessionFolders
+import dev.myair.schedule.RunRecord
+import dev.myair.schedule.RunState
+import dev.myair.schedule.Schedule
+import dev.myair.schedule.ScheduledTask
+import dev.myair.store.BranchReview
+import dev.myair.store.Finding
+import dev.myair.store.FindingState
+import dev.myair.store.PlanManager
+import dev.myair.store.Preset
+import dev.myair.store.Report
+import dev.myair.store.Run
+import dev.myair.store.Severity
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalTime
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -319,5 +333,105 @@ class DashboardTest {
             needsYou = listOf(PulseSession(session("n", 0), SessionStatus.NEEDS_INPUT, false, "dialog", now, false, null)),
         )
         assertEquals(Lens.PULSE, defaultLens(needsYou, Lens.CLEANUP))
+    }
+
+    @Test
+    fun `cross-surface Pulse mappers surface waiting plans, review blockers or active runs, and failed or unread scheduled tasks`() {
+        val alpha = Path.of("/work/alpha")
+        val planWaiting = Folder(
+            id = "p-wait", name = "Auth Plan", dirs = listOf(alpha.toString()),
+            plan = Plan(
+                description = "Implement JWT auth",
+                milestones = listOf(
+                    Milestone(
+                        "M1", "M1",
+                        tasks = listOf(
+                            PlanTask("T1", "Approval", PlanStatus.WAITING, next = "Approve spec"),
+                            PlanTask("T2", "Env", PlanStatus.BLOCKED, next = "Add secret"),
+                            PlanTask("T3", "Done", PlanStatus.DONE),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val planClear = Folder(
+            id = "p-clear", name = "Clear Plan",
+            plan = Plan(milestones = listOf(Milestone("M2", "M2", tasks = listOf(PlanTask("T4", "Running", PlanStatus.IN_PROGRESS))))),
+        )
+        val revFolder = Folder(id = "r-1", name = "Review: feat")
+        val revClearFolder = Folder(id = "r-2", name = "Review: clean")
+        val folders = SessionFolders(listOf(planWaiting, planClear, revFolder, revClearFolder), nextId = 5)
+
+        val plans = planAttentionsOf(folders)
+        assertEquals(1, plans.size)
+        assertEquals("p-wait", plans.single().folderId)
+        assertEquals(1, plans.single().waitingCount)
+        assertEquals(1, plans.single().blockedCount)
+        assertEquals("alpha", plans.single().project)
+
+        val blockerFinding = Finding(
+            "F1", "Auth.kt", "security",
+            listOf(Report("run1", "sec", "abc", 42, Severity.blocker, "Missing check", "bypass")),
+            state = FindingState.open,
+        )
+        val majorFinding = Finding(
+            "F2", "Auth.kt", "style",
+            listOf(Report("run1", "sec", "abc", 10, Severity.major, "Nit", "none")),
+            state = FindingState.open,
+        )
+        val activeReview = BranchReview(
+            branch = "feat/auth", base = "main", dir = alpha, pr = 12, plan = null,
+            manager = PlanManager("mgr1", alpha, alpha, "default"),
+            summary = null, chapters = emptyList(),
+            runs = listOf(Run("run1", "sec", "s1", "job1", "main..HEAD", now.toString())),
+            findings = listOf(blockerFinding, majorFinding),
+            questions = emptyList(), next = mapOf("F" to 3),
+        )
+        val cleanReview = activeReview.copy(
+            branch = "feat/done",
+            runs = listOf(Run("run2", "sec", "s2", "job2", "main..HEAD", now.toString(), reported = now.toString())),
+            findings = listOf(blockerFinding.copy(state = FindingState.fixed, fixCommit = "def1234")),
+        )
+        val reviews = reviewAttentionsOf(
+            folders,
+            mapOf("r-1" to Result.success(activeReview), "r-2" to Result.success(cleanReview)),
+            mapOf("job1" to SessionStatus.WORKING),
+        )
+        assertEquals(1, reviews.size)
+        assertEquals(1, reviews.single().blockerCount)
+        assertEquals(1, reviews.single().activeRunCount)
+        assertEquals("alpha", reviews.single().project)
+
+        val taskFail = ScheduledTask(
+            "t-fail", Preset("Nightly", project = alpha.toString(), prompt = "check"),
+            Schedule(setOf(DayOfWeek.MONDAY), LocalTime.of(8, 0)), true, emptyList(), null, now - Duration.ofDays(2),
+        )
+        val taskUnread = ScheduledTask(
+            "t-unread", Preset("Morning", project = alpha.toString(), prompt = "digest"),
+            Schedule(DayOfWeek.entries.toSet(), LocalTime.of(9, 0)), true, emptyList(), null, now - Duration.ofDays(2),
+        )
+        val runs = mapOf(
+            "t-fail" to listOf(
+                RunRecord("t-fail", now - Duration.ofHours(1), false, 1L, Instant.EPOCH, "sf", RunState.FAILED, "claude missing", false, now - Duration.ofHours(1)),
+                RunRecord("t-fail", now, false, 1L, Instant.EPOCH, "ss", RunState.SKIPPED, "previous run still running", false, now),
+            ),
+            "t-unread" to listOf(
+                RunRecord("t-unread", now - Duration.ofMinutes(30), false, 1L, Instant.EPOCH, "su", RunState.RAN, null, false, now - Duration.ofMinutes(30)),
+            ),
+        )
+        val alerts = scheduledAlertsOf(listOf(taskFail, taskUnread), runs, setOf("su"))
+        assertEquals(2, alerts.size)
+        assertTrue(alerts[0].failed)
+        assertEquals("claude missing", alerts[0].error)
+        assertTrue(alerts[1].unread)
+        assertEquals("su", alerts[1].sessionId)
+
+        val deck = dispatchDeckOf(
+            emptyList(), emptyMap(), emptySet(), emptySet(), folders, emptyMap(), emptyMap(), emptyMap(),
+            DashboardFilters(), now, plansAttention = plans, reviewsAttention = reviews, scheduledAlerts = alerts,
+        )
+        assertEquals(1, deck.flights.reviewBlockers)
+        assertEquals(2, deck.flights.waitingPlanTasks)
+        assertEquals(1, deck.flights.failedScheduled)
     }
 }
