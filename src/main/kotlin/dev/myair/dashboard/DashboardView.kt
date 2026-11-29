@@ -86,6 +86,7 @@ data class ReviewAttention(
     val blockerSummaries: List<String>,
     val activeRunCount: Int,
     val runStatuses: List<String>,
+    val error: String? = null,
 )
 
 /** A scheduled task whose latest decisive run failed or whose latest run session is unread. */
@@ -93,7 +94,7 @@ data class ScheduledAlert(
     val taskId: String,
     val name: String,
     val schedule: String,
-    val directory: Path,
+    val directory: Path?,
     val project: String?,
     val sessionId: String?,
     val failed: Boolean,

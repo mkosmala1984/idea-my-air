@@ -1,5 +1,6 @@
 package dev.myair.dashboard
 
+import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -7,13 +8,16 @@ import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.fileEditor.FileEditor
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.InputValidator
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
@@ -31,9 +35,11 @@ import dev.myair.actions.Git
 import dev.myair.actions.GitState
 import dev.myair.actions.background
 import dev.myair.actions.continueSession
+import dev.myair.actions.openInTerminal
 import dev.myair.actions.showBaseDiff
 import dev.myair.actions.showUncommittedDiff
 import dev.myair.claude.ClaudeSession
+import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
 import dev.myair.claude.TaskStatus
 import dev.myair.editor.ClaudeSessionOpener
@@ -41,14 +47,25 @@ import dev.myair.editor.SessionTerminals
 import dev.myair.editor.sessionIcon
 import dev.myair.folders.PlanStatus
 import dev.myair.planview.PlanOpener
+import dev.myair.planview.sessionFileOf
 import dev.myair.prompt.showPromptPopup
 import dev.myair.review.ReviewService
 import dev.myair.reviewview.ReviewOpener
+import dev.myair.reviewview.chooseProfile
+import dev.myair.reviewview.prNumber
+import dev.myair.reviewview.startReview
+import dev.myair.schedule.RunRecord
+import dev.myair.schedule.RunRecords
+import dev.myair.schedule.ScheduledRuns
+import dev.myair.schedule.ScheduledTask
+import dev.myair.schedule.ScheduledTaskStore
+import dev.myair.schedule.ui.openScheduledTasks
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.service.LatestRead
 import dev.myair.store.DEFAULT_PROFILE
 import dev.myair.store.Homes
 import dev.myair.toolwindow.PaneFont
+import dev.myair.toolwindow.WrapLine
 import dev.myair.toolwindow.openFile
 import dev.myair.toolwindow.shortAge
 import java.awt.BorderLayout
@@ -69,6 +86,7 @@ import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
+import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import kotlin.io.path.isDirectory
@@ -87,6 +105,7 @@ class DashboardEditorProvider : FileEditorProvider, DumbAware {
 class DashboardEditor(private val project: Project, private val file: DashboardVirtualFile) : UserDataHolderBase(), FileEditor {
     private val service = ClaudeSessionsService.getInstance()
     private val terminals = SessionTerminals.getInstance()
+    private val reviews = ReviewService.getInstance()
     private val facts = GitFacts(Homes.myAir.resolve("dashboard-git.json"))
     private val store = AnalysisStore(Homes.myAir.resolve("analysis"))
 
@@ -104,14 +123,46 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
     private val storePool = AppExecutorUtil.createBoundedApplicationPoolExecutor("Session analyses store", 1)
     private val analysisPool = AppExecutorUtil.createBoundedApplicationPoolExecutor("Session analysis", 3)
     private val inspectorPool = AppExecutorUtil.createBoundedApplicationPoolExecutor("Dashboard inspector", 1)
+    private val scheduledPool = AppExecutorUtil.createBoundedApplicationPoolExecutor("Dashboard scheduled", 1)
+    private val worktreePool = AppExecutorUtil.createBoundedApplicationPoolExecutor("Dashboard worktrees", 1)
 
     private var currentLens: Lens = readStoredLastLens() ?: Lens.PULSE
     private var initialLensResolved = false
+    private var userChoseLens = false
     private var filters = DashboardFilters(
         days = readStoredDays(),
         sort = readStoredSort(),
     )
     private var updatingControls = false
+
+    private data class ScheduledSnapshot(
+        val tasks: Result<List<ScheduledTask>>,
+        val runsByTask: Map<String, List<RunRecord>>,
+        val brokenRecords: Map<Path, String>,
+    )
+
+    private var scheduledSnapshot = ScheduledSnapshot(Result.success(emptyList()), emptyMap(), emptyMap())
+    private var scheduledLoaded = false
+    private var worktreeScan: WorktreeScan? = null
+    private var worktreeGeneration = 0
+
+    private data class WorktreeScanKey(
+        val candidateDirs: Set<Path>,
+        val sessionDirs: List<Triple<String, Path, Path>>,
+        val settled: Set<String>,
+        val liveCwds: Map<String, Path>,
+        val runningDirs: List<Path>,
+        val generation: Int,
+    )
+
+    private data class WorktreeScanRequest(
+        val key: WorktreeScanKey,
+        val sessions: List<ClaudeSession>,
+        val live: Map<String, LiveSession>,
+    ) {
+        override fun equals(other: Any?): Boolean = other is WorktreeScanRequest && key == other.key
+        override fun hashCode(): Int = key.hashCode()
+    }
 
     private sealed interface ItemKey {
         data class Session(val id: String) : ItemKey
@@ -262,7 +313,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         border = JBUI.Borders.empty()
         viewport.background = DECK_CARD
     }
-    private val inspectorActionBar = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
+    private val inspectorActionBar = JPanel(BorderLayout()).apply {
         background = DECK_BAR
         border = JBUI.Borders.empty(8, 12)
     }
@@ -326,6 +377,39 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         }
     }
 
+    private val scheduledReads = LatestRead<Unit, ScheduledSnapshot>(
+        scheduledPool,
+        { ApplicationManager.getApplication().invokeLater(it, ModalityState.any()) { project.isDisposed } },
+        {
+            val tasks = ScheduledTaskStore.INSTANCE.read()
+            val runs = tasks.getOrNull().orEmpty().associate { it.id to RunRecords.INSTANCE.of(it.id) }
+            ScheduledSnapshot(tasks, runs, RunRecords.INSTANCE.broken())
+        },
+    ) { _, result ->
+        scheduledLoaded = true
+        result.onSuccess { scheduledSnapshot = it }
+        rebuild()
+    }
+
+    private val worktreeReads = LatestRead<WorktreeScanRequest, WorktreeScan>(
+        worktreePool,
+        { ApplicationManager.getApplication().invokeLater(it, ModalityState.any()) { project.isDisposed } },
+        { req ->
+            val mainRoots = collectMainRoots(req.key.candidateDirs)
+            scanWorktrees(mainRoots, req.sessions, req.key.settled, req.live, req.key.runningDirs)
+        },
+    ) { _, result ->
+        result.onSuccess {
+            worktreeScan = it
+            rebuild()
+        }.onFailure { err ->
+            worktreeScan = WorktreeScan(emptyMap(), emptyList(), listOf(err.message ?: err.toString()))
+            rebuild()
+        }
+    }
+
+    private val scheduledTimer = Timer(30_000) { scheduledReads.request(Unit) }
+
     private val partials = HashMap<String, Result<SessionGit>>()
     private var partialsQueued = false
 
@@ -347,8 +431,10 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
 
         installKeyboardShortcuts()
         service.subscribe(this, ::update)
-        terminals.subscribe(this, ::rebuild)
+        reviews.subscribe(this, ::update)
+        terminals.subscribe(this) { updateWorktrees(); rebuild() }
         subscribeAppearance(this) { rebuild(forceInspector = true) }
+        scheduledTimer.start()
         update()
     }
 
@@ -369,6 +455,8 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
     private fun update() {
         nothingToAnalyze = false
         storeReads.request(Unit)
+        scheduledReads.request(Unit)
+        updateWorktrees()
         val deck = buildDeck()
         // Ask GitFacts for every non-Pulse, non-settled session independent of active filters so switching filters has instant facts.
         val allNonPulse = allNonPulseSessions()
@@ -377,6 +465,45 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
             reads.request(allNonPulse)
         }
         rebuild(deck)
+    }
+
+    private fun collectRunningDirsOnEdt(): List<Path> {
+        val live = service.live
+        val openTabDirs = ProjectManager.getInstance().openProjects.flatMap { p ->
+            FileEditorManager.getInstance(p).openFiles.mapNotNull { sessionFileOf(it)?.cwd }
+        }
+        val detachedDirs = terminals.detached().map { it.second.cwd }
+        val serviceRunning = service.listed.filter { it.id in live }.flatMap { listOf(it.cwd, it.workDir) }
+        val liveCwds = live.values.map { it.cwd }
+        return (serviceRunning + liveCwds + openTabDirs + detachedDirs).map { it.toAbsolutePath().normalize() }.distinct()
+    }
+
+    private fun collectCandidateDirsOnEdt(): Set<Path> {
+        val sessionDirs = service.listed.flatMap { listOf(it.project, it.workDir) }
+        val folderDirs = service.folders.all().mapNotNull { it.startDir?.let(Path::of) }.toList()
+        val projectDirs = ProjectManager.getInstance().openProjects.mapNotNull { it.basePath?.let(Path::of) }
+        return (sessionDirs + folderDirs + projectDirs).mapTo(LinkedHashSet()) { it.toAbsolutePath().normalize() }
+    }
+
+    private fun updateWorktrees(force: Boolean = false) {
+        if (force) worktreeGeneration++
+        val sessions = service.listed
+        val live = service.live
+        val settled = service.pins.settled
+        val runningDirs = collectRunningDirsOnEdt()
+        val candidates = collectCandidateDirsOnEdt()
+        val key = WorktreeScanKey(
+            candidateDirs = candidates,
+            sessionDirs = sessions.map { Triple(it.id, it.cwd, it.workDir) },
+            settled = settled,
+            liveCwds = live.mapValues { it.value.cwd },
+            runningDirs = runningDirs,
+            generation = worktreeGeneration,
+        )
+        val req = WorktreeScanRequest(key, sessions, live)
+        if (force || worktreeReads.asked != req) {
+            worktreeReads.request(req)
+        }
     }
 
     private fun allNonPulseSessions(): List<ClaudeSession> {
@@ -402,6 +529,11 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         val fresh = git.filterValues { (read, _) ->
             current[read.id]?.let { it.lastMessage == read.lastMessage && it.changedFiles == read.changedFiles } == true
         }
+        val plansAttention = planAttentionsOf(service.folders)
+        val reviewsAttention = reviewAttentionsOf(service.folders, reviews.reviews, reviews.liveJobs)
+        val scheduledAlerts = scheduledSnapshot.tasks.getOrNull()?.let { tasks ->
+            scheduledAlertsOf(tasks, scheduledSnapshot.runsByTask, service.unread)
+        }.orEmpty()
         return dispatchDeckOf(
             sessions = listed,
             live = service.live,
@@ -414,6 +546,11 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
             filters = filters,
             now = now,
             detachedTimes = terminals.detachedTimes(),
+            plansAttention = plansAttention,
+            reviewsAttention = reviewsAttention,
+            scheduledAlerts = scheduledAlerts,
+            orphanedWorktrees = worktreeScan?.orphaned.orEmpty(),
+            worktreeStatuses = worktreeScan?.sessionWorktrees.orEmpty(),
         )
     }
 
@@ -421,8 +558,8 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         val now = Instant.now()
         latestDeck = deck
 
-        if (!initialLensResolved && service.loaded) {
-            initialLensResolved = true
+        if (!initialLensResolved && service.loaded && !userChoseLens) {
+            if (scheduledLoaded) initialLensResolved = true
             currentLens = defaultLens(deck.pulse, readStoredLastLens())
         }
 
@@ -532,28 +669,41 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
             }
             Lens.CLEANUP -> {
                 cleanupBatchBar.removeAll()
+                cleanupBatchBar.layout = BorderLayout()
                 val mergedIds = deck.cleanup.merged.map { it.row.session.id }
                 val doneIds = deck.cleanup.haikuDone.map { it.row.session.id }
                 val staleIds = deck.cleanup.stale.map { it.row.session.id }
-                cleanupBatchBar.add(JButton("Settle merged (${mergedIds.size})").apply {
-                    isFocusable = false
-                    isEnabled = mergedIds.isNotEmpty()
-                    addActionListener { service.updatePins { it.settle(mergedIds) } }
-                })
-                cleanupBatchBar.add(JButton("Settle Haiku done (${doneIds.size})").apply {
-                    isFocusable = false
-                    isEnabled = doneIds.isNotEmpty()
-                    addActionListener { service.updatePins { it.settle(doneIds) } }
-                })
-                cleanupBatchBar.add(JButton("Settle stale (${staleIds.size})").apply {
-                    isFocusable = false
-                    isEnabled = staleIds.isNotEmpty()
-                    addActionListener {
-                        if (Messages.showYesNoDialog(project, "Settle ${staleIds.size} stale sessions?", "Settle Stale Sessions", null) == Messages.YES) {
-                            service.updatePins { it.settle(staleIds) }
+                val removableTargets = batchRemovalTargets(
+                    deck.cleanup.merged + deck.cleanup.haikuDone,
+                    protectedSessionDirs(deck),
+                )
+                val buttons = listOf(
+                    JButton("Settle merged (${mergedIds.size})").apply {
+                        isFocusable = false
+                        isEnabled = mergedIds.isNotEmpty()
+                        addActionListener { service.updatePins { it.settle(mergedIds) } }
+                    },
+                    JButton("Settle & remove clean worktrees (${removableTargets.size})").apply {
+                        isFocusable = false
+                        isEnabled = removableTargets.isNotEmpty()
+                        addActionListener { confirmAndRemoveWorktrees(removableTargets, settleSessions = true) }
+                    },
+                    JButton("Settle Haiku done (${doneIds.size})").apply {
+                        isFocusable = false
+                        isEnabled = doneIds.isNotEmpty()
+                        addActionListener { service.updatePins { it.settle(doneIds) } }
+                    },
+                    JButton("Settle stale (${staleIds.size})").apply {
+                        isFocusable = false
+                        isEnabled = staleIds.isNotEmpty()
+                        addActionListener {
+                            if (Messages.showYesNoDialog(project, "Settle ${staleIds.size} stale sessions?", "Settle Stale Sessions", null) == Messages.YES) {
+                                service.updatePins { it.settle(staleIds) }
+                            }
                         }
-                    }
-                })
+                    },
+                )
+                cleanupBatchBar.add(WrapLine(buttons, hgap = JBUI.scale(8), vgap = JBUI.scale(4)), BorderLayout.CENTER)
                 PaneFont.growAll(cleanupBatchBar)
                 contextBarHost.add(cleanupBatchBar, BorderLayout.CENTER)
                 contextBarHost.add(thinDivider(), BorderLayout.SOUTH)
@@ -599,7 +749,9 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         when (currentLens) {
             Lens.PULSE -> {
                 val pulse = deck.pulse
-                if (pulse.isEmpty) {
+                val scheduledReadErr = scheduledSnapshot.tasks.exceptionOrNull()
+                val brokenRecords = scheduledSnapshot.brokenRecords
+                if (pulse.isEmpty && scheduledReadErr == null && brokenRecords.isEmpty()) {
                     listContent.add(buildPulseEmptyState())
                 } else {
                     if (pulse.needsYou.isNotEmpty()) {
@@ -637,6 +789,96 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                             )
                         }
                     }
+                    val plansAndReviewsCount = pulse.plansAttention.size + pulse.reviewsAttention.size
+                    if (plansAndReviewsCount > 0) {
+                        listContent.add(listSectionHeader("Plans & Reviews Attention", plansAndReviewsCount, TONE_AMBER))
+                        for (plan in pulse.plansAttention) {
+                            val key = ItemKey.Plan(plan.folderId)
+                            keys += key
+                            val pills = buildList {
+                                if (plan.blockedCount > 0) add(Triple("${plan.blockedCount} blocked", TONE_RED, null))
+                                if (plan.waitingCount > 0) add(Triple("${plan.waitingCount} waiting", TONE_AMBER, null))
+                            }
+                            val taskSummary = plan.tasks.take(2).joinToString(", ") { "${it.id} ${it.title}" }
+                            val panel = attentionListRow(
+                                icon = AllIcons.Nodes.Folder,
+                                title = plan.name,
+                                pills = pills,
+                                subtitle = "${plan.path} · $taskSummary",
+                                trailingText = plan.project,
+                                accent = if (plan.blockedCount > 0) TONE_RED.fg else TONE_AMBER.fg,
+                                boldTitle = true,
+                                onSelect = { selectItem(key) },
+                                onOpen = { openItem(key) },
+                            )
+                            rows[key] = panel
+                            listContent.add(panel)
+                        }
+                        for (rev in pulse.reviewsAttention) {
+                            val key = ItemKey.Review(rev.folderId)
+                            keys += key
+                            val pills = buildList {
+                                if (rev.error != null) add(Triple("unreadable", TONE_RED, rev.error))
+                                if (rev.blockerCount > 0) add(Triple("${rev.blockerCount} blocker" + if (rev.blockerCount == 1) "" else "s", TONE_AMBER, null))
+                                if (rev.activeRunCount > 0) add(Triple("${rev.activeRunCount} running", TONE_ORANGE, null))
+                            }
+                            val panel = attentionListRow(
+                                icon = dev.myair.editor.REVIEW_ICON,
+                                title = rev.name,
+                                pills = pills,
+                                subtitle = rev.error ?: "${rev.branch} → ${rev.base}",
+                                trailingText = rev.project,
+                                accent = when {
+                                    rev.error != null -> TONE_RED.fg
+                                    rev.blockerCount > 0 -> TONE_AMBER.fg
+                                    else -> TONE_ORANGE.fg
+                                },
+                                boldTitle = rev.blockerCount > 0 || rev.error != null,
+                                onSelect = { selectItem(key) },
+                                onOpen = { openItem(key) },
+                            )
+                            rows[key] = panel
+                            listContent.add(panel)
+                        }
+                    }
+                    if (pulse.scheduledAlerts.isNotEmpty() || scheduledReadErr != null || brokenRecords.isNotEmpty()) {
+                        listContent.add(listSectionHeader("Scheduled Tasks Alerts", pulse.scheduledAlerts.size, TONE_RED))
+                        scheduledReadErr?.let { err ->
+                            listContent.add(JBLabel("Cannot read scheduled tasks: ${err.message ?: err}").apply {
+                                foreground = TONE_RED.fg
+                                border = JBUI.Borders.empty(4, 16)
+                                alignmentX = 0f
+                            })
+                        }
+                        if (brokenRecords.isNotEmpty()) {
+                            listContent.add(JBLabel("${brokenRecords.size} malformed scheduled run record(s): ${brokenRecords.values.first()}").apply {
+                                foreground = TONE_RED.fg
+                                border = JBUI.Borders.empty(4, 16)
+                                alignmentX = 0f
+                            })
+                        }
+                        for (alert in pulse.scheduledAlerts) {
+                            val key = ItemKey.Scheduled(alert.taskId)
+                            keys += key
+                            val pills = buildList {
+                                if (alert.failed) add(Triple("failed", TONE_RED, alert.error))
+                                if (alert.unread) add(Triple("unread", TONE_BLUE, null))
+                            }
+                            val panel = attentionListRow(
+                                icon = AllIcons.Actions.Execute,
+                                title = alert.name,
+                                pills = pills,
+                                subtitle = alert.error ?: "${alert.schedule} · ${alert.directory ?: "(first open project)"}",
+                                trailingText = shortAge(alert.timestamp, now),
+                                accent = if (alert.failed) TONE_RED.fg else TONE_BLUE.fg,
+                                boldTitle = alert.unread || alert.failed,
+                                onSelect = { selectItem(key) },
+                                onOpen = { openItem(key) },
+                            )
+                            rows[key] = panel
+                            listContent.add(panel)
+                        }
+                    }
                 }
             }
             Lens.OPEN_WORK -> {
@@ -664,9 +906,21 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
             }
             Lens.CLEANUP -> {
                 val cleanup = deck.cleanup
-                if (cleanup.totalCount == 0) {
+                val scanErrors = worktreeScan?.errors.orEmpty()
+                if (cleanup.totalCount == 0 && scanErrors.isEmpty()) {
                     listContent.add(buildCleanupEmptyState())
                 } else {
+                    fun cleanupSubtitle(item: CleanupRow): String? {
+                        val branch = item.row.session.lastBranch
+                        val wt = item.worktree?.let { status ->
+                            val dir = status.path.fileName?.toString() ?: status.path.toString()
+                            when (val el = status.eligibility) {
+                                WorktreeEligibility.Eligible -> "clean worktree: $dir"
+                                is WorktreeEligibility.Ineligible -> "worktree $dir (${el.reason})"
+                            }
+                        }
+                        return listOfNotNull(branch, wt).joinToString(" · ").ifEmpty { null }
+                    }
                     if (cleanup.merged.isNotEmpty()) {
                         listContent.add(listSectionHeader("Merged", cleanup.merged.size, TONE_GREEN))
                         for (item in cleanup.merged) {
@@ -676,7 +930,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                                 status = service.live[r.session.id]?.status,
                                 unread = r.session.id in service.unread,
                                 pills = cappedPills(r.chips),
-                                subtitle = r.session.lastBranch,
+                                subtitle = cleanupSubtitle(item),
                                 accent = semanticAccentFor(r),
                             )
                         }
@@ -690,7 +944,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                                 status = service.live[r.session.id]?.status,
                                 unread = r.session.id in service.unread,
                                 pills = cappedPills(r.chips),
-                                subtitle = r.session.lastBranch,
+                                subtitle = cleanupSubtitle(item),
                                 accent = semanticAccentFor(r),
                             )
                         }
@@ -701,7 +955,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                             rebuild()
                         }
                         listContent.add(listSectionHeader("Stale", cleanup.stale.size, TONE_NEUTRAL, toggle))
-                        if (staleOpen || (cleanup.merged.isEmpty() && cleanup.haikuDone.isEmpty())) {
+                        if (staleOpen || (cleanup.merged.isEmpty() && cleanup.haikuDone.isEmpty() && cleanup.orphanedWorktrees.isEmpty())) {
                             for (item in cleanup.stale) {
                                 val r = item.row
                                 addSessionRow(
@@ -709,10 +963,45 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                                     status = service.live[r.session.id]?.status,
                                     unread = r.session.id in service.unread,
                                     pills = cappedPills(r.chips),
-                                    subtitle = r.session.lastBranch,
+                                    subtitle = cleanupSubtitle(item),
                                     accent = semanticAccentFor(r),
                                 )
                             }
+                        }
+                    }
+                    if (cleanup.orphanedWorktrees.isNotEmpty() || scanErrors.isNotEmpty()) {
+                        listContent.add(listSectionHeader("Orphaned Worktrees", cleanup.orphanedWorktrees.size, TONE_NEUTRAL))
+                        for (err in scanErrors) {
+                            listContent.add(JBLabel(err).apply {
+                                foreground = TONE_RED.fg
+                                border = JBUI.Borders.empty(2, 16)
+                                alignmentX = 0f
+                            })
+                        }
+                        for (wt in cleanup.orphanedWorktrees) {
+                            val key = ItemKey.OrphanWorktree(wt.path)
+                            keys += key
+                            val pills = buildList {
+                                if (wt.locked) add(Triple("locked", TONE_AMBER, "Worktree is locked"))
+                                if (wt.clean) add(Triple("clean", TONE_GREEN, null))
+                                else add(Triple("uncommitted", TONE_ORANGE, "Worktree has uncommitted changes"))
+                            }
+                            val removeLink = if (wt.removable) {
+                                ActionLink("Remove") { confirmAndRemoveSingleOrphaned(wt) }
+                            } else null
+                            val panel = attentionListRow(
+                                icon = AllIcons.Vcs.Branch,
+                                title = wt.path.fileName?.toString() ?: wt.path.toString(),
+                                pills = pills,
+                                subtitle = "${wt.branch ?: "detached"} · ${wt.path}",
+                                trailingText = projectName(wt.mainRoot),
+                                accent = if (wt.removable) TONE_GREEN.fg else TONE_ORANGE.fg,
+                                trailingAction = removeLink,
+                                onSelect = { selectItem(key) },
+                                onOpen = { openItem(key) },
+                            )
+                            rows[key] = panel
+                            listContent.add(panel)
                         }
                     }
                 }
@@ -863,9 +1152,10 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
 
         when (key) {
             is ItemKey.Session -> renderSessionInspector(key.id, now, force)
-            is ItemKey.Plan, is ItemKey.Review, is ItemKey.Scheduled, is ItemKey.OrphanWorktree -> {
-                // Handled in M2 cross-surface integration.
-            }
+            is ItemKey.Plan -> renderPlanInspector(key.folderId, force)
+            is ItemKey.Review -> renderReviewInspector(key.folderId, force)
+            is ItemKey.Scheduled -> renderScheduledInspector(key.taskId, now, force)
+            is ItemKey.OrphanWorktree -> renderWorktreeInspector(key.path, force)
         }
     }
 
@@ -891,9 +1181,10 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         val isAnalyzing = session.id in analyzingSingle || (run != null && session.id in runCandidateIds && analysis is RowAnalysis.None)
         val expanded = session.id in expandedExchanges
         val detached = session.id in terminals.detachedTimes()
+        val worktreeStatus = worktreeScan?.sessionWorktrees?.get(session.id)
         val snap = listOf(
             session, liveEntry, unread, row?.chips, analysis, details, loading, isAnalyzing, expanded, detached,
-            shortAge(session.lastMessage, now),
+            worktreeStatus, shortAge(session.lastMessage, now),
         )
         if (!force && snap == renderedInspectorKey) return
         renderedInspectorKey = snap
@@ -907,7 +1198,262 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         addGitChangesCard(session, row, gitResult, details)
         inspectorBody.add(Box.createVerticalGlue())
 
-        addSessionActionBar(session, detached, isAnalyzing)
+        addSessionActionBar(session, details, detached, isAnalyzing, worktreeStatus)
+        refreshInspectorPanels()
+    }
+
+    private fun renderPlanInspector(folderId: String, force: Boolean) {
+        val plan = latestDeck?.pulse?.plansAttention?.firstOrNull { it.folderId == folderId } ?: run {
+            selectedKey = null
+            rebuildInspector(force = true)
+            return
+        }
+        val snap = listOf("plan", plan)
+        if (!force && snap == renderedInspectorKey) return
+        renderedInspectorKey = snap
+
+        inspectorBody.removeAll()
+        inspectorBody.add(inspectorCard { card ->
+            val pills = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                alignmentX = 0f
+                plan.project?.let { add(StatusPill(it, TONE_NEUTRAL)) }
+                if (plan.blockedCount > 0) add(StatusPill("${plan.blockedCount} blocked", TONE_RED))
+                if (plan.waitingCount > 0) add(StatusPill("${plan.waitingCount} waiting", TONE_AMBER))
+            }
+            card.add(pills)
+            card.add(Box.createVerticalStrut(JBUI.scale(6)))
+            card.add(wrappedText(plan.name, bold = true))
+            card.add(Box.createVerticalStrut(JBUI.scale(3)))
+            card.add(wrappedText(plan.path, muted = true))
+        })
+        plan.description?.takeIf { it.isNotBlank() }?.let { desc ->
+            inspectorBody.add(inspectorCard("Description") { card ->
+                card.add(wrappedText(truncatePreview(desc, REPLY_PREVIEW_LIMIT)))
+            })
+        }
+        inspectorBody.add(inspectorCard("Tasks Waiting or Blocked") { card ->
+            for (task in plan.tasks) {
+                val tone = if (task.status == PlanStatus.BLOCKED) TONE_RED else TONE_AMBER
+                val line = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                    isOpaque = false
+                    alignmentX = 0f
+                    add(StatusPill(task.status.label, tone))
+                    add(JBLabel("${task.id} ${task.title}").apply { font = JBUI.Fonts.label().asBold() })
+                }
+                card.add(line)
+                task.next?.let { next ->
+                    card.add(wrappedText("Next: $next", muted = true))
+                }
+                card.add(Box.createVerticalStrut(JBUI.scale(6)))
+            }
+        })
+        inspectorBody.add(Box.createVerticalGlue())
+        setActionBarButtons(listOf(
+            JButton("Open Plan (↵)").apply {
+                isFocusable = false
+                addActionListener { PlanOpener.open(project, plan.folderId) }
+            },
+        ))
+        refreshInspectorPanels()
+    }
+
+    private fun renderReviewInspector(folderId: String, force: Boolean) {
+        val rev = latestDeck?.pulse?.reviewsAttention?.firstOrNull { it.folderId == folderId } ?: run {
+            selectedKey = null
+            rebuildInspector(force = true)
+            return
+        }
+        val snap = listOf("review", rev)
+        if (!force && snap == renderedInspectorKey) return
+        renderedInspectorKey = snap
+
+        inspectorBody.removeAll()
+        inspectorBody.add(inspectorCard { card ->
+            val pills = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                alignmentX = 0f
+                rev.project?.let { add(StatusPill(it, TONE_NEUTRAL)) }
+                if (rev.error != null) add(StatusPill("unreadable", TONE_RED, rev.error))
+                if (rev.blockerCount > 0) add(StatusPill("${rev.blockerCount} blocker" + if (rev.blockerCount == 1) "" else "s", TONE_AMBER))
+                if (rev.activeRunCount > 0) add(StatusPill("${rev.activeRunCount} running", TONE_ORANGE))
+            }
+            card.add(pills)
+            card.add(Box.createVerticalStrut(JBUI.scale(6)))
+            card.add(wrappedText(rev.name, bold = true))
+            if (rev.base.isNotEmpty()) {
+                card.add(Box.createVerticalStrut(JBUI.scale(3)))
+                card.add(wrappedText("Branch: ${rev.branch} → ${rev.base}", muted = true))
+            }
+        })
+        rev.error?.let { err ->
+            inspectorBody.add(inspectorCard("Error") { card ->
+                card.add(wrappedText(err))
+            })
+        }
+        if (rev.blockerSummaries.isNotEmpty()) {
+            inspectorBody.add(inspectorCard("Standing Blockers") { card ->
+                for (summary in rev.blockerSummaries) {
+                    card.add(wrappedText(summary))
+                    card.add(Box.createVerticalStrut(JBUI.scale(4)))
+                }
+            })
+        }
+        if (rev.runStatuses.isNotEmpty()) {
+            inspectorBody.add(inspectorCard("Reviewer Runs") { card ->
+                for (statusLine in rev.runStatuses) {
+                    card.add(wrappedText(statusLine, muted = true))
+                    card.add(Box.createVerticalStrut(JBUI.scale(2)))
+                }
+            })
+        }
+        inspectorBody.add(Box.createVerticalGlue())
+        setActionBarButtons(listOf(
+            JButton("Open Review (↵)").apply {
+                isFocusable = false
+                addActionListener { ReviewOpener.open(project, rev.folderId) }
+            },
+        ))
+        refreshInspectorPanels()
+    }
+
+    private fun renderScheduledInspector(taskId: String, now: Instant, force: Boolean) {
+        val alert = latestDeck?.pulse?.scheduledAlerts?.firstOrNull { it.taskId == taskId } ?: run {
+            selectedKey = null
+            rebuildInspector(force = true)
+            return
+        }
+        val runSession = alert.sessionId?.let { sid -> service.listed.firstOrNull { it.id == sid } }
+        val snap = listOf("scheduled", alert, runSession?.id, shortAge(alert.timestamp, now))
+        if (!force && snap == renderedInspectorKey) return
+        renderedInspectorKey = snap
+
+        inspectorBody.removeAll()
+        inspectorBody.add(inspectorCard { card ->
+            val pills = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                alignmentX = 0f
+                alert.project?.let { add(StatusPill(it, TONE_NEUTRAL)) }
+                if (alert.failed) add(StatusPill("failed", TONE_RED, alert.error))
+                if (alert.unread) add(StatusPill("unread", TONE_BLUE))
+                add(JBLabel(shortAge(alert.timestamp, now)).apply {
+                    foreground = UIUtil.getContextHelpForeground()
+                    font = JBUI.Fonts.smallFont()
+                })
+            }
+            card.add(pills)
+            card.add(Box.createVerticalStrut(JBUI.scale(6)))
+            card.add(wrappedText(alert.name, bold = true))
+            card.add(Box.createVerticalStrut(JBUI.scale(3)))
+            card.add(wrappedText("Schedule: ${alert.schedule}", muted = true))
+            card.add(wrappedText("Directory: ${alert.directory ?: "(first open project)"}", muted = true))
+        })
+        alert.error?.let { err ->
+            inspectorBody.add(inspectorCard("Last Run Error") { card ->
+                card.add(wrappedText(err))
+            })
+        }
+        if (alert.unread && runSession != null) {
+            inspectorBody.add(inspectorCard("Unread Output") { card ->
+                card.add(ActionLink("Open session: ${runSession.title}") {
+                    ClaudeSessionOpener.open(project, runSession)
+                }.apply { alignmentX = 0f })
+            })
+        }
+        inspectorBody.add(Box.createVerticalGlue())
+        val buttons = buildList {
+            add(JButton("Open Scheduled Tasks (↵)").apply {
+                isFocusable = false
+                addActionListener { openScheduledTasks(project) }
+            })
+            add(JButton("Run Now").apply {
+                isFocusable = false
+                addActionListener {
+                    ScheduledRuns.getInstance().runNow(alert.taskId)?.let { err ->
+                        Messages.showWarningDialog(project, err, "\"${alert.name}\" did not start")
+                    }
+                    scheduledReads.request(Unit)
+                }
+            })
+            if (runSession != null) {
+                add(JButton("Open Run Session").apply {
+                    isFocusable = false
+                    addActionListener { ClaudeSessionOpener.open(project, runSession) }
+                })
+            }
+        }
+        setActionBarButtons(buttons)
+        refreshInspectorPanels()
+    }
+
+    private fun renderWorktreeInspector(path: Path, force: Boolean) {
+        val norm = path.toAbsolutePath().normalize()
+        val wt = latestDeck?.cleanup?.orphanedWorktrees?.firstOrNull { it.path.toAbsolutePath().normalize() == norm } ?: run {
+            selectedKey = null
+            rebuildInspector(force = true)
+            return
+        }
+        val snap = listOf("orphan", wt)
+        if (!force && snap == renderedInspectorKey) return
+        renderedInspectorKey = snap
+
+        inspectorBody.removeAll()
+        inspectorBody.add(inspectorCard { card ->
+            val pills = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                alignmentX = 0f
+                add(StatusPill(projectName(wt.mainRoot), TONE_NEUTRAL))
+                if (wt.locked) add(StatusPill("locked", TONE_AMBER))
+                if (wt.clean) add(StatusPill("clean", TONE_GREEN))
+                else add(StatusPill("uncommitted", TONE_ORANGE))
+            }
+            card.add(pills)
+            card.add(Box.createVerticalStrut(JBUI.scale(6)))
+            card.add(wrappedText(wt.path.fileName?.toString() ?: wt.path.toString(), bold = true))
+            card.add(Box.createVerticalStrut(JBUI.scale(3)))
+            card.add(wrappedText("Branch: ${wt.branch ?: "detached"}", muted = false))
+            card.add(wrappedText("Path: ${wt.path}", muted = true))
+            card.add(wrappedText("Main checkout: ${wt.mainRoot}", muted = true))
+        })
+        inspectorBody.add(inspectorCard("Orphaned Linked Worktree") { card ->
+            val msg = when {
+                wt.locked -> "This worktree is locked and cannot be removed automatically."
+                !wt.clean -> "This worktree has uncommitted changes. Inspect the diff or open a terminal before removing it."
+                else -> "No unsettled session, open tab, or running process references this directory. It is clean and safe to remove."
+            }
+            card.add(wrappedText(msg, muted = true))
+        })
+        inspectorBody.add(Box.createVerticalGlue())
+        val buttons = buildList {
+            if (wt.removable) {
+                add(JButton("Remove Worktree").apply {
+                    isFocusable = false
+                    addActionListener { confirmAndRemoveSingleOrphaned(wt) }
+                })
+            }
+            if (wt.path.isDirectory()) {
+                add(JButton("Open in Terminal").apply {
+                    isFocusable = false
+                    addActionListener { openInTerminal(project, wt.path) }
+                })
+                if (!wt.clean) {
+                    add(JButton("Show Diff").apply {
+                        isFocusable = false
+                        addActionListener {
+                            background(project, "Reading changes", { Git.state(wt.path) }) { state ->
+                                if (state == null) Messages.showInfoMessage(project, "${wt.path} is not in a git repository.", "Show Diff")
+                                else showStateDiff(state)
+                            }
+                        }
+                    })
+                }
+                add(JButton("New Session Here").apply {
+                    isFocusable = false
+                    addActionListener { ClaudeSessionOpener.startNew(project, wt.mainRoot, wt.path) }
+                })
+            }
+        }
+        setActionBarButtons(buttons)
         refreshInspectorPanels()
     }
 
@@ -1177,33 +1723,68 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         })
     }
 
-    private fun addSessionActionBar(session: ClaudeSession, detached: Boolean, isAnalyzing: Boolean) {
+    private fun addSessionActionBar(
+        session: ClaudeSession,
+        details: InspectorDetails?,
+        detached: Boolean,
+        isAnalyzing: Boolean,
+        worktreeStatus: WorktreeStatus?,
+    ) {
+        val reviewBranch = localBranchForReview(session, details)
+        val buttons = buildList {
+            add(JButton(if (detached) "Attach (↵)" else "Open Session (↵)").apply {
+                isFocusable = false
+                addActionListener { ClaudeSessionOpener.open(project, session) }
+            })
+            if (session.transcript != null && session.workDir.isDirectory()) {
+                add(JButton("Continue").apply {
+                    isFocusable = false
+                    addActionListener {
+                        runCatching { continueSession(project, session, session.workDir) }
+                            .onFailure { e -> Messages.showErrorDialog(project, e.message ?: e.toString(), "Cannot Continue Session") }
+                    }
+                })
+            }
+            if (reviewBranch != null && service.foldersError == null) {
+                add(JButton("Start Review").apply {
+                    isFocusable = false
+                    addActionListener { startReviewForSession(session, reviewBranch) }
+                })
+            }
+            if (canAnalyzeSingle(session)) {
+                add(JButton("Analyze (A)").apply {
+                    isFocusable = false
+                    isEnabled = !isAnalyzing
+                    addActionListener { analyzeSessionSingle(session) }
+                })
+            }
+            if (session.id !in service.pins.settled) {
+                add(JButton("Settle (S)").apply {
+                    isFocusable = false
+                    addActionListener { settleSessionAndAdvance(session.id) }
+                })
+            }
+            if (worktreeStatus != null && worktreeStatus.eligibility is WorktreeEligibility.Eligible) {
+                add(JButton("Remove Worktree").apply {
+                    isFocusable = false
+                    addActionListener {
+                        val target = RemovalTarget(
+                            mainRoot = worktreeStatus.mainRoot,
+                            tree = dev.myair.actions.Worktree(worktreeStatus.path, worktreeStatus.branch, locked = false),
+                            sessionIds = listOf(session.id),
+                        )
+                        confirmAndRemoveWorktrees(listOf(target), settleSessions = false)
+                    }
+                })
+            }
+        }
+        setActionBarButtons(buttons)
+    }
+
+    private fun setActionBarButtons(buttons: List<JComponent>) {
         inspectorActionBar.removeAll()
-        inspectorActionBar.add(JButton(if (detached) "Attach (↵)" else "Open Session (↵)").apply {
-            isFocusable = false
-            addActionListener { ClaudeSessionOpener.open(project, session) }
-        })
-        if (session.transcript != null && session.workDir.isDirectory()) {
-            inspectorActionBar.add(JButton("Continue").apply {
-                isFocusable = false
-                addActionListener {
-                    runCatching { continueSession(project, session, session.workDir) }
-                        .onFailure { e -> Messages.showErrorDialog(project, e.message ?: e.toString(), "Cannot Continue Session") }
-                }
-            })
-        }
-        if (canAnalyzeSingle(session)) {
-            inspectorActionBar.add(JButton("Analyze (A)").apply {
-                isFocusable = false
-                isEnabled = !isAnalyzing
-                addActionListener { analyzeSessionSingle(session) }
-            })
-        }
-        if (session.id !in service.pins.settled) {
-            inspectorActionBar.add(JButton("Settle (S)").apply {
-                isFocusable = false
-                addActionListener { settleSessionAndAdvance(session.id) }
-            })
+        if (buttons.isNotEmpty()) {
+            inspectorActionBar.add(WrapLine(buttons, hgap = JBUI.scale(8), vgap = JBUI.scale(4)), BorderLayout.CENTER)
         }
     }
 
@@ -1229,6 +1810,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
     }
 
     private fun selectLens(lens: Lens) {
+        userChoseLens = true
         if (currentLens != lens) {
             currentLens = lens
             PropertiesComponent.getInstance().setValue(LAST_LENS_KEY, lens.name)
@@ -1237,6 +1819,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
     }
 
     private fun jumpToPulse(pick: () -> ItemKey?) {
+        userChoseLens = true
         val deck = latestDeck ?: return
         var target = pick()
         if (target == null && filters.project != null) {
@@ -1381,7 +1964,86 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
             is ItemKey.Session -> service.listed.firstOrNull { it.id == key.id }?.let { ClaudeSessionOpener.open(project, it) }
             is ItemKey.Plan -> PlanOpener.open(project, key.folderId)
             is ItemKey.Review -> ReviewOpener.open(project, key.folderId)
-            is ItemKey.Scheduled, is ItemKey.OrphanWorktree, null -> {}
+            is ItemKey.Scheduled -> openScheduledTasks(project)
+            is ItemKey.OrphanWorktree -> if (key.path.isDirectory()) openInTerminal(project, key.path)
+            null -> {}
+        }
+    }
+
+    private fun localBranchForReview(session: ClaudeSession, details: InspectorDetails?): String? {
+        if (!session.workDir.isDirectory()) return null
+        val state = details?.gitState?.getOrNull()
+        return if (state != null) state.branch.takeUnless { state.detached }
+        else service.heads[session.workDir]?.branch
+    }
+
+    private fun startReviewForSession(session: ClaudeSession, branch: String) {
+        val validator = object : InputValidator {
+            override fun checkInput(inputString: String) = runCatching { prNumber(inputString) }.isSuccess
+            override fun canClose(inputString: String) = checkInput(inputString)
+        }
+        val prInput = Messages.showInputDialog(
+            project,
+            "Pull request number of $branch, empty for none:",
+            "Start Review",
+            null,
+            "",
+            validator,
+        ) ?: return
+        val profile = chooseProfile(project, "Start Review", "Profile the review's manager runs in:") ?: return
+        startReview(project, branch, session.workDir, service.folders.placeOf(session), prNumber(prInput), profile)
+    }
+
+    private fun protectedSessionDirs(deck: DispatchDeck): List<Path> {
+        val cleanableIds = (deck.cleanup.merged + deck.cleanup.haikuDone).mapTo(HashSet()) { it.row.session.id }
+        return service.listed
+            .filter { it.id !in service.pins.settled && it.id !in cleanableIds }
+            .flatMap { listOf(it.cwd, it.workDir) }
+    }
+
+    private fun confirmAndRemoveSingleOrphaned(wt: OrphanedWorktree) {
+        if (!wt.removable) return
+        val target = RemovalTarget(
+            mainRoot = wt.mainRoot,
+            tree = dev.myair.actions.Worktree(wt.path, wt.branch, wt.locked),
+            sessionIds = emptyList(),
+        )
+        confirmAndRemoveWorktrees(listOf(target), settleSessions = false)
+    }
+
+    private fun confirmAndRemoveWorktrees(targets: List<RemovalTarget>, settleSessions: Boolean) {
+        if (targets.isEmpty()) return
+        val listedTrees = targets.joinToString("\n") { t ->
+            val name = t.tree.path.fileName?.toString() ?: t.tree.path.toString()
+            val branch = t.tree.branch ?: "detached"
+            "• $name ($branch) — ${t.tree.path}"
+        }
+        val sessionCount = targets.flatMap { it.sessionIds }.distinct().size
+        val header = if (settleSessions && sessionCount > 0) {
+            "Remove ${targets.size} clean linked worktree(s) and settle $sessionCount session(s)?"
+        } else {
+            "Remove ${targets.size} clean linked worktree(s)?"
+        }
+        val title = if (settleSessions) "Settle & Remove Clean Worktrees" else "Remove Clean Worktrees"
+        if (Messages.showYesNoDialog(project, "$header\n\n$listedTrees", title, null) != Messages.YES) return
+
+        val runningDirs = collectRunningDirsOnEdt()
+        background(project, "Removing worktrees", {
+            removeWorktreesBatch(targets) { treePath -> runningDirs.any { isPathUnder(it, treePath) } }
+        }) { outcomes ->
+            if (settleSessions) {
+                val succeededSessions = outcomes.filter { it.error == null }.flatMap { it.target.sessionIds }.distinct()
+                if (succeededSessions.isNotEmpty()) {
+                    service.updatePins { it.settle(succeededSessions) }
+                }
+            }
+            val failed = outcomes.filter { it.error != null }
+            if (failed.isNotEmpty()) {
+                val msg = failed.joinToString("\n") { "• ${it.target.tree.path}: ${it.error}" }
+                Messages.showWarningDialog(project, "Could not remove ${failed.size} worktree(s):\n\n$msg", "Worktree Removal Incomplete")
+            }
+            updateWorktrees(force = true)
+            rebuild(forceInspector = true)
         }
     }
 
@@ -1482,9 +2144,12 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
     override fun removePropertyChangeListener(listener: PropertyChangeListener) {}
 
     override fun dispose() {
+        scheduledTimer.stop()
         reads.forget()
         storeReads.forget()
         inspectorReads.forget()
+        scheduledReads.forget()
+        worktreeReads.forget()
         run?.cancel()
     }
 }
