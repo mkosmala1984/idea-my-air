@@ -21,8 +21,9 @@ import kotlin.io.path.createDirectories
  * not indexed: they are most of a transcript and hold no conversation.
  *
  * The trigram tokenizer finds any fragment of three or more characters (identifiers, paths) ignoring case, accents and `ł`.
- * Queries with at least one word of three or more characters also filter by any shorter words; a query made only of words
- * shorter than three characters matches nothing to avoid full-table scans.
+ * Queries with at least one word of three or more characters also filter by any shorter words; a multi-word query of only
+ * short words matches as a phrase when it is at least three characters long (such as `pr 42`), while a single word shorter
+ * than three characters matches nothing to avoid full-table scans.
  */
 class SessionIndex(private val file: Path) {
     init {
@@ -74,10 +75,23 @@ class SessionIndex(private val file: Path) {
             }
             // Parse new lines outside the write transaction so the SQLite lock is only held for fast batch inserts.
             for (chunk in toRead.chunked(BATCH_FILES)) {
-                val deltas = chunk.mapNotNull { (path, transcript, prev) -> readDelta(path, transcript, prev) }
-                if (deltas.isEmpty()) continue
-                c.transaction {
-                    for (delta in deltas) changed = applyDelta(c, delta) || changed
+                var pending = chunk
+                var attempt = 0
+                while (pending.isNotEmpty()) {
+                    val deltas = pending.mapNotNull { (path, transcript, prev) -> readDelta(path, transcript, prev) }
+                    if (deltas.isEmpty()) break
+                    val retries = ArrayList<Triple<String, Path, Long?>>()
+                    val allowInlineRead = attempt >= MAX_CONFLICT_RETRIES
+                    c.transaction {
+                        for (delta in deltas) {
+                            when (val outcome = applyDelta(c, delta, allowInlineRead)) {
+                                is ApplyOutcome.Applied -> changed = outcome.changed || changed
+                                is ApplyOutcome.Retry -> retries += Triple(delta.path, delta.transcript, outcome.currentDone)
+                            }
+                        }
+                    }
+                    pending = retries
+                    attempt++
                 }
             }
             changed
@@ -87,15 +101,20 @@ class SessionIndex(private val file: Path) {
     /**
      * The transcripts holding a message that contains every word of [query] (any fragment, ignoring case, accents and `ł`),
      * each with the best matching message's text around the match, best match first. Needs at least one word of three or
-     * more characters so the trigram index can narrow the scan.
+     * more characters, or a multi-word phrase of at least three characters, so the trigram index can narrow the scan.
      */
     fun search(query: String): Map<Path, String> {
         val words = queryWords(query)
         require(words.isNotEmpty()) { "empty query" }
         val (longWords, shortWords) = words.partition { it.codePointCount(0, it.length) >= 3 }
-        if (longWords.isEmpty()) return emptyMap()
-        val match = longWords.joinToString(" AND ") { "\"${foldStroke(it).replace("\"", "\"\"")}\"" }
-        val shortFolded = shortWords.map(::foldForMatch)
+        val match = if (longWords.isNotEmpty()) {
+            longWords.joinToString(" AND ") { "\"${foldStroke(it).replace("\"", "\"\"")}\"" }
+        } else {
+            val phrase = words.joinToString(" ")
+            if (phrase.codePointCount(0, phrase.length) < 3) return emptyMap()
+            "\"${foldStroke(phrase).replace("\"", "\"\"")}\""
+        }
+        val shortFolded = if (longWords.isNotEmpty()) shortWords.map(::foldForMatch) else emptyList()
         val hits = LinkedHashMap<Path, String>()
         connect { c ->
             c.prepareStatement("SELECT file, text, snippet(msg, 0, '', '', '…', 64) FROM msg WHERE folded MATCH ? ORDER BY rank").use { statement ->
@@ -138,17 +157,24 @@ class SessionIndex(private val file: Path) {
         return Delta(path, transcript, prev, rewritten, end, messages)
     }
 
+    private sealed interface ApplyOutcome {
+        data class Applied(val changed: Boolean) : ApplyOutcome
+        data class Retry(val currentDone: Long?) : ApplyOutcome
+    }
+
     /**
      * Applies a pre-parsed [delta] inside an IMMEDIATE transaction. Re-checks the stored offset in case another IDE
-     * indexed the file since [readDelta] ran.
+     * indexed the file since [readDelta] ran; on a conflict returns [ApplyOutcome.Retry] so the caller can re-read
+     * outside the write lock, falling back to an inline read only when [allowInlineRead] is set.
      */
-    private fun applyDelta(c: Connection, delta: Delta): Boolean {
+    private fun applyDelta(c: Connection, delta: Delta, allowInlineRead: Boolean): ApplyOutcome {
         val currentDone = c.offsetOf(delta.path)
         val effective = if (currentDone == delta.expectedPrev) {
             delta
         } else {
-            if (!delta.rewritten && currentDone == delta.end) return false
-            readDelta(delta.path, delta.transcript, currentDone) ?: return false
+            if (!delta.rewritten && currentDone == delta.end) return ApplyOutcome.Applied(false)
+            if (!allowInlineRead) return ApplyOutcome.Retry(currentDone)
+            readDelta(delta.path, delta.transcript, currentDone) ?: return ApplyOutcome.Applied(false)
         }
         if (effective.rewritten) c.forget(effective.path)
         if (effective.messages.isNotEmpty()) {
@@ -167,7 +193,7 @@ class SessionIndex(private val file: Path) {
             it.setLong(2, effective.end)
             it.executeUpdate()
         }
-        return effective.messages.isNotEmpty() || effective.rewritten
+        return ApplyOutcome.Applied(effective.messages.isNotEmpty() || effective.rewritten)
     }
 
     // Not DriverManager: it finds drivers through the system class loader, which does not see this plugin's jar.
@@ -196,6 +222,7 @@ class SessionIndex(private val file: Path) {
         /** Bumped whenever [texts] or the table changes. */
         private const val FORMAT = 2
         private const val BATCH_FILES = 32
+        private const val MAX_CONFLICT_RETRIES = 3
         private val WHITESPACE = Regex("\\s+")
         private val COMBINING = Regex("\\p{M}+")
 

@@ -15,7 +15,9 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class SessionContextTest {
     private val main = Path.of("E:/dev/projects/my-air")
@@ -87,6 +89,19 @@ class SessionContextTest {
         assertEquals(sub, workTreeOf(sub, repo, repoRoot))
         assertEquals(worktreeRoot, workTreeOf(repo, worktree, worktreeRoot))
         assertEquals(repoRoot, workTreeOf(worktree, repo, repoRoot))
+    }
+
+    @Test
+    fun `gitRead captures a git failure while resolving workTreeOf instead of throwing`(@TempDir dir: Path) {
+        val repo = dir.resolve("repo").createDirectories()
+        fun git(vararg args: String) = Git.run(repo, "-c", "user.name=t", "-c", "user.email=t@t", *args)
+        git("init", "-b", "main")
+        git("commit", "--allow-empty", "-m", "first")
+        val brokenCwd = dir.resolve("broken-cwd").createDirectories().also { it.resolve(".git").writeText("gitdir: nowhere\n") }
+        val read = gitRead(session(brokenCwd).copy(workDir = repo))
+        assertTrue(read.state.isFailure)
+        assertEquals(emptyList(), read.commits)
+        assertEquals(brokenCwd, read.workTree)
     }
 
     @Test

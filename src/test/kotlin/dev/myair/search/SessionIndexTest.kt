@@ -74,13 +74,17 @@ class SessionIndexTest {
     }
 
     @Test
-    fun `short words filter alongside a 3-char word, an all-short query matches nothing, and an empty query is refused`() {
-        val ui = transcript("s1", user("fix ui bug in panel"))
-        val other = transcript("s2", user("fix backend bug in panel"))
-        index.update(listOf(ui, other))
+    fun `short words filter alongside a 3-char word, multi-word short queries match as a phrase, a single short word matches nothing, and an empty query is refused`() {
+        val ui = transcript("s1", user("fix ui bug in panel, see PR 42"))
+        val other = transcript("s2", user("fix backend bug in panel, my air app"))
+        val polish = transcript("s3", user("pł 42 gotowe"))
+        index.update(listOf(ui, other, polish))
         assertEquals(emptyMap(), index.search("ui"))
         assertEquals(setOf(ui), index.search("ui bug").keys)
         assertEquals(setOf(ui), index.search("UI panel").keys)
+        assertEquals(setOf(other), index.search("my air").keys)
+        assertEquals(setOf(ui), index.search("pr 42").keys)
+        assertEquals(setOf(polish), index.search("pl 42").keys)
         assertEquals(emptyMap(), index.search("zz panel"))
         assertFailsWith<IllegalArgumentException> { index.search("  ") }
     }

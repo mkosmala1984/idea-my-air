@@ -77,9 +77,15 @@ object Git {
     fun run(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0), timeout: Duration = DEFAULT_TIMEOUT): String =
         bytes(dir, *args, input = input, ok = ok, timeout = timeout).toString(Charsets.UTF_8)
 
-    fun bytes(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0), timeout: Duration = DEFAULT_TIMEOUT): ByteArray {
+    fun bytes(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0), timeout: Duration = DEFAULT_TIMEOUT): ByteArray =
+        exec(dir, args.toList(), input, ok, timeout).stdout
+
+    private class ExecResult(val exit: Int, val stdout: ByteArray)
+
+    private fun exec(dir: Path, args: List<String>, input: String?, ok: Set<Int>, timeout: Duration): ExecResult {
         val builder = ProcessBuilder(listOf("git") + args).directory(dir.toFile()).apply {
             environment()["GIT_TERMINAL_PROMPT"] = "0"
+            environment()["GCM_INTERACTIVE"] = "never"
         }
         val command = "git ${args.joinToString(" ")}"
         val deadline = System.nanoTime() + timeout.toNanos()
@@ -108,7 +114,7 @@ object Git {
             if (stdin != null) awaitPipe(stdin, deadline, process, command, dir, timeout)
             val out = awaitPipe(stdout, deadline, process, command, dir, timeout)
             awaitPipe(stderr, deadline, process, command, dir, timeout)
-            return out
+            return ExecResult(exit, out)
         } catch (e: InterruptedException) {
             killTree(process)
             Thread.currentThread().interrupt()
@@ -295,34 +301,8 @@ object Git {
     }
 
     /** `merge-base --is-ancestor` answers by exit code alone: 0 yes, 1 no, anything else is a failure. */
-    private fun isAncestor(root: Path, commit: String, of: String): Boolean {
-        val command = "git merge-base --is-ancestor $commit $of"
-        val deadline = System.nanoTime() + DEFAULT_TIMEOUT.toNanos()
-        val process = ProcessBuilder("git", "merge-base", "--is-ancestor", commit, of)
-            .directory(root.toFile())
-            .redirectErrorStream(true)
-            .apply { environment()["GIT_TERMINAL_PROMPT"] = "0" }
-            .start()
-        try {
-            process.outputStream.close()
-            val drain = CompletableFuture.runAsync({ process.inputStream.use { it.readAllBytes() } }, PIPES)
-            if (!process.waitFor(DEFAULT_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
-                killTree(process)
-                throw GitFailure("$command timed out after $DEFAULT_TIMEOUT in $root")
-            }
-            awaitPipe(drain, deadline, process, command, root, DEFAULT_TIMEOUT)
-            val exit = process.exitValue()
-            if (exit !in 0..1) throw GitFailure("$command failed in $root (exit $exit)")
-            return exit == 0
-        } catch (e: InterruptedException) {
-            killTree(process)
-            Thread.currentThread().interrupt()
-            throw e
-        } catch (e: Throwable) {
-            killTree(process)
-            throw e
-        }
-    }
+    private fun isAncestor(root: Path, commit: String, of: String): Boolean =
+        exec(root, listOf("merge-base", "--is-ancestor", commit, of), input = null, ok = setOf(0, 1), timeout = DEFAULT_TIMEOUT).exit == 0
 
     private val PULL_REQUEST = Regex("""\(pull request #(\d+)\)""")
 

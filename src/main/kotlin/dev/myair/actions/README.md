@@ -18,7 +18,7 @@ there by class name, so moving or renaming one means updating that file too.
 ### Git (`Git.kt`)
 
 - `object Git`
-  - `run(dir, vararg args, input, ok, timeout)` / `bytes(...)`: run `git` in `dir` with `GIT_TERMINAL_PROMPT=0`, a dedicated pipe pool and a 60 s default timeout (killing the process tree on timeout). Any exit code outside `ok` (default `{0}`) throws `GitFailure` with git's stderr.
+  - `run(dir, vararg args, input, ok, timeout)` / `bytes(...)`: run `git` in `dir` with `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, a dedicated pipe pool and a 60 s default timeout (killing the process tree on timeout). Any exit code outside `ok` (default `{0}`) throws `GitFailure` with git's stderr.
   - `mainRoot(dir)`: the main checkout's root, also from inside a linked worktree (`--git-common-dir`).
   - `mainCheckout(dir)`: the same read from the files git keeps, so callable on the EDT.
   - `worktrees(mainRoot): List<Worktree>`: the main checkout first, after pruning those whose directory is gone.
@@ -102,9 +102,8 @@ there by class name, so moving or renaming one means updating that file too.
 
 - Any git failure must surface. `Git.run` throws `GitFailure` with stderr unless the exit code is in `ok`, and callers
   list exit code 1 explicitly only where git uses it to mean "none" (`merge-base`, `rev-parse --verify -q`,
-  `config --get`, `check-ignore`). The exception is the private `isAncestor` (`merge-base --is-ancestor`, for
-  `branchFate`): it runs its own process with stderr merged into stdout, reads 0 as yes and 1 as no, and throws a
-  `GitFailure` naming only the exit code otherwise.
+  `config --get`, `check-ignore`), as does the private `isAncestor` (`merge-base --is-ancestor`, for `branchFate`,
+  `changedLines` and `commitsBetween`).
 - `Git.state` returns null only when no `.git` exists up the path. Exit code 128 is not read as "no repository".
   A missing default branch, a base that names no commit, or a base with no shared history goes into
   `GitState.problem`, with `changes == null`. Another base is never put in its place.

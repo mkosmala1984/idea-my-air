@@ -666,6 +666,13 @@ class GitTest {
     }
 
     @Test
+    fun `git runs with terminal and credential prompts disabled`() {
+        val repo = init("env")
+        val env = Git.run(repo, "-c", "alias.env=!printf '%s|%s' \"\$GIT_TERMINAL_PROMPT\" \"\$GCM_INTERACTIVE\"", "env")
+        assertEquals("0|never", env)
+    }
+
+    @Test
     @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     fun `a hanging git command times out and throws GitFailure`() {
         val repo = init("timeout")
