@@ -2,6 +2,7 @@ package dev.myair.editor
 
 import com.intellij.execution.configurations.PathEnvironmentVariableUtil
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
@@ -70,9 +71,21 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     }
 
     private val runtimes = HashMap<ClaudeSessionVirtualFile, Runtime>()
+    private val listeners = ArrayList<() -> Unit>()
 
     /** Whether this run already said that a closed tab leaves its session working. */
     private var hinted = false
+
+    /** Calls [listener] on the EDT whenever a process attaches, detaches, starts detached, or closes, until [parent] is disposed. */
+    fun subscribe(parent: Disposable, listener: () -> Unit) {
+        ThreadingAssertions.assertEventDispatchThread()
+        listeners += listener
+        Disposer.register(parent) { listeners -= listener }
+    }
+
+    private fun changed() {
+        for (listener in listeners.toList()) listener()
+    }
 
     /** Shows [file]'s process in [pane], starting it on first use; the pane that showed it before gets [SessionPane.showElsewhere]. */
     fun attach(file: ClaudeSessionVirtualFile, pane: SessionPane, project: Project) {
@@ -80,10 +93,12 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         val runtime = runtimes[file]
         if (runtime == null) return start(file, pane, project)
         val previous = runtime.owner
+        val wasDetached = runtime.detachedAt != null
         runtime.owner = pane
         runtime.project = project
         runtime.detachedAt = null
         if (previous != null && previous != pane) previous.showElsewhere()
+        if (wasDetached) changed()
         // Still starting: the view goes to the owner once the process is there.
         val session = runtime.session ?: return
         pane.show(session.bind(project))
@@ -103,6 +118,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         runtime.owner = null
         runtime.detachedAt = Instant.now()
         thisLogger().info("claude for session ${file.sessionId} (pid ${file.pid}) runs on without a tab")
+        changed()
         if (file.status == SessionStatus.WORKING && !hinted) {
             hinted = true
             NotificationGroupManager.getInstance().getNotificationGroup("My Air")
@@ -123,6 +139,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         thisLogger().info("claude for session ${file.sessionId} (pid ${file.pid}) detached by a manager replacement")
         // Other IDEs open a detached session here.
         TabsSync.getInstance().publish()
+        changed()
     }
 
     /** [file]'s process is still starting: no view of it exists yet. */
@@ -137,6 +154,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         runtime.watch?.cancel()
         runtime.session?.close()
         runtime.promptFile?.deleteIfExists()
+        changed()
     }
 
     /** [file] has a process here, running, detached or ended in the tab that shows it. */
@@ -148,6 +166,13 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     /** Sessions whose process runs without a tab, with the project it last showed in. */
     fun detached(): List<Pair<Project, ClaudeSessionVirtualFile>> =
         runtimes.filter { it.value.owner == null && it.value.detachedAt != null }.map { it.value.project to it.key }
+
+    /** Session id to the instant its process became detached without a tab. */
+    fun detachedTimes(): Map<String, Instant> {
+        ThreadingAssertions.assertEventDispatchThread()
+        return runtimes.filter { it.value.owner == null && it.value.detachedAt != null }
+            .entries.associate { it.key.sessionId to checkNotNull(it.value.detachedAt) }
+    }
 
     /**
      * Ends every detached process that [retires] at [now], reading its status from [live] by pid and its tasks from
@@ -209,6 +234,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         check(file !in runtimes) { "session ${file.sessionId} already has a process" }
         start(file, null, project)
         TabsSync.getInstance().publish()
+        changed()
     }
 
     /** [pane] null: no view yet, so the terminal must not wait for one to start the process. */

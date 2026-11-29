@@ -18,6 +18,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AnalyzerTest {
@@ -166,5 +167,36 @@ class AnalyzerTest {
         assertTrue(ended.await(5, TimeUnit.SECONDS))
         assertTrue(results.getValue("fine").isSuccess)
         assertTrue("gone.jsonl" in results.getValue("gone").exceptionOrNull()?.message.orEmpty())
+    }
+
+    @Test
+    fun `filtered analysisCandidates excludes merged, current-analysis, and transcript-less sessions`() {
+        val merged = Row(session("merged", dir.resolve("m.jsonl")), listOf(Chip.Merged(12)))
+        val done = Row(session("current", dir.resolve("c.jsonl")), listOf(Chip.Asks, Chip.Verdict(Verdict.OPEN)), RowAnalysis.Current(Verdict.OPEN, "left"))
+        val noTranscript = Row(session("unscanned", null), listOf(Chip.Asks))
+        val candidateA = Row(session("a", dir.resolve("a.jsonl")), listOf(Chip.Uncommitted))
+        val candidateB = Row(session("b", dir.resolve("b.jsonl")), listOf(Chip.AnalysisFailed("boom")), RowAnalysis.Failed("boom"))
+        val picked = analysisCandidates(listOf(merged, done, noTranscript, candidateA, candidateB))
+        assertEquals(listOf("a", "b"), picked.map { it.id })
+        assertTrue(canAnalyzeSingle(candidateA.session))
+        assertFalse(canAnalyzeSingle(noTranscript.session))
+    }
+
+    @Test
+    fun `single-session AnalysisRun analyzes only the selected session and writes to AnalysisStore`() {
+        val transcript = dir.resolve("one.jsonl").apply { writeText("""{"type":"user","message":{"role":"user","content":"add tests"}}""" + "\n") }
+        val target = session("one", transcript)
+        val store = AnalysisStore(dir.resolve("analysis"))
+        val ended = CountDownLatch(1)
+        val results = Collections.synchronizedMap(HashMap<String, Result<Analysis>>())
+        val run = AnalysisRun(listOf(target), {
+            Analysis(it.lastMessage, Verdict.OPEN, "run tests", t.plusSeconds(10))
+        }, Executors.newSingleThreadExecutor(), { s, r ->
+            results[s.id] = r.onSuccess { store.write(s.id, it) }
+        }, { ended.countDown() })
+        run.start()
+        assertTrue(ended.await(5, TimeUnit.SECONDS))
+        assertEquals(1, run.done)
+        assertEquals(Verdict.OPEN, store.readAll().getValue("one").verdict)
     }
 }

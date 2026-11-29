@@ -27,7 +27,7 @@ This package covers session tabs. A tab file (`ClaudeSessionVirtualFile`, URL `m
   - `CenteredTerminal(terminal, grid, columns)` and `TextGrid` (`CenteredTerminal.kt`).
   - `SessionHeader`, `HeaderText` (its `profile`, null for `default`, ends the first line) and `headerText(session, branch)` (`SessionHeader.kt`); `NewSessionHereAction`, the header's button, `NEW_SESSION_HERE_TOOLTIP`, and `newSessionHere`, which Session Context's button calls too (`ClaudeSessionEditor.kt`).
 - Processes (`SessionTerminals.kt`):
-  - `SessionTerminals` (`@Service(APP)`) offers `attach`, `release`, `detach` (whatever `keepDetached` says), `starting` (no view yet), `startDetached(file, project)` (no pane, detached from the start, `deferSessionStartUntilUiShown = false`), `close`, `runs`, `detached`, `retireIdle(live, sessions, now, held)`, `jobOf`, `interrupted`, `wouldInterrupt` and `getInstance()`.
+  - `SessionTerminals` (`@Service(APP)`) offers `attach`, `release`, `detach` (whatever `keepDetached` says), `starting` (no view yet), `startDetached(file, project)` (no pane, detached from the start, `deferSessionStartUntilUiShown = false`), `close`, `runs`, `detached`, `detachedTimes`, `subscribe`, `retireIdle(live, sessions, now, held)`, `jobOf`, `interrupted`, `wouldInterrupt` and `getInstance()`.
   - `SessionTerminals.ProjectClose` is a `ProjectCloseListener`.
   - `claudeExecutable()` finds `claude` on PATH.
 - Lifecycle rules (`Retirement.kt`): `DETACHED_GRACE` (60 s), `retires(detachedFor, status, runningTasks, held = false)`, `runningTasks(tasks, processStart)`, `Release` (`IGNORE`, `CLOSE`, `DETACH`) and `releaseOf(owns, started, ended, keep, reopening, job)`.
@@ -60,7 +60,7 @@ This package covers session tabs. A tab file (`ClaudeSessionVirtualFile`, URL `m
 - Each tab file has one process: `SessionTerminals` keys its `Runtime` by file identity.
   - A second pane that attaches takes the process, and the previous pane shows `showElsewhere()`.
   - A process started for a runtime that was replaced or removed meanwhile is closed at once (`runtimes[file] !== runtime`).
-- `attach`, `detach`, `starting`, `startDetached`, `runs` and `wouldInterrupt` assert the EDT (`ThreadingAssertions.assertEventDispatchThread`). `startDetached` checks that the file has no process yet, `starting` that it has one.
+- `attach`, `detach`, `starting`, `startDetached`, `runs`, `detachedTimes`, `subscribe` and `wouldInterrupt` assert the EDT (`ThreadingAssertions.assertEventDispatchThread`). `startDetached` checks that the file has no process yet, `starting` that it has one.
 - `SessionTerminals.start` throws `Profile <name> is gone` when the file's profile is no longer listed, before writing or registering anything.
 - `release` follows `releaseOf`:
   - when the pane does not own the process, nothing happens;

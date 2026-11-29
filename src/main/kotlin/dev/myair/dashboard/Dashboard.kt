@@ -96,7 +96,7 @@ fun dashboardOf(
 }
 
 /** The chips of a session not in Now: its open signals, Pending or GitError while git is unknown, Merged when merged. */
-private fun chips(session: ClaudeSession, folders: SessionFolders, git: Result<SessionGit>?): List<Chip> {
+internal fun chips(session: ClaudeSession, folders: SessionFolders, git: Result<SessionGit>?): List<Chip> {
     val facts = git?.getOrNull()
     val merged = facts?.fate?.merged
     val chips = ArrayList<Chip>()
@@ -126,7 +126,7 @@ fun analysisCandidates(board: Dashboard, days: Int?, now: Instant): List<ClaudeS
         .map { it.session }.filter { since == null || it.lastMessage > since }.sortedByDescending { it.lastMessage }
 }
 
-private val OPEN_TASK = setOf(PlanStatus.IN_PROGRESS, PlanStatus.WAITING, PlanStatus.BLOCKED)
+internal val OPEN_TASK = setOf(PlanStatus.IN_PROGRESS, PlanStatus.WAITING, PlanStatus.BLOCKED)
 
 /** The plan folder the session's place lies in, else its place's ancestor at depth two, else its project's folder name. */
 fun areaOf(session: ClaudeSession, folders: SessionFolders): String {
