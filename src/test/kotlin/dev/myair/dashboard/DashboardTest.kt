@@ -7,20 +7,37 @@ import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
 import dev.myair.claude.TaskStatus
+import dev.myair.folders.Folder
+import dev.myair.folders.Plan
+import dev.myair.folders.PlanStatus
+import dev.myair.folders.PlanTask
+import dev.myair.folders.Milestone
 import dev.myair.folders.SessionFolders
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class DashboardTest {
     private val now = Instant.parse("2026-11-13T10:00:00Z")
 
-    private fun session(id: String, daysAgo: Long, brief: Brief? = null, asks: Boolean = false) =
-        ClaudeSession(id, Path.of("/work/proj"), "title $id", now - Duration.ofDays(daysAgo), emptyList(), emptyList(), brief = brief, asks = asks)
+    private fun session(
+        id: String,
+        daysAgo: Long,
+        brief: Brief? = null,
+        asks: Boolean = false,
+        project: Path = Path.of("/work/proj"),
+        branch: String? = null,
+        transcript: Path? = Path.of("/tmp/$id.jsonl"),
+    ) = ClaudeSession(
+        id, project, "title $id", now - Duration.ofDays(daysAgo),
+        emptyList(), emptyList(), brief = brief, project = project, lastBranch = branch, asks = asks, transcript = transcript,
+    )
 
-    private fun live(status: SessionStatus) = LiveSession(1, "cli", status, null, Instant.EPOCH, Path.of("/work/proj"), Instant.EPOCH)
+    private fun live(status: SessionStatus, since: Instant = Instant.EPOCH, waitingFor: String? = null) =
+        LiveSession(1, "cli", status, waitingFor, since, Path.of("/work/proj"), Instant.EPOCH)
 
     private val clean = Result.success(SessionGit(false, null))
 
@@ -97,5 +114,210 @@ class DashboardTest {
         val b = board(sessions, git, mapOf("current" to Analysis(current.lastMessage, Verdict.OPEN, "x", now)), mapOf("failed" to "boom"))
         assertEquals(listOf("pending", "fresh", "failed"), analysisCandidates(b, 14, now).map { it.id })
         assertEquals(listOf("pending", "fresh", "failed", "old"), analysisCandidates(b, null, now).map { it.id })
+    }
+
+    @Test
+    fun `dispatch deck partitions sessions into Pulse, Open Work, and Cleanup while FlightCounts stay unfiltered`() {
+        val alpha = Path.of("/work/alpha")
+        val beta = Path.of("/work/beta")
+        val halfDone = Brief("auth goal", listOf(BriefTask("step 1", TaskStatus.COMPLETED), BriefTask("step 2", TaskStatus.PENDING)))
+        val sessions = listOf(
+            session("waitLong", 0, project = alpha),
+            session("waitShort", 0, project = beta),
+            session("unreadOld", 1, project = alpha),
+            session("unreadNew", 0, project = beta),
+            session("workDetached", 0, project = alpha),
+            session("idleDetached", 0, project = beta),
+            session("settled", 1, asks = true, project = alpha),
+            session("openAsks", 2, asks = true, project = alpha, branch = "feat/asks"),
+            session("haikuOpenOnly", 3, project = beta),
+            session("mergedClean", 4, halfDone, project = alpha),
+            session("mergedDirty", 4, project = alpha),
+            session("haikuDoneClean", 5, halfDone, project = alpha),
+            session("haikuDoneUnpushed", 5, project = alpha),
+            session("staleClean", 6, project = beta),
+            session("checkingNoSignal", 7, project = alpha),
+        )
+        val merged = BranchFate(0, BranchFate.Merged("sha", 42))
+        val unpushed = BranchFate(2, null)
+        val git = mapOf(
+            "openAsks" to clean,
+            "haikuOpenOnly" to clean,
+            "mergedClean" to Result.success(SessionGit(false, merged)),
+            "mergedDirty" to Result.success(SessionGit(true, merged)),
+            "haikuDoneClean" to clean,
+            "haikuDoneUnpushed" to Result.success(SessionGit(false, unpushed)),
+            "staleClean" to clean,
+        )
+        val live = mapOf(
+            "waitLong" to live(SessionStatus.NEEDS_INPUT, since = now - Duration.ofMinutes(15), waitingFor = "permission"),
+            "waitShort" to live(SessionStatus.NEEDS_INPUT, since = now - Duration.ofMinutes(3), waitingFor = "question"),
+            "workDetached" to live(SessionStatus.WORKING),
+            "idleDetached" to live(SessionStatus.IDLE),
+        )
+        val analyses = mapOf(
+            "haikuOpenOnly" to Analysis(sessions.first { it.id == "haikuOpenOnly" }.lastMessage, Verdict.OPEN, "add integration test", now),
+            "haikuDoneClean" to Analysis(sessions.first { it.id == "haikuDoneClean" }.lastMessage, Verdict.DONE, "", now),
+            "haikuDoneUnpushed" to Analysis(sessions.first { it.id == "haikuDoneUnpushed" }.lastMessage, Verdict.DONE, "", now),
+        )
+        val detached = mapOf(
+            "workDetached" to now - Duration.ofSeconds(20),
+            "idleDetached" to now - Duration.ofSeconds(40),
+        )
+        val deck = dispatchDeckOf(
+            sessions = sessions,
+            live = live,
+            settled = setOf("settled"),
+            unread = setOf("unreadOld", "unreadNew"),
+            folders = SessionFolders(),
+            git = git,
+            analyses = analyses,
+            failures = emptyMap(),
+            filters = DashboardFilters(days = 14, project = "alpha"),
+            now = now,
+            detachedTimes = detached,
+        )
+
+        // FlightCounts stay unfiltered (include both alpha and beta).
+        assertEquals(2, deck.flights.needsInput)
+        assertEquals(2, deck.flights.unread)
+        assertEquals(1, deck.flights.working)
+        assertEquals(2, deck.flights.detached)
+        assertEquals(3, deck.flights.readyToClean) // mergedClean + haikuDoneClean + staleClean
+        assertEquals(1, deck.flights.gitChecking) // checkingNoSignal
+
+        // Unfiltered Pulse order check (re-run with project = null).
+        val unfiltered = dispatchDeckOf(
+            sessions, live, setOf("settled"), setOf("unreadOld", "unreadNew"), SessionFolders(),
+            git, analyses, emptyMap(), DashboardFilters(days = 14, project = null), now, detached,
+        )
+        assertEquals(listOf("waitLong", "waitShort", "unreadNew", "unreadOld"), unfiltered.pulse.needsYou.map { it.session.id })
+        assertEquals("permission", unfiltered.pulse.needsYou.first().waitingFor)
+        assertEquals(listOf("workDetached", "idleDetached"), unfiltered.pulse.working.map { it.session.id })
+        assertTrue(unfiltered.pulse.working.first().detached)
+
+        // Cleanup strict rules: haikuDoneUnpushed stays in Open Work; haikuDoneClean moves to Cleanup.
+        assertEquals(listOf("mergedClean"), unfiltered.cleanup.merged.map { it.row.session.id })
+        assertEquals(listOf("haikuDoneClean"), unfiltered.cleanup.haikuDone.map { it.row.session.id })
+        assertEquals(listOf("staleClean"), unfiltered.cleanup.stale.map { it.row.session.id })
+
+        val openIds = unfiltered.openWork.areas.flatMap { it.rows }.map { it.session.id }.toSet()
+        assertEquals(setOf("openAsks", "haikuOpenOnly", "mergedDirty", "haikuDoneUnpushed"), openIds)
+        assertEquals(listOf("checkingNoSignal"), unfiltered.checking.map { it.session.id })
+        assertEquals(listOf("alpha", "beta"), deck.projects)
+    }
+
+    @Test
+    fun `open work filters by days, signal, project, query, and sorts urgent first vs newest first`() {
+        val alpha = Path.of("/work/alpha")
+        val beta = Path.of("/work/beta")
+        val taskFolder = Folder(
+            id = "plan-1", name = "Auth Plan",
+            plan = Plan(milestones = listOf(Milestone("M1", "M1", tasks = listOf(PlanTask("T1", "Gate", PlanStatus.WAITING))))),
+        )
+        val folders = SessionFolders(listOf(taskFolder), nextId = 2)
+        val briefPlan = Brief("ship auth", listOf(BriefTask("todo", TaskStatus.PENDING)), planTask = "T1")
+        val sessions = listOf(
+            session("oldDirty", 20, project = alpha),
+            session("dirtyNewer", 1, project = alpha),
+            session("dirtyOld", 10, project = alpha),
+            session("asksMid", 2, asks = true, project = alpha, branch = "fix/login"),
+            session("planWait", 3, brief = briefPlan, project = beta),
+            session("unpushed", 4, project = beta),
+            session("haikuOpen", 0, project = alpha),
+        )
+        val git = mapOf(
+            "oldDirty" to Result.success(SessionGit(true, null)),
+            "dirtyNewer" to Result.success(SessionGit(true, null)),
+            "dirtyOld" to Result.success(SessionGit(true, null)),
+            "asksMid" to clean,
+            "planWait" to clean,
+            "unpushed" to Result.success(SessionGit(false, BranchFate(3, null))),
+            "haikuOpen" to clean,
+        )
+        val analyses = mapOf(
+            "haikuOpen" to Analysis(sessions.last().lastMessage, Verdict.OPEN, "missing javadoc", now),
+        )
+
+        val urgent = dispatchDeckOf(
+            sessions, emptyMap(), emptySet(), emptySet(), folders, git, analyses, emptyMap(),
+            DashboardFilters(days = 14, sort = OpenSort.URGENT_FIRST), now,
+        )
+        assertEquals(listOf("alpha", "Auth Plan", "beta"), urgent.openWork.areas.map { it.name })
+        assertEquals(
+            listOf("dirtyNewer", "dirtyOld", "asksMid", "haikuOpen"),
+            urgent.openWork.areas.first().rows.map { it.session.id },
+        )
+        assertEquals(listOf("planWait"), urgent.openWork.areas[1].rows.map { it.session.id })
+        assertEquals(listOf("unpushed"), urgent.openWork.areas[2].rows.map { it.session.id })
+
+        val newestAllDays = dispatchDeckOf(
+            sessions, emptyMap(), emptySet(), emptySet(), folders, git, analyses, emptyMap(),
+            DashboardFilters(days = null, sort = OpenSort.NEWEST_FIRST), now,
+        )
+        assertEquals(listOf("alpha", "Auth Plan", "beta"), newestAllDays.openWork.areas.map { it.name })
+        assertEquals(
+            listOf("haikuOpen", "dirtyNewer", "asksMid", "dirtyOld", "oldDirty"),
+            newestAllDays.openWork.areas.first().rows.map { it.session.id },
+        )
+
+        val signalPlan = dispatchDeckOf(
+            sessions, emptyMap(), emptySet(), emptySet(), folders, git, analyses, emptyMap(),
+            DashboardFilters(days = null, signal = SignalFilter.PLAN_TASK), now,
+        )
+        assertEquals(listOf("planWait"), signalPlan.openWork.areas.flatMap { it.rows }.map { it.session.id })
+
+        val signalHaiku = dispatchDeckOf(
+            sessions, emptyMap(), emptySet(), emptySet(), folders, git, analyses, emptyMap(),
+            DashboardFilters(days = null, signal = SignalFilter.HAIKU_OPEN), now,
+        )
+        assertEquals(listOf("haikuOpen"), signalHaiku.openWork.areas.flatMap { it.rows }.map { it.session.id })
+
+        val queryAnalysis = dispatchDeckOf(
+            sessions, emptyMap(), emptySet(), emptySet(), folders, git, analyses, emptyMap(),
+            DashboardFilters(days = null, query = "JAVADOC"), now,
+        )
+        assertEquals(listOf("haikuOpen"), queryAnalysis.openWork.areas.flatMap { it.rows }.map { it.session.id })
+
+        val queryBranch = dispatchDeckOf(
+            sessions, emptyMap(), emptySet(), emptySet(), folders, git, analyses, emptyMap(),
+            DashboardFilters(days = null, query = "fix/login alpha"), now,
+        )
+        assertEquals(listOf("asksMid"), queryBranch.openWork.areas.flatMap { it.rows }.map { it.session.id })
+    }
+
+    @Test
+    fun `cappedPills prioritizes urgent signals, caps to 3, reports overflow, and keeps Pending separate`() {
+        val chips = listOf(
+            Chip.Pending,
+            Chip.BriefTasks(1, 3),
+            Chip.Verdict(Verdict.OPEN),
+            Chip.Unpushed,
+            Chip.PlanTask("T1", PlanStatus.BLOCKED),
+            Chip.Asks,
+            Chip.Uncommitted,
+        )
+        val cap = cappedPills(chips, max = 3)
+        assertTrue(cap.pending)
+        assertEquals(listOf("uncommitted", "asks", "T1 blocked"), cap.shown.map(::chipText))
+        assertEquals(3, cap.overflow)
+    }
+
+    @Test
+    fun `defaultLens opens Pulse when anything needs attention else remembers lastUsed`() {
+        val emptyPulse = PulseModel(emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        assertEquals(Lens.PULSE, defaultLens(emptyPulse, null))
+        assertEquals(Lens.OPEN_WORK, defaultLens(emptyPulse, Lens.OPEN_WORK))
+        assertEquals(Lens.CLEANUP, defaultLens(emptyPulse, Lens.CLEANUP))
+
+        val workingOnly = emptyPulse.copy(
+            working = listOf(PulseSession(session("w", 0), SessionStatus.WORKING, false, null, now, false, null)),
+        )
+        assertEquals(Lens.OPEN_WORK, defaultLens(workingOnly, Lens.OPEN_WORK))
+
+        val needsYou = emptyPulse.copy(
+            needsYou = listOf(PulseSession(session("n", 0), SessionStatus.NEEDS_INPUT, false, "dialog", now, false, null)),
+        )
+        assertEquals(Lens.PULSE, defaultLens(needsYou, Lens.CLEANUP))
     }
 }
