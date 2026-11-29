@@ -6,10 +6,33 @@ import com.sun.jna.platform.win32.WinBase
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinError
 import com.sun.jna.platform.win32.WinNT
+import java.nio.channels.FileChannel
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.writeText
+
+private val jvmLocks = ConcurrentHashMap<Path, ReentrantLock>()
+
+/**
+ * Serializes read-modify-write updates to [target] across threads in this JVM and across IDE processes via an OS lock
+ * file under a sibling `.locks/` directory (kept out of [target]'s directory so non-recursive watchers ignore it).
+ */
+fun <T> withFileLock(target: Path, block: () -> T): T {
+    val normalized = target.toAbsolutePath().normalize()
+    val jvmLock = jvmLocks.computeIfAbsent(normalized) { ReentrantLock() }
+    return jvmLock.withLock {
+        val lockFile = normalized.resolveSibling(".locks").createDirectories().resolve("${normalized.fileName}.lock")
+        FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use { block() }
+        }
+    }
+}
 
 /**
  * Writes to a temp name and moves it into place, so a reader never sees half a file. `Files.move` (MoveFileEx) refuses

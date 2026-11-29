@@ -10,10 +10,10 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
 
 ## Interface
 
-- `writeAtomically(target, text)` (`AtomicFiles.kt`): temp file, then a Win32 POSIX-semantics rename over the target.
+- `writeAtomically(target, text)` and `withFileLock(target, block)` (`AtomicFiles.kt`): temp file + Win32 POSIX-semantics rename over the target; `withFileLock` serializes read-modify-write stores across threads and IDE processes using a sibling `.locks/<name>.lock` file.
 - `Homes` (`Homes.kt`): `claude` (`~/.claude`, the `default` profile), `myAir` (`~/.my-air`).
 - `TabStore(root, self, isAlive)` (`TabStore.kt`): `publish(tabs)`, `all()`, `requestFocus(pid, sessionId)`,
-  `receiveRequests(onRequest): Closeable`, `withdraw()`; `TabStore.startMillis`, `TabStore.isAlive`; data `OpenTab`,
+  `receiveRequests(onError, onRequest): Closeable`, `withdraw()`; `TabStore.startMillis`, `TabStore.isAlive`; data `OpenTab`,
   `IdeTabs`.
 - `Pins` (`PinnedSessions.kt`): `sessions`, `dismissed`, `settled`; `pin`, `unpin`, `remove`, `settle`, `unsettle`,
   `shown`, `prune`, `toJson`, `Pins.parse`. `pinnedSessions(sessions, live, pins, unread)`. `PinStore(file)`: `read()`,

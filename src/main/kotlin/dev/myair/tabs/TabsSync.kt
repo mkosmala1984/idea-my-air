@@ -15,19 +15,26 @@ import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.IdeFrame
+import com.intellij.util.concurrency.AppExecutorUtil
 import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.projectBase
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.IdeTabs
+import dev.myair.store.OpenTab
 import dev.myair.store.TabStore
+import java.util.concurrent.atomic.AtomicReference
 
 /** This IDE's side of [TabStore]: publishes its session tabs and shows a tab when another IDE asks. */
 @Service(Service.Level.APP)
 class TabsSync : Disposable {
     private val store = TabStore(Homes.myAir)
     private val self = ProcessHandle.current().pid()
+    private val publisher = AppExecutorUtil.createBoundedApplicationPoolExecutor("My Air tabs publish", 1)
+    private val pendingTabs = AtomicReference<List<OpenTab>?>()
+    @Volatile
+    private var disposed = false
 
-    private val requests = store.receiveRequests { sessionId ->
+    private val requests = store.receiveRequests(onError = { thisLogger().warn("Focus request error", it) }) { sessionId ->
         ApplicationManager.getApplication().invokeLater {
             val tab = SessionHosts.findTab(sessionId)
             if (tab != null) return@invokeLater SessionHosts.focus(tab)
@@ -36,14 +43,27 @@ class TabsSync : Disposable {
             val session = ClaudeSessionsService.getInstance().sessions.firstOrNull { it.id == sessionId }
                 ?: return@invokeLater thisLogger().warn("focus request for $sessionId, which has no transcript yet")
             val projects = ProjectManager.getInstance().openProjects
-            val project = projects.firstOrNull { session.cwd.startsWith(projectBase(it)) } ?: projects.first()
+            val project = projects.firstOrNull { session.cwd.startsWith(projectBase(it)) } ?: projects.firstOrNull()
+                ?: return@invokeLater thisLogger().warn("focus request for $sessionId, but no project is open")
             ProjectUtil.focusProjectWindow(project, true)
             ClaudeSessionOpener.open(project, session)
         }
     }
 
-    /** Called on the EDT whenever tabs open, close or switch session. */
-    fun publish() = store.publish(SessionHosts.openTabs())
+    /** Called on the EDT whenever tabs open, close or switch session; writes off the EDT, coalescing bursts. */
+    fun publish() {
+        if (disposed) return
+        pendingTabs.set(SessionHosts.openTabs())
+        publisher.execute {
+            if (disposed) return@execute
+            val tabs = pendingTabs.getAndSet(null) ?: return@execute
+            try {
+                store.publish(tabs)
+            } catch (e: Throwable) {
+                thisLogger().error("Failed to publish open tabs", e)
+            }
+        }
+    }
 
     /** Session tabs of every IDE running this plugin, this one first. */
     fun allIdes(): List<IdeTabs> = store.all().sortedBy { it.pid != self }
@@ -64,6 +84,8 @@ class TabsSync : Disposable {
     }
 
     override fun dispose() {
+        disposed = true
+        pendingTabs.set(null)
         requests.close()
         store.withdraw()
     }

@@ -49,7 +49,16 @@ class ClaudeSessionsService : Disposable {
     private val structure = StructureStore(Homes.myAir.resolve("structure.json"))
     private val desktop = DesktopSessionReader(Path.of(checkNotNull(System.getenv("LOCALAPPDATA")) { "LOCALAPPDATA is not set" }, "Claude-Data"))
     private val pinStore = PinStore(structure.file.resolveSibling("pins.json"))
-    private val board = BoardWriter(structure.file.parent)
+    private val boardExecutor = AppExecutorUtil.createBoundedApplicationPoolExecutor("My Air taskbar board", 1)
+    private val board = BoardWriter(structure.file.parent) { work ->
+        boardExecutor.execute {
+            try {
+                work()
+            } catch (e: Throwable) {
+                thisLogger().error("Taskbar board write failed", e)
+            }
+        }
+    }
 
     /** When the user last looked at each session (`~/.my-air/seen`). */
     val seenStore get() = board.seenStore
@@ -113,7 +122,13 @@ class ClaudeSessionsService : Disposable {
     private val indexer = AppExecutorUtil.createBoundedApplicationPoolExecutor("Claude sessions index", 1)
     private val toIndex = AtomicReference<List<Path>>()
 
-    /** The readers of the profiles the last refresh read; touched on the refresh thread, and by [dispose]. */
+    /** Last error reported for `pins.json`, so repeated refreshes do not spam the IDE error log. */
+    private var pinsError: String? = null
+
+    /** The readers of the profiles the last refresh read; guarded by [readersLock] across refresh and [dispose]. */
+    private val readersLock = Any()
+    @Volatile
+    private var disposed = false
     @Volatile
     private var readers: ProfileReaders? = null
 
@@ -135,10 +150,11 @@ class ClaudeSessionsService : Disposable {
     fun refresh() {
         // Nobody reads the Future, so an exception would vanish with it and freeze the list; log it as an IDE error instead.
         refresher.execute {
-            val (scanned, current, unscanned, heads) = try {
+            if (disposed) return@execute
+            val (scanned, current, unscanned, heads, diskSeen) = try {
                 // With briefs turned off nothing downstream sees them: rows, tree, tooltips and the board.
                 val briefs = MyAirSettings.getInstance().briefs
-                val readers = currentReaders()
+                val readers = currentReaders() ?: return@execute
                 // Claude Desktop runs its sessions in the default profile.
                 val byProfile = readers.scanners.mapValues { (profile, scanner) -> if (profile.isDefault) scanner.scan(desktop.read()) else scanner.scan() }
                 val read = mergeSessions(byProfile).map { if (briefs) it else it.copy(brief = null) }
@@ -147,12 +163,13 @@ class ClaudeSessionsService : Disposable {
                 val ids = read.mapTo(HashSet()) { it.id }
                 // Together, so a new session in a worktree finds its project among the directories the others ran in.
                 val (scanned, unscanned) = inProjects(read + unscannedSessions(read, current)).partition { it.id in ids }
-                Read(scanned, current, unscanned, tabHeads(scanned + unscanned))
+                Read(scanned, current, unscanned, tabHeads(scanned + unscanned), board.readSeen())
             } catch (e: Throwable) {
                 thisLogger().error("Claude session refresh failed", e)
                 return@execute
             }
             ApplicationManager.getApplication().invokeLater {
+                if (disposed) return@invokeLater
                 // Read on the EDT, where updateFolders writes, so a read from before a drop cannot undo it; on its own,
                 // so a broken structure.json does not hide the sessions.
                 val (read, failure) = try {
@@ -162,10 +179,17 @@ class ClaudeSessionsService : Disposable {
                 }
                 val error = failure?.let { "${it.javaClass.simpleName}: ${it.message}" }
                 // Also read where updatePins writes, dropping dismissals that are over (written only when some are);
-                // a broken pins.json throws, which the IDE reports as an error.
-                val pinned = pinStore.update { it.prune(scanned, current) }
+                // a broken pins.json is logged and falls back to the last known pins instead of freezing the service.
+                val (pinned, pinsFailure) = try {
+                    pinStore.update { it.prune(scanned, current) } to null
+                } catch (e: Exception) {
+                    state.pins to e
+                }
+                val nextPinsError = pinsFailure?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                if (pinsFailure != null && nextPinsError != pinsError) thisLogger().error("Cannot read ${pinStore.file}", pinsFailure)
+                pinsError = nextPinsError
                 // Before the check below: a session the user looked at changes the board and nothing else.
-                val unreadChanged = updateBoard(scanned, current, pinned.settled)
+                val unreadChanged = updateBoard(scanned, current, pinned.settled, diskSeen)
                 // On every refresh, changed or not: an idle detached session changes nothing, yet its time runs out.
                 SessionTerminals.getInstance().retireIdle(current, scanned.associateBy { it.id }, Instant.now(), ScheduledRuns.getInstance().held(unread))
                 val next = State(scanned, current, pinned, read, error, heads, unscanned)
@@ -183,14 +207,21 @@ class ClaudeSessionsService : Disposable {
      * The readers of the profiles listed now, built again when the list changed: the old watcher closed and its scanners
      * saved first, so the new ones load what they read. `~/.my-air` is watched, so an edit of `profiles.json` refreshes.
      */
-    private fun currentReaders(): ProfileReaders {
+    private fun currentReaders(): ProfileReaders? = synchronized(readersLock) {
+        if (disposed) return null
         val profiles = ProfileStore.getInstance().all()
         readers?.takeIf { it.profiles == profiles }?.let { return it }
         profiles.forEach(::requireProfileDirs)
         readers?.close()
         readers = null
         val watched = listOf(structure.file.parent, board.seenStore.dir)
-        return ProfileReaders(profiles, structure.file.parent, pluginJar(), watched) { refresh() }.also { readers = it }
+        return ProfileReaders(
+            profiles,
+            structure.file.parent,
+            pluginJar(),
+            watched,
+            onError = { thisLogger().warn("Claude home watcher error", it) },
+        ) { refresh() }.also { readers = it }
     }
 
     /** The directory of the listed profile [name]; throws when no profile has that name. */
@@ -221,15 +252,21 @@ class ClaudeSessionsService : Disposable {
 
     /** Called on the EDT when the user may look at a session: a tab selected, the IDE window activated. */
     fun lookedAt() {
+        if (!loaded) return
         if (!updateBoard(sessions, live, pins.settled)) return
         retargetTabs()
         changed()
     }
 
     /** Writes the board ([BoardWriter.update]); returns whether [unread] changed. */
-    private fun updateBoard(sessions: List<ClaudeSession>, live: Map<String, LiveSession>, settled: Set<String>): Boolean {
+    private fun updateBoard(
+        sessions: List<ClaudeSession>,
+        live: Map<String, LiveSession>,
+        settled: Set<String>,
+        diskSeen: Map<String, Long>? = null,
+    ): Boolean {
         val before = unread
-        unread = board.update(sessions, live, settled)
+        unread = board.update(sessions, live, settled, diskSeen)
         return unread != before
     }
 
@@ -257,7 +294,11 @@ class ClaudeSessionsService : Disposable {
     private fun changed() = listeners.forEach { it() }
 
     private data class Read(
-        val scanned: List<ClaudeSession>, val live: Map<String, LiveSession>, val unscanned: List<ClaudeSession>, val heads: Map<Path, Git.Head?>,
+        val scanned: List<ClaudeSession>,
+        val live: Map<String, LiveSession>,
+        val unscanned: List<ClaudeSession>,
+        val heads: Map<Path, Git.Head?>,
+        val diskSeen: Map<String, Long>,
     )
 
     private fun retargetTabs() {
@@ -277,7 +318,11 @@ class ClaudeSessionsService : Disposable {
 
     override fun dispose() {
         safetyNet.cancel(false)
-        readers?.close()
+        synchronized(readersLock) {
+            disposed = true
+            readers?.close()
+            readers = null
+        }
     }
 
     companion object {

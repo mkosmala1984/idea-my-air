@@ -27,12 +27,12 @@ copy is a library module no plugin can depend on.
 - One row per message: what the human typed (or the skill they ran, as `ClaudeSessionScanner.promptText` reads it) and the
   `text` blocks of the agent's replies, outside sidechains and `isMeta` lines, not `claude`'s own error replies (model
   `<synthetic>`). Tool calls, tool results and thinking are not indexed.
-- Every word of a query must occur in the same message. The trigram tokenizer matches any fragment, ignoring case and
-  accents (`remove_diacritics 1`); it does not fold `ł`, and a word shorter than three characters matches nothing (the whole
-  search is then empty; the title match stays).
+- Every word of a query must occur in the same message. The trigram tokenizer matches any fragment of 3+ characters, ignoring case,
+  accents (`remove_diacritics 1`) and `ł` (folded in the indexed column while `text` keeps the original for snippets);
+  queries with at least one 3+ character word also filter candidates by any shorter words, while an all-short query returns empty to avoid full-table scans.
 - Transcripts are append-only: each file's offset is stored in `progress`; a file shorter than it was rewritten and is read
   again; a file not among those listed is forgotten (the copy of a session the scanner does not pick, a session `/bg`
-  continued elsewhere). Each file is one write transaction taking the lock at its start; the offset is read again inside it,
+  continued elsewhere); a file missing on read is skipped. New lines are parsed outside the write transaction and applied in batches on a single connection; each file's offset is re-checked inside the transaction,
   since another IDE may have indexed the file meanwhile.
 - Connections come from `JDBC.createConnection` (not `DriverManager`, whose system class loader does not see the plugin's
   jar), in WAL journal mode with IMMEDIATE transactions and a 60 s busy timeout.

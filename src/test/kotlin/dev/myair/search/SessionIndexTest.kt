@@ -50,13 +50,14 @@ class SessionIndexTest {
     }
 
     @Test
-    fun `matches fragments ignoring case and accents, but not l with stroke`() {
+    fun `matches fragments ignoring case, accents and l with stroke, preserving original text in snippets`() {
         val file = transcript("s1", user("Wyszukiwanie po treści w ClaudeSessionScanner, łączenie"))
         index.update(listOf(file))
         assertEquals(setOf(file), index.search("sessionsc").keys)
         assertEquals(setOf(file), index.search("TRESCI").keys)
         assertEquals(setOf(file), index.search("łączenie").keys)
-        assertEquals(emptySet(), index.search("laczenie").keys)
+        assertEquals(setOf(file), index.search("laczenie").keys)
+        assertTrue("łączenie" in index.search("laczenie").getValue(file))
     }
 
     @Test
@@ -71,11 +72,23 @@ class SessionIndexTest {
     }
 
     @Test
-    fun `a word shorter than three characters matches nothing, an empty query is refused`() {
-        index.update(listOf(transcript("s1", user("ab cd ef"))))
-        assertEquals(emptyMap(), index.search("ab"))
-        assertEquals(emptyMap(), index.search("abc ab"))
+    fun `short words filter alongside a 3-char word, an all-short query matches nothing, and an empty query is refused`() {
+        val ui = transcript("s1", user("fix ui bug in panel"))
+        val other = transcript("s2", user("fix backend bug in panel"))
+        index.update(listOf(ui, other))
+        assertEquals(emptyMap(), index.search("ui"))
+        assertEquals(setOf(ui), index.search("ui bug").keys)
+        assertEquals(setOf(ui), index.search("UI panel").keys)
+        assertEquals(emptyMap(), index.search("zz panel"))
         assertFailsWith<IllegalArgumentException> { index.search("  ") }
+    }
+
+    @Test
+    fun `a missing transcript passed to update is skipped without failing remaining files`() {
+        val present = transcript("present", user("still here marker"))
+        val missing = dir.resolve("vanished.jsonl")
+        assertTrue(index.update(listOf(missing, present)))
+        assertEquals(setOf(present), index.search("marker").keys)
     }
 
     @Test

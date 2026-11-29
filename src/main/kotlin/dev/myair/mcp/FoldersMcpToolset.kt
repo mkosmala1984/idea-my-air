@@ -76,7 +76,7 @@ class FoldersMcpToolset : McpToolset {
         since: String? = null,
         @McpDescription("Latest last message, inclusive, in the same forms; a date covers the whole day.")
         until: String? = null,
-        @McpDescription("Words that must each occur, ignoring case, in the title, the project path, the branch the session started on or the branch checked out where it works now; or all together in one message of the conversation (what the user and the agent said, not tool calls or their results), where a word may be any fragment of at least 3 characters and accents are ignored, but not ł.")
+        @McpDescription("Words that must each occur, ignoring case, in the title, the project path, the branch the session started on or the branch checked out where it works now; or all together in one message of the conversation (what the user and the agent said, not tool calls or their results), where at least one word must be 3+ characters and accents and ł are ignored.")
         query: String? = null,
         @McpDescription("Folder path such as shop/fixes: sessions filed in it or any folder below it.")
         folder: String? = null,

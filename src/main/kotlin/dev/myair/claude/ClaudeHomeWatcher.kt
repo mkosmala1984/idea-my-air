@@ -1,12 +1,15 @@
 package dev.myair.claude
 
 import java.io.Closeable
+import java.nio.file.AccessDeniedException
 import java.nio.file.ClosedWatchServiceException
 import java.nio.file.FileSystems
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
 import java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
 import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
+import java.nio.file.StandardWatchEventKinds.OVERFLOW
 import java.nio.file.WatchKey
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -25,9 +28,11 @@ class ClaudeHomeWatcher(
     private val projectsDirs: List<Path>,
     private val quiet: Duration = 500.milliseconds,
     private val maxWait: Duration = 700.milliseconds,
+    private val onError: (Throwable) -> Unit = {},
     private val onChange: () -> Unit,
 ) : Closeable {
     private val service = FileSystems.getDefault().newWatchService()
+    private val registered = HashSet<Path>()
 
     init {
         dirs.forEach(::register)
@@ -40,14 +45,21 @@ class ClaudeHomeWatcher(
     private val worker = thread(isDaemon = true, name = "Claude home watcher") {
         try {
             while (true) {
-                handle(service.take())
-                val deadline = System.nanoTime() + maxWait.inWholeNanoseconds
-                while (true) {
-                    val left = deadline - System.nanoTime()
-                    if (left <= 0) break
-                    handle(service.poll(minOf(quiet.inWholeNanoseconds, left), TimeUnit.NANOSECONDS) ?: break)
+                val first = service.take()
+                try {
+                    handle(first)
+                    val deadline = System.nanoTime() + maxWait.inWholeNanoseconds
+                    while (true) {
+                        val left = deadline - System.nanoTime()
+                        if (left <= 0) break
+                        handle(service.poll(minOf(quiet.inWholeNanoseconds, left), TimeUnit.NANOSECONDS) ?: break)
+                    }
+                    onChange()
+                } catch (e: ClosedWatchServiceException) {
+                    throw e
+                } catch (e: Throwable) {
+                    onError(e)
                 }
-                onChange()
             }
         } catch (_: ClosedWatchServiceException) {
             // close() ends the loop.
@@ -55,16 +67,42 @@ class ClaudeHomeWatcher(
     }
 
     private fun register(dir: Path) {
-        dir.register(service, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE)
+        if (!registered.add(dir)) return
+        try {
+            dir.register(service, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE)
+        } catch (e: Throwable) {
+            registered.remove(dir)
+            throw e
+        }
+    }
+
+    /** Registers a newly seen child directory, ignoring one that vanished or became unreadable before we could watch it. */
+    private fun registerChild(dir: Path) {
+        try {
+            register(dir)
+        } catch (_: NoSuchFileException) {
+            // Directory disappeared between event and registration.
+        } catch (_: AccessDeniedException) {
+            // Transiently inaccessible directory.
+        }
     }
 
     /** A new project directory gets its own watch; its first transcript may predate that, but the burst refreshes anyway. */
     private fun handle(key: WatchKey) {
+        val dir = key.watchable() as Path
+        var overflow = false
         for (event in key.pollEvents()) {
-            val child = (key.watchable() as Path).resolve(event.context() as? Path ?: continue)
-            if (key.watchable() in projectsDirs && event.kind() == ENTRY_CREATE && child.isDirectory()) register(child)
+            if (event.kind() == OVERFLOW) {
+                overflow = true
+                continue
+            }
+            val child = dir.resolve(event.context() as? Path ?: continue)
+            if (dir in projectsDirs && event.kind() == ENTRY_CREATE && child.isDirectory()) registerChild(child)
         }
-        key.reset()
+        if (overflow && dir in projectsDirs) {
+            runCatching { dir.listDirectoryEntries() }.getOrDefault(emptyList()).filter { it.isDirectory() }.forEach(::registerChild)
+        }
+        if (!key.reset()) registered.remove(dir)
     }
 
     override fun close() {

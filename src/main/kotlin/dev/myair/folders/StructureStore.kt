@@ -1,5 +1,6 @@
 package dev.myair.folders
 
+import dev.myair.store.withFileLock
 import dev.myair.store.writeAtomically
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -39,13 +40,13 @@ class StructureStore(val file: Path, val history: StructureHistory = StructureHi
     fun read() = if (file.exists()) SessionFolders.parse(file.readText()) else SessionFolders()
 
     @Synchronized
-    fun update(source: ChangeSource, op: (SessionFolders) -> SessionFolders): SessionFolders {
+    fun update(source: ChangeSource, op: (SessionFolders) -> SessionFolders): SessionFolders = withFileLock(file) {
         val text = if (file.exists()) file.readText() else null
         val before = text?.let(SessionFolders::parse) ?: SessionFolders()
         val after = op(before)
-        if (after == before) return after
+        if (after == before) return@withFileLock after
         if (text != null) history.snapshot(text, source)
         writeAtomically(file, after.toJson())
-        return after
+        after
     }
 }

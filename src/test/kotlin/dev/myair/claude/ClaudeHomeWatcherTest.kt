@@ -87,4 +87,24 @@ class ClaudeHomeWatcherTest {
         assertNoCall()
         assertEquals(0, calls.size)
     }
+
+    @Test
+    fun `an error in onChange is reported and does not stop subsequent notifications`() {
+        val errors = LinkedBlockingQueue<Throwable>()
+        var failFirst = true
+        val w = ClaudeHomeWatcher(listOf(sessions), listOf(projects), onError = { errors.put(it) }) {
+            if (failFirst) {
+                failFirst = false
+                error("boom")
+            }
+            calls.put(System.nanoTime())
+        }
+        w.use {
+            sessions.resolve("1.json").writeText("{}")
+            val err = assertNotNull(errors.poll(5, TimeUnit.SECONDS), "onError was not called")
+            assertEquals("boom", err.message)
+            sessions.resolve("2.json").writeText("{}")
+            awaitCall()
+        }
+    }
 }

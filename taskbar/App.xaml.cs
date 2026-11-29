@@ -50,4 +50,11 @@ public partial class App : Application
         await ShowWindowAsync();
         if (old.IsWindowAlive()) old!.Close();
     }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _board?.Dispose();
+        _instance?.Dispose();
+        base.OnExit(e);
+    }
 }

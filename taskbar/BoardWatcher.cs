@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -9,7 +10,7 @@ namespace MyAir.Taskbar;
  * Keeps the board and the live IDEs read from `~/.my-air`, and sends focus requests the way TabStore.kt does. Lives as
  * long as the app, across the windows the taskbar makes it recreate. [Changed] and [Board] belong to the UI thread.
  */
-public sealed partial class BoardWatcher
+public sealed partial class BoardWatcher : IDisposable
 {
     private readonly string _boardFile;
     private readonly string _idesDir;
@@ -18,6 +19,7 @@ public sealed partial class BoardWatcher
     private readonly Dispatcher _dispatcher;
     private readonly List<FileSystemWatcher> _watchers;
     private readonly DispatcherTimer _timer;
+    private bool _disposed;
 
     public IReadOnlyList<BoardSession> Board { get; private set; } = [];
     public IReadOnlyList<RecentSession> Recent { get; private set; } = [];
@@ -58,9 +60,13 @@ public sealed partial class BoardWatcher
 
     private void Reload()
     {
-        var ides = Directory.GetFiles(_idesDir, "*.json").Select(TryRead).OfType<string>().Select(Taskbar.Board.ParseIde)
+        if (_disposed) return;
+        var ides = Directory.GetFiles(_idesDir, "*.json").Select(p => TryRead(p, out _)).OfType<string>().Select(Taskbar.Board.ParseIde)
             .Where(ide => IsAlive(ide.Pid, ide.Started)).ToList();
-        var file = TryRead(_boardFile) is { } text ? Taskbar.Board.ParseBoard(text) : BoardFile.Empty;
+        var boardText = TryRead(_boardFile, out var transient);
+        // A transiently locked board.json (e.g. antivirus scan) keeps the last board rather than flashing empty.
+        if (transient) return;
+        var file = boardText is { } text ? Taskbar.Board.ParseBoard(text) : BoardFile.Empty;
         // Tabs only steer where a click goes; redrawing on their changes would move the flyout's focus for nothing.
         var redraw = !file.Sessions.SequenceEqual(Board) || !file.Recent.SequenceEqual(Recent) || ides.Count != Ides.Count;
         // The first read finds what waited before the app started; without an IDE the board is stale and a click fails.
@@ -73,9 +79,10 @@ public sealed partial class BoardWatcher
         if (arrived.Count > 0) Arrived?.Invoke(arrived);
     }
 
-    /** Null when the file is gone: an IDE removes its tab list on exit, and the board does not exist before the first IDE. */
-    private static string? TryRead(string path)
+    /** Null when the file is gone or transiently locked ([transient] true only for a sharing/access lock). */
+    private static string? TryRead(string path, out bool transient)
     {
+        transient = false;
         try
         {
             // The plugin replaces these files while they may be open here; without delete sharing its move would fail.
@@ -84,6 +91,11 @@ public sealed partial class BoardWatcher
         }
         catch (FileNotFoundException)
         {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            transient = true;
             return null;
         }
     }
@@ -96,10 +108,18 @@ public sealed partial class BoardWatcher
             using var process = Process.GetProcessById((int)pid);
             return new DateTimeOffset(process.StartTime).ToUnixTimeMilliseconds() == started;
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
         {
-            return false; // no process with that pid
+            return false; // no process with that pid, exited mid-query, or recycled by an inaccessible system process
         }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _timer.Stop();
+        foreach (var watcher in _watchers) watcher.Dispose();
     }
 
     /** Lets the IDE take the foreground, which only works while this app has it (the click gave it), then asks it. */

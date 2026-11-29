@@ -7,8 +7,10 @@ import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
 import dev.myair.claude.TaskStatus
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Instant
+import kotlin.io.path.readText
 import kotlin.test.assertEquals
 
 class TaskbarBoardTest {
@@ -93,5 +95,26 @@ class TaskbarBoardTest {
         val live = mapOf("s1" to live(SessionStatus.NEEDS_INPUT), "s2" to live(SessionStatus.IDLE), "s3" to live(SessionStatus.IDLE))
         val board = boardSessions(more, live, mapOf("s2" to 0L, "s3" to 1000L))
         assertEquals(listOf("s3", "s5", "s6", "s7", "s8"), recentSessions(more, board, setOf("s4")).map { it.id })
+    }
+
+    @Test
+    fun `mergeSeen keeps the newer timestamp from memory or disk`() {
+        assertEquals(
+            mapOf("a" to 200L, "b" to 300L, "c" to 50L),
+            mergeSeen(mapOf("a" to 200L, "b" to 100L), mapOf("a" to 150L, "b" to 300L, "c" to 50L)),
+        )
+    }
+
+    @Test
+    fun `BoardWriter updates seen in memory immediately and coalesces queued board writes`(@TempDir myAir: Path) {
+        val queued = ArrayList<() -> Unit>()
+        val writer = BoardWriter(myAir) { queued += it }
+        val live = mapOf("s1" to live(SessionStatus.IDLE))
+        assertEquals(setOf("s1"), writer.update(sessions, live, emptySet(), diskSeen = mapOf("s1" to 0L), visible = emptyList()))
+        assertEquals(emptySet(), writer.update(sessions, live, emptySet(), visible = listOf("s1")))
+        assertEquals(2, queued.size)
+        queued.forEach { it() }
+        assertEquals(true, writer.seenStore.read().getValue("s1") >= 99L)
+        assertEquals(false, "\"unread\":true" in myAir.resolve("taskbar/board.json").readText())
     }
 }

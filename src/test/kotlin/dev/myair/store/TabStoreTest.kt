@@ -17,6 +17,7 @@ import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -106,5 +107,38 @@ class TabStoreTest {
             assertNull(received.poll(1500, TimeUnit.MILLISECONDS))
         }
         assertTrue(root.resolve("requests/$pid").listDirectoryEntries().isEmpty())
+    }
+
+    @Test
+    fun `a broken focus request is reported, removed, and does not stop later requests`() {
+        val store = TabStore(root)
+        val pid = ProcessHandle.current().pid()
+        val inbox = root.resolve("requests/$pid").apply { Files.createDirectories(this) }
+        inbox.resolve("broken.json").writeText("{not json")
+        val received = LinkedBlockingQueue<String>()
+        val errors = LinkedBlockingQueue<Throwable>()
+        store.receiveRequests(onError = { errors.put(it) }) { received.put(it) }.use {
+            assertNotNull(errors.poll(5, TimeUnit.SECONDS))
+            store.requestFocus(pid, "after-broken")
+            assertEquals("after-broken", received.poll(5, TimeUnit.SECONDS))
+        }
+        assertTrue(inbox.listDirectoryEntries().isEmpty())
+    }
+
+    @Test
+    fun `withFileLock serializes concurrent updates without losing writes`() {
+        val target = root.resolve("counter.txt").apply { writeText("0") }
+        val threads = (1..8).map {
+            thread {
+                repeat(20) {
+                    withFileLock(target) {
+                        val n = target.readText().toInt()
+                        writeAtomically(target, (n + 1).toString())
+                    }
+                }
+            }
+        }
+        threads.forEach { it.join() }
+        assertEquals("160", target.readText())
     }
 }

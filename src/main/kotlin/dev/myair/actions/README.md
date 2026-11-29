@@ -18,7 +18,7 @@ there by class name, so moving or renaming one means updating that file too.
 ### Git (`Git.kt`)
 
 - `object Git`
-  - `run(dir, vararg args, input, ok)` / `bytes(...)`: run `git` in `dir`. Any exit code outside `ok` (default `{0}`) throws `GitFailure` with git's stderr.
+  - `run(dir, vararg args, input, ok, timeout)` / `bytes(...)`: run `git` in `dir` with `GIT_TERMINAL_PROMPT=0`, a dedicated pipe pool and a 60 s default timeout (killing the process tree on timeout). Any exit code outside `ok` (default `{0}`) throws `GitFailure` with git's stderr.
   - `mainRoot(dir)`: the main checkout's root, also from inside a linked worktree (`--git-common-dir`).
   - `mainCheckout(dir)`: the same read from the files git keeps, so callable on the EDT.
   - `worktrees(mainRoot): List<Worktree>`: the main checkout first, after pruning those whose directory is gone.

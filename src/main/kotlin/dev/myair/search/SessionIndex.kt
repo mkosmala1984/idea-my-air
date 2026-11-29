@@ -7,8 +7,11 @@ import dev.myair.claude.queryWords
 import org.sqlite.JDBC
 import org.sqlite.SQLiteConfig
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.sql.Connection
+import java.text.Normalizer
+import java.util.Locale
 import kotlin.io.path.createDirectories
 
 /**
@@ -17,20 +20,23 @@ import kotlin.io.path.createDirectories
  * each file; a file shorter than that offset has been rewritten and is read again. Tool calls, tool results and thinking are
  * not indexed: they are most of a transcript and hold no conversation.
  *
- * The trigram tokenizer finds any fragment of three or more characters (identifiers, paths) ignoring case and accents. It
- * does not fold `ł`, and a word shorter than three characters matches nothing.
+ * The trigram tokenizer finds any fragment of three or more characters (identifiers, paths) ignoring case, accents and `ł`.
+ * Queries with at least one word of three or more characters also filter by any shorter words; a query made only of words
+ * shorter than three characters matches nothing to avoid full-table scans.
  */
 class SessionIndex(private val file: Path) {
     init {
         file.parent.createDirectories()
-        transaction { c ->
-            // Another extraction of text than the one that wrote the rows makes them wrong: start over, as the scanner's cache does.
-            if (c.scalar("PRAGMA user_version") != FORMAT) {
-                c.execute("DROP TABLE IF EXISTS msg")
-                c.execute("DROP TABLE IF EXISTS progress")
-                c.execute("CREATE TABLE progress(file TEXT PRIMARY KEY, offset INTEGER NOT NULL)")
-                c.execute("CREATE VIRTUAL TABLE msg USING fts5(text, file UNINDEXED, tokenize='trigram remove_diacritics 1')")
-                c.execute("PRAGMA user_version = $FORMAT")
+        connect { c ->
+            c.transaction {
+                // Another extraction of text than the one that wrote the rows makes them wrong: start over, as the scanner's cache does.
+                if (c.scalar("PRAGMA user_version") != FORMAT) {
+                    c.execute("DROP TABLE IF EXISTS msg")
+                    c.execute("DROP TABLE IF EXISTS progress")
+                    c.execute("CREATE TABLE progress(file TEXT PRIMARY KEY, offset INTEGER NOT NULL)")
+                    c.execute("CREATE VIRTUAL TABLE msg USING fts5(folded, text UNINDEXED, file UNINDEXED, tokenize='trigram remove_diacritics 1')")
+                    c.execute("PRAGMA user_version = $FORMAT")
+                }
             }
         }
     }
@@ -41,97 +47,184 @@ class SessionIndex(private val file: Path) {
      */
     fun update(files: Collection<Path>): Boolean {
         val wanted = files.associateBy { it.toString() }
-        val done = connect { it.progress() }
-        // Looked at without a write lock, so an update with nothing to do never blocks another IDE's.
-        val todo = (done.keys - wanted.keys) + wanted.filter { (path, transcript) -> done[path] != Files.size(transcript) }.keys
-        var changed = false
-        for (path in todo) transaction { c -> changed = bring(c, path, wanted[path]) || changed }
-        return changed
+        return connect { c ->
+            // Looked at without a write lock, so an update with nothing to do never blocks another IDE's.
+            val done = c.progress()
+            val removed = (done.keys - wanted.keys).toList()
+            val toRead = wanted.entries.mapNotNull { (path, transcript) ->
+                val size = try { Files.size(transcript) } catch (_: NoSuchFileException) { return@mapNotNull null }
+                val prev = done[path]
+                if (prev == size) null else Triple(path, transcript, prev)
+            }
+            if (removed.isEmpty() && toRead.isEmpty()) return@connect false
+            var changed = false
+            if (removed.isNotEmpty()) {
+                c.transaction {
+                    for (path in removed) {
+                        if (c.offsetOf(path) != null) {
+                            c.forget(path)
+                            changed = true
+                        }
+                    }
+                }
+            }
+            // Parse new lines outside the write transaction so the SQLite lock is only held for fast batch inserts.
+            for (chunk in toRead.chunked(BATCH_FILES)) {
+                val deltas = chunk.mapNotNull { (path, transcript, prev) -> readDelta(path, transcript, prev) }
+                if (deltas.isEmpty()) continue
+                c.transaction {
+                    for (delta in deltas) changed = applyDelta(c, delta) || changed
+                }
+            }
+            changed
+        }
     }
 
     /**
-     * The transcripts holding a message that contains every word of [query] (any fragment, ignoring case and accents), each
-     * with the best matching message's text around the match, best match first. Nothing when a word is shorter than three
-     * characters, which the tokenizer cannot match.
+     * The transcripts holding a message that contains every word of [query] (any fragment, ignoring case, accents and `ł`),
+     * each with the best matching message's text around the match, best match first. Needs at least one word of three or
+     * more characters so the trigram index can narrow the scan.
      */
     fun search(query: String): Map<Path, String> {
         val words = queryWords(query)
         require(words.isNotEmpty()) { "empty query" }
-        if (words.any { it.codePointCount(0, it.length) < 3 }) return emptyMap()
-        val match = words.joinToString(" AND ") { "\"${it.replace("\"", "\"\"")}\"" }
+        val (longWords, shortWords) = words.partition { it.codePointCount(0, it.length) >= 3 }
+        if (longWords.isEmpty()) return emptyMap()
+        val match = longWords.joinToString(" AND ") { "\"${foldStroke(it).replace("\"", "\"\"")}\"" }
+        val shortFolded = shortWords.map(::foldForMatch)
         val hits = LinkedHashMap<Path, String>()
         connect { c ->
-            c.prepareStatement("SELECT file, snippet(msg, 0, '', '', '…', 64) FROM msg WHERE msg MATCH ? ORDER BY rank").use { statement ->
+            c.prepareStatement("SELECT file, text, snippet(msg, 0, '', '', '…', 64) FROM msg WHERE folded MATCH ? ORDER BY rank").use { statement ->
                 statement.setString(1, match)
-                statement.executeQuery().use { rows -> while (rows.next()) hits.putIfAbsent(Path.of(rows.getString(1)), rows.getString(2).replace(WHITESPACE, " ").trim()) }
+                statement.executeQuery().use { rows ->
+                    while (rows.next()) {
+                        val path = Path.of(rows.getString(1))
+                        if (path in hits) continue
+                        val text = rows.getString(2)
+                        if (shortFolded.isNotEmpty()) {
+                            val normalized = foldForMatch(text)
+                            if (shortFolded.any { it !in normalized }) continue
+                        }
+                        val rawSnippet = rows.getString(3)
+                        val display = restoreStroke(text, rawSnippet)
+                        hits[path] = display.replace(WHITESPACE, " ").trim()
+                    }
+                }
             }
         }
         return hits
     }
 
-    /**
-     * Brings [path] to the end of [transcript], or forgets it when [transcript] is null; returns whether rows changed. The
-     * offset is read again here, inside the transaction: another IDE may have indexed the file since [update] looked.
-     */
-    private fun bring(c: Connection, path: String, transcript: Path?): Boolean {
-        val done = c.offsetOf(path)
-        if (transcript == null) {
-            c.forget(path)
-            return true
+    private data class Delta(
+        val path: String, val transcript: Path, val expectedPrev: Long?, val rewritten: Boolean, val end: Long, val messages: List<String>,
+    )
+
+    /** Reads and parses lines appended since [prev] (or from 0 if rewritten); null if the file disappeared. */
+    private fun readDelta(path: String, transcript: Path, prev: Long?): Delta? {
+        val size = try { Files.size(transcript) } catch (_: NoSuchFileException) { return null }
+        if (prev == size) return null
+        val rewritten = prev != null && size < prev
+        val start = if (rewritten || prev == null) 0L else prev
+        val messages = ArrayList<String>()
+        val end = try {
+            ClaudeSessionScanner.forEachCompleteLine(transcript, start) { line -> messages.addAll(texts(line)) }
+        } catch (_: NoSuchFileException) {
+            return null
         }
-        val size = Files.size(transcript)
-        if (done == size) return false
-        // Shorter than what was read: the file was rewritten.
-        val rewritten = done != null && size < done
-        if (rewritten) c.forget(path)
-        var rows = 0
-        val end = c.prepareStatement("INSERT INTO msg(text, file) VALUES (?, ?)").use { insert ->
-            ClaudeSessionScanner.forEachCompleteLine(transcript, if (rewritten || done == null) 0L else done) { line ->
-                for (text in texts(line)) {
-                    insert.setString(1, text)
-                    insert.setString(2, path)
+        return Delta(path, transcript, prev, rewritten, end, messages)
+    }
+
+    /**
+     * Applies a pre-parsed [delta] inside an IMMEDIATE transaction. Re-checks the stored offset in case another IDE
+     * indexed the file since [readDelta] ran.
+     */
+    private fun applyDelta(c: Connection, delta: Delta): Boolean {
+        val currentDone = c.offsetOf(delta.path)
+        val effective = if (currentDone == delta.expectedPrev) {
+            delta
+        } else {
+            if (!delta.rewritten && currentDone == delta.end) return false
+            readDelta(delta.path, delta.transcript, currentDone) ?: return false
+        }
+        if (effective.rewritten) c.forget(effective.path)
+        if (effective.messages.isNotEmpty()) {
+            c.prepareStatement("INSERT INTO msg(folded, text, file) VALUES (?, ?, ?)").use { insert ->
+                for (text in effective.messages) {
+                    insert.setString(1, foldStroke(text))
+                    insert.setString(2, text)
+                    insert.setString(3, effective.path)
                     insert.addBatch()
-                    rows++
                 }
-            }.also { insert.executeBatch() }
+                insert.executeBatch()
+            }
         }
         c.prepareStatement("INSERT INTO progress(file, offset) VALUES (?, ?) ON CONFLICT(file) DO UPDATE SET offset = excluded.offset").use {
-            it.setString(1, path)
-            it.setLong(2, end)
+            it.setString(1, effective.path)
+            it.setLong(2, effective.end)
             it.executeUpdate()
         }
-        return rows > 0 || rewritten
+        return effective.messages.isNotEmpty() || effective.rewritten
     }
 
     // Not DriverManager: it finds drivers through the system class loader, which does not see this plugin's jar.
     private fun <T> connect(block: (Connection) -> T): T = JDBC.createConnection("jdbc:sqlite:$file", CONFIG).use(block)
 
-    /** One write transaction that takes the lock at its start, so IDEs updating at once queue up instead of failing. */
-    private fun <T> transaction(block: (Connection) -> T): T = connect { c ->
-        c.autoCommit = false
+    /** One write transaction on an open connection that takes the lock at its start, so IDEs updating at once queue up. */
+    private fun <T> Connection.transaction(block: () -> T): T {
+        autoCommit = false
         try {
-            block(c).also { c.commit() }
+            return block().also { commit() }
         } catch (e: Throwable) {
-            c.rollback()
+            rollback()
             throw e
+        } finally {
+            autoCommit = true
         }
     }
 
     companion object {
         /** Bumped whenever [texts] or the table changes. */
-        private const val FORMAT = 1
+        private const val FORMAT = 2
+        private const val BATCH_FILES = 32
         private val WHITESPACE = Regex("\\s+")
+        private val COMBINING = Regex("\\p{M}+")
 
         private val CONFIG = SQLiteConfig().apply {
             setJournalMode(SQLiteConfig.JournalMode.WAL)
             setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE)
-            // Another IDE may be writing; its transaction is a single file's worth of lines.
+            // Another IDE may be writing; its transaction only runs fast batch inserts.
             setBusyTimeout(60_000)
         }.toProperties()
 
         private const val USER = "\"type\":\"user\""
         private const val ASSISTANT = "\"type\":\"assistant\""
         private const val SYNTHETIC = "<synthetic>"
+
+        /** Folds Polish `ł`/`Ł` (which Unicode NFD does not decompose) to `l`/`L`, keeping character length 1:1. */
+        private fun foldStroke(s: String): String =
+            if ('ł' !in s && 'Ł' !in s) s else s.replace('ł', 'l').replace('Ł', 'L')
+
+        /** Case-, accent- and stroke-folded form for matching short (< 3 char) query words. */
+        private fun foldForMatch(s: String): String {
+            val nfd = Normalizer.normalize(foldStroke(s), Normalizer.Form.NFD)
+            return COMBINING.replace(nfd, "").lowercase(Locale.ROOT)
+        }
+
+        /** Restores original `ł`/`Ł` characters from [text] into the FTS5 [snippet] computed over `foldStroke(text)`. */
+        private fun restoreStroke(text: String, snippet: String): String {
+            if ('ł' !in text && 'Ł' !in text) return snippet
+            val lead = snippet.startsWith("…")
+            val trail = snippet.endsWith("…")
+            val core = snippet.removePrefix("…").removeSuffix("…")
+            val pos = foldStroke(text).indexOf(core)
+            if (pos < 0) return snippet
+            val original = text.substring(pos, pos + core.length)
+            return buildString {
+                if (lead) append('…')
+                append(original)
+                if (trail) append('…')
+            }
+        }
 
         /**
          * The messages a transcript [line] holds, as the conversation says them: what the human typed (or the skill they ran)

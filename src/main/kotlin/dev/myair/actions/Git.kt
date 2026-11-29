@@ -1,7 +1,10 @@
 package dev.myair.actions
 
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
@@ -65,19 +68,44 @@ class GitFailure(message: String) : IllegalStateException(message)
 
 /** Runs the `git` on PATH; any exit code outside `ok` throws [GitFailure] with git's stderr. */
 object Git {
-    fun run(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0)): String =
-        bytes(dir, *args, input = input, ok = ok).toString(Charsets.UTF_8)
+    private val DEFAULT_TIMEOUT: Duration = Duration.ofSeconds(60)
+    // Dedicated daemon pool for pipe I/O so blocking reads/writes never starve ForkJoinPool.commonPool().
+    private val PIPES = Executors.newCachedThreadPool { Thread(it, "git io").apply { isDaemon = true } }
 
-    fun bytes(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0)): ByteArray {
-        val process = ProcessBuilder(listOf("git") + args).directory(dir.toFile()).start()
-        val stderr = CompletableFuture.supplyAsync { process.errorStream.readAllBytes().toString(Charsets.UTF_8) }
-        // Written apart from the stdout read: git may fill its stdout pipe before it has read all of a large input.
-        val stdin = CompletableFuture.runAsync { process.outputStream.use { if (input != null) it.write(input.toByteArray()) } }
-        val stdout = process.inputStream.readAllBytes()
-        val exit = process.waitFor()
-        stdin.get()
-        if (exit !in ok) throw GitFailure("git ${args.joinToString(" ")} failed in $dir (exit $exit):\n${stderr.get().trim()}")
-        return stdout
+    fun run(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0), timeout: Duration = DEFAULT_TIMEOUT): String =
+        bytes(dir, *args, input = input, ok = ok, timeout = timeout).toString(Charsets.UTF_8)
+
+    fun bytes(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0), timeout: Duration = DEFAULT_TIMEOUT): ByteArray {
+        val builder = ProcessBuilder(listOf("git") + args).directory(dir.toFile()).apply {
+            environment()["GIT_TERMINAL_PROMPT"] = "0"
+        }
+        val process = builder.start()
+        try {
+            val stdout = CompletableFuture.supplyAsync({ process.inputStream.readAllBytes() }, PIPES)
+            val stderr = CompletableFuture.supplyAsync({ process.errorStream.readAllBytes().toString(Charsets.UTF_8) }, PIPES)
+            // Written apart from the stdout read: git may fill its stdout pipe before it has read all of a large input.
+            val stdin = CompletableFuture.runAsync({ process.outputStream.use { if (input != null) it.write(input.toByteArray()) } }, PIPES)
+            if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                killTree(process)
+                throw GitFailure("git ${args.joinToString(" ")} timed out after $timeout in $dir")
+            }
+            val exit = process.exitValue()
+            stdin.get()
+            if (exit !in ok) throw GitFailure("git ${args.joinToString(" ")} failed in $dir (exit $exit):\n${stderr.get().trim()}")
+            return stdout.get()
+        } catch (e: InterruptedException) {
+            killTree(process)
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (e: Throwable) {
+            if (process.isAlive) killTree(process)
+            throw e
+        }
+    }
+
+    private fun killTree(process: Process) {
+        process.descendants().forEach { it.destroyForcibly() }
+        process.destroyForcibly()
     }
 
     /** The root of the main checkout, also when [dir] is inside a linked worktree. */
@@ -237,10 +265,25 @@ object Git {
 
     /** `merge-base --is-ancestor` answers by exit code alone: 0 yes, 1 no, anything else is a failure. */
     private fun isAncestor(root: Path, commit: String, of: String): Boolean {
-        val exit = ProcessBuilder("git", "merge-base", "--is-ancestor", commit, of).directory(root.toFile()).redirectErrorStream(true).start()
-            .let { it.inputStream.readAllBytes(); it.waitFor() }
-        if (exit !in 0..1) throw GitFailure("git merge-base --is-ancestor $commit $of failed in $root (exit $exit)")
-        return exit == 0
+        val process = ProcessBuilder("git", "merge-base", "--is-ancestor", commit, of)
+            .directory(root.toFile())
+            .redirectErrorStream(true)
+            .apply { environment()["GIT_TERMINAL_PROMPT"] = "0" }
+            .start()
+        try {
+            val drain = CompletableFuture.runAsync({ process.inputStream.readAllBytes() }, PIPES)
+            if (!process.waitFor(DEFAULT_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
+                killTree(process)
+                throw GitFailure("git merge-base --is-ancestor $commit $of timed out after $DEFAULT_TIMEOUT in $root")
+            }
+            drain.get()
+            val exit = process.exitValue()
+            if (exit !in 0..1) throw GitFailure("git merge-base --is-ancestor $commit $of failed in $root (exit $exit)")
+            return exit == 0
+        } catch (e: Throwable) {
+            if (process.isAlive) killTree(process)
+            throw e
+        }
     }
 
     private val PULL_REQUEST = Regex("""\(pull request #(\d+)\)""")

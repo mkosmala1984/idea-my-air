@@ -42,13 +42,18 @@ fun requireProfileDirs(profile: Profile) {
  * `projects/`, calling [onChange]. [close] stops the watcher and saves the scanners.
  */
 class ProfileReaders(
-    val profiles: List<Profile>, cacheDir: Path, jar: Path, watched: List<Path>, onChange: () -> Unit,
+    val profiles: List<Profile>, cacheDir: Path, jar: Path, watched: List<Path>, onError: (Throwable) -> Unit = {}, onChange: () -> Unit,
 ) : Closeable {
     val scanners = profiles.associateWith { ClaudeSessionScanner(it.dir.resolve("projects"), ClaudeSessionScanner.Saved.forJar(cacheDir, jar, it)) }
     val registries = profiles.associateWith { LiveSessionRegistry(it.dir.resolve("sessions")) }
 
     // Last, so a failure above leaves no watcher thread behind.
-    private val watcher = ClaudeHomeWatcher(profiles.map { it.dir.resolve("sessions") } + watched, profiles.map { it.dir.resolve("projects") }, onChange = onChange)
+    private val watcher = ClaudeHomeWatcher(
+        profiles.map { it.dir.resolve("sessions") } + watched,
+        profiles.map { it.dir.resolve("projects") },
+        onError = onError,
+        onChange = onChange,
+    )
 
     override fun close() {
         watcher.close()

@@ -63,7 +63,7 @@ class CanvasService : Disposable {
         files.root.createDirectories()
         // At once, as structure.json is read on the EDT, so the first tool call or structure write after a start knows the canvases.
         all = files.readAll()
-        watcher = ClaudeHomeWatcher(emptyList(), listOf(files.root)) { refresh() }
+        watcher = ClaudeHomeWatcher(emptyList(), listOf(files.root), onError = { thisLogger().warn("Canvas watcher error", it) }) { refresh() }
         sessions.subscribe(this) {
             // Later, not inside the notification: a write notifies again.
             ApplicationManager.getApplication().invokeLater(::sync)

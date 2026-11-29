@@ -51,14 +51,36 @@ class TabStore(
         writeAtomically(requestsDir.resolve("$pid").createDirectories().resolve("${UUID.randomUUID()}.json"), gson.toJson(FocusRequest(sessionId)))
 
     /** Calls [onRequest] on its own thread with each session id sent to this IDE, including requests already waiting. */
-    fun receiveRequests(onRequest: (String) -> Unit): Closeable {
+    fun receiveRequests(onError: (Throwable) -> Unit = {}, onRequest: (String) -> Unit): Closeable {
         val inbox = requestsDir.resolve("${self.pid()}").createDirectories()
         val service = FileSystems.getDefault().newWatchService()
         inbox.register(service, ENTRY_CREATE)
-        fun drain() = inbox.listDirectoryEntries("*.json").forEach { file ->
-            val request = gson.fromJson(file.readText(), FocusRequest::class.java)
-            file.deleteIfExists()
-            onRequest(request.sessionId)
+        fun drain() {
+            val files = try {
+                inbox.listDirectoryEntries("*.json")
+            } catch (e: Throwable) {
+                onError(e)
+                return
+            }
+            for (file in files) {
+                val request = try {
+                    val parsed = gson.fromJson(file.readText(), FocusRequest::class.java)
+                    requireNotNull(parsed?.sessionId) { "focus request without sessionId: $file" }
+                    parsed
+                } catch (_: NoSuchFileException) {
+                    continue
+                } catch (e: Throwable) {
+                    file.deleteIfExists()
+                    onError(e)
+                    continue
+                }
+                file.deleteIfExists()
+                try {
+                    onRequest(request.sessionId)
+                } catch (e: Throwable) {
+                    onError(e)
+                }
+            }
         }
         drain()
         val worker = thread(isDaemon = true, name = "My Air focus requests") {
