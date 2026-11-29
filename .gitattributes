@@ -1,2 +1,3 @@
 *.bat text eol=crlf
 gradlew text eol=lf
+src/main/resources/canvas/index.html -diff linguist-generated
