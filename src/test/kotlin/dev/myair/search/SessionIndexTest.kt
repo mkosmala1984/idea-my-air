@@ -3,6 +3,8 @@ package dev.myair.search
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import kotlin.io.path.appendText
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
@@ -151,6 +153,48 @@ class SessionIndexTest {
         val hits = index.search("needle")
         assertEquals(setOf(one, many), hits.keys)
         assertFalse(hits.values.any { '\n' in it })
+    }
+
+    @Test
+    fun `short word filter checks later messages of the same transcript and requires the same message`() {
+        // First message matches "panel" strongly without "ui"; second has both.
+        val both = transcript("both", user("panel panel panel"), user("ui panel"))
+        val polish = transcript("polish", user("są błędy łó w panel"))
+        val split = transcript("split", user("panel only"), user("ui only"))
+        index.update(listOf(both, polish, split))
+        assertEquals(setOf(both), index.search("ui panel").keys)
+        assertEquals("ui panel", index.search("ui panel").getValue(both))
+        assertEquals(setOf(polish), index.search("sa panel").keys)
+        assertEquals(setOf(polish), index.search("lo panel").keys)
+    }
+
+    @Test
+    fun `snippet restores l with stroke even when truncated or starting with ellipsis`() {
+        val filler = (1..80).joinToString(" ") { "word$it" }
+        val truncated = transcript("trunc", user("$filler łączenie $filler"))
+        val leadingEllipsis = transcript("lead", user("…łączenie"))
+        index.update(listOf(truncated, leadingEllipsis))
+        assertTrue("łączenie" in index.search("laczenie").getValue(truncated))
+        assertEquals("…łączenie", index.search("laczenie").getValue(leadingEllipsis))
+    }
+
+    @Test
+    fun `batches more than 32 files and handles concurrent updates and searches without errors or duplicate rows`() {
+        val files = (1..40).map { i -> transcript("batch$i", user("batchmarker item$i")) }
+        val other = SessionIndex(dir.resolve("search.db"))
+        val failures = CopyOnWriteArrayList<Throwable>()
+        val t1 = thread { runCatching { index.update(files) }.onFailure { failures += it } }
+        val t2 = thread { runCatching { other.update(files) }.onFailure { failures += it } }
+        val reader = thread {
+            runCatching { repeat(10) { index.search("batchmarker") } }.onFailure { failures += it }
+        }
+        t1.join()
+        t2.join()
+        reader.join()
+        assertTrue(failures.isEmpty(), "concurrent failures: $failures")
+        assertEquals(files.toSet(), index.search("batchmarker").keys)
+        assertEquals(1, rows("batchmarker item1"))
+        assertEquals(1, rows("batchmarker item40"))
     }
 
     private companion object {

@@ -2,6 +2,7 @@ package dev.myair.store
 
 import com.google.gson.Gson
 import java.io.Closeable
+import java.io.IOException
 import java.nio.file.ClosedWatchServiceException
 import java.nio.file.FileSystems
 import java.nio.file.NoSuchFileException
@@ -40,7 +41,7 @@ class TabStore(
     /** Every live IDE's tabs, this one included. */
     fun all(): List<IdeTabs> = idesDir.listDirectoryEntries("*.json").mapNotNull { file ->
         val ide = try {
-            gson.fromJson(file.readText(), IdeTabs::class.java)
+            gson.fromJson(file.readText(), IdeTabs::class.java) ?: return@mapNotNull null
         } catch (_: NoSuchFileException) {
             return@mapNotNull null // its IDE removed it between listing and reading
         }
@@ -54,7 +55,45 @@ class TabStore(
     fun receiveRequests(onError: (Throwable) -> Unit = {}, onRequest: (String) -> Unit): Closeable {
         val inbox = requestsDir.resolve("${self.pid()}").createDirectories()
         val service = FileSystems.getDefault().newWatchService()
-        inbox.register(service, ENTRY_CREATE)
+        try {
+            inbox.register(service, ENTRY_CREATE)
+        } catch (e: Throwable) {
+            service.close()
+            throw e
+        }
+        // Files already delivered whose delete failed due to a transient Windows lock; pruned once removed so they are never delivered twice.
+        val delivered = HashSet<Path>()
+        fun readWithRetry(file: Path): String? {
+            for (attempt in 1..IO_ATTEMPTS) {
+                try {
+                    return file.readText()
+                } catch (_: NoSuchFileException) {
+                    return null
+                } catch (e: IOException) {
+                    if (attempt == IO_ATTEMPTS) {
+                        onError(e)
+                        return null
+                    }
+                    Thread.sleep(IO_RETRY_MS)
+                }
+            }
+            return null
+        }
+        fun deleteWithRetry(file: Path): Boolean {
+            for (attempt in 1..IO_ATTEMPTS) {
+                try {
+                    file.deleteIfExists()
+                    return true
+                } catch (e: IOException) {
+                    if (attempt == IO_ATTEMPTS) {
+                        onError(e)
+                        return false
+                    }
+                    Thread.sleep(IO_RETRY_MS)
+                }
+            }
+            return false
+        }
         fun drain() {
             val files = try {
                 inbox.listDirectoryEntries("*.json")
@@ -62,19 +101,23 @@ class TabStore(
                 onError(e)
                 return
             }
+            delivered.retainAll(files.toSet())
             for (file in files) {
+                if (file in delivered) {
+                    runCatching { file.deleteIfExists() }
+                    continue
+                }
+                val text = readWithRetry(file) ?: continue
                 val request = try {
-                    val parsed = gson.fromJson(file.readText(), FocusRequest::class.java)
+                    val parsed = gson.fromJson(text, FocusRequest::class.java)
                     requireNotNull(parsed?.sessionId) { "focus request without sessionId: $file" }
                     parsed
-                } catch (_: NoSuchFileException) {
-                    continue
                 } catch (e: Throwable) {
-                    file.deleteIfExists()
+                    deleteWithRetry(file)
                     onError(e)
                     continue
                 }
-                file.deleteIfExists()
+                if (!deleteWithRetry(file)) delivered.add(file)
                 try {
                     onRequest(request.sessionId)
                 } catch (e: Throwable) {
@@ -82,14 +125,24 @@ class TabStore(
                 }
             }
         }
-        drain()
         val worker = thread(isDaemon = true, name = "My Air focus requests") {
             try {
+                // Drain waiting requests on the worker thread (after watch registration) so callers never block on I/O.
+                drain()
                 while (true) {
                     val key = service.take()
-                    key.pollEvents()
-                    key.reset()
-                    drain()
+                    try {
+                        key.pollEvents()
+                        if (!key.reset()) {
+                            onError(IllegalStateException("Focus requests watch key invalidated: $inbox"))
+                            break
+                        }
+                        drain()
+                    } catch (e: ClosedWatchServiceException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        onError(e)
+                    }
                 }
             } catch (_: ClosedWatchServiceException) {
                 // close() ends the loop.
@@ -109,6 +162,9 @@ class TabStore(
     private data class FocusRequest(val sessionId: String)
 
     companion object {
+        private const val IO_ATTEMPTS = 5
+        private const val IO_RETRY_MS = 50L
+
         fun startMillis(process: ProcessHandle): Long? = process.info().startInstant().map { it.toEpochMilli() }.orElse(null)
 
         fun isAlive(pid: Long, started: Long): Boolean = ProcessHandle.of(pid).map { startMillis(it) == started }.orElse(false)

@@ -28,9 +28,9 @@ enum class ChangeSource {
 }
 
 /**
- * `structure.json`, shared by every IDE. Each change re-reads the file before applying, so two IDEs editing at once lose
- * at most a change made in the same few milliseconds, and the replaced version goes to [history] first. A missing file
- * is an empty structure.
+ * `structure.json`, shared by every IDE. Each change is serialized across threads and IDE processes via [withFileLock],
+ * re-reads the file before applying, and snapshots the replaced version to [history] first. A missing file is an empty
+ * structure.
  */
 class StructureStore(val file: Path, val history: StructureHistory = StructureHistory(file.resolveSibling("history"))) {
     init {

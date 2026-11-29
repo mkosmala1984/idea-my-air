@@ -28,6 +28,10 @@ class SessionIndex(private val file: Path) {
     init {
         file.parent.createDirectories()
         connect { c ->
+            // busy_timeout is active from CONFIG before switching journal_mode; WAL persists in the database header.
+            if (!c.pragmaString("PRAGMA journal_mode").equals("wal", ignoreCase = true)) c.execute("PRAGMA journal_mode = WAL")
+            // Check version outside a write transaction so opening an already-current index never takes a write lock.
+            if (c.scalar("PRAGMA user_version") == FORMAT) return@connect
             c.transaction {
                 // Another extraction of text than the one that wrote the rows makes them wrong: start over, as the scanner's cache does.
                 if (c.scalar("PRAGMA user_version") != FORMAT) {
@@ -169,16 +173,22 @@ class SessionIndex(private val file: Path) {
     // Not DriverManager: it finds drivers through the system class loader, which does not see this plugin's jar.
     private fun <T> connect(block: (Connection) -> T): T = JDBC.createConnection("jdbc:sqlite:$file", CONFIG).use(block)
 
-    /** One write transaction on an open connection that takes the lock at its start, so IDEs updating at once queue up. */
+    /**
+     * One explicit `BEGIN IMMEDIATE` write transaction on an open autocommit connection, so IDEs updating at once queue up.
+     * Avoids `sqlite-jdbc`'s `setAutoCommit(false)`/`commit()`/`rollback()`, which immediately start a second phantom
+     * `BEGIN IMMEDIATE` after every commit or rollback until `autoCommit = true`.
+     */
     private fun <T> Connection.transaction(block: () -> T): T {
-        autoCommit = false
-        try {
-            return block().also { commit() }
+        execute("BEGIN IMMEDIATE")
+        return try {
+            block().also { execute("COMMIT") }
         } catch (e: Throwable) {
-            rollback()
+            try {
+                execute("ROLLBACK")
+            } catch (rb: Throwable) {
+                e.addSuppressed(rb)
+            }
             throw e
-        } finally {
-            autoCommit = true
         }
     }
 
@@ -190,8 +200,6 @@ class SessionIndex(private val file: Path) {
         private val COMBINING = Regex("\\p{M}+")
 
         private val CONFIG = SQLiteConfig().apply {
-            setJournalMode(SQLiteConfig.JournalMode.WAL)
-            setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE)
             // Another IDE may be writing; its transaction only runs fast batch inserts.
             setBusyTimeout(60_000)
         }.toProperties()
@@ -213,10 +221,13 @@ class SessionIndex(private val file: Path) {
         /** Restores original `ł`/`Ł` characters from [text] into the FTS5 [snippet] computed over `foldStroke(text)`. */
         private fun restoreStroke(text: String, snippet: String): String {
             if ('ł' !in text && 'Ł' !in text) return snippet
+            val folded = foldStroke(text)
+            val direct = folded.indexOf(snippet)
+            if (direct >= 0) return text.substring(direct, direct + snippet.length)
             val lead = snippet.startsWith("…")
             val trail = snippet.endsWith("…")
             val core = snippet.removePrefix("…").removeSuffix("…")
-            val pos = foldStroke(text).indexOf(core)
+            val pos = folded.indexOf(core)
             if (pos < 0) return snippet
             val original = text.substring(pos, pos + core.length)
             return buildString {
@@ -251,6 +262,8 @@ class SessionIndex(private val file: Path) {
         private fun Connection.execute(sql: String) = createStatement().use { it.execute(sql) }
 
         private fun Connection.scalar(sql: String): Int = createStatement().use { s -> s.executeQuery(sql).use { it.next(); it.getInt(1) } }
+
+        private fun Connection.pragmaString(sql: String): String = createStatement().use { s -> s.executeQuery(sql).use { if (it.next()) it.getString(1).orEmpty() else "" } }
 
         private fun Connection.progress(): Map<String, Long> = createStatement().use { s ->
             s.executeQuery("SELECT file, offset FROM progress").use { rows -> buildMap { while (rows.next()) put(rows.getString(1), rows.getLong(2)) } }

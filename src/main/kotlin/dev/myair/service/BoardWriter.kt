@@ -8,6 +8,7 @@ import dev.myair.store.newToUser
 import dev.myair.store.writeAtomically
 import dev.myair.tabs.SessionHosts
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.createDirectories
 
@@ -27,6 +28,7 @@ class BoardWriter(myAir: Path, private val enqueue: (() -> Unit) -> Unit = { it(
     private var seen: Map<String, Long> = emptyMap()
 
     private val pendingBoard = AtomicReference<String?>()
+    private val pendingMarks = ConcurrentHashMap<String, Long>()
 
     val seenStore = SeenStore(myAir.resolve("seen"))
 
@@ -48,7 +50,10 @@ class BoardWriter(myAir: Path, private val enqueue: (() -> Unit) -> Unit = { it(
         if (diskSeen != null) seen = mergeSeen(seen, diskSeen)
         val now = System.currentTimeMillis()
         val marks = firstSight(sessions, live, seen) + newToUser(visible, sessions, seen).associateWith { now }
-        if (marks.isNotEmpty()) seen = seen + marks
+        if (marks.isNotEmpty()) {
+            seen = seen + marks
+            marks.forEach { (id, at) -> pendingMarks.merge(id, at, ::maxOf) }
+        }
         val running = boardSessions(sessions, live, seen)
         val board = boardJson(running, recentSessions(sessions, running, settled))
         val boardChanged = board != written
@@ -56,13 +61,37 @@ class BoardWriter(myAir: Path, private val enqueue: (() -> Unit) -> Unit = { it(
             written = board
             pendingBoard.set(board)
         }
-        if (marks.isNotEmpty() || boardChanged) {
-            enqueue {
-                marks.forEach { (id, at) -> seenStore.mark(id, at) }
-                pendingBoard.getAndSet(null)?.let { writeAtomically(file, it) }
-            }
+        if (marks.isNotEmpty() || boardChanged || pendingMarks.isNotEmpty() || pendingBoard.get() != null) {
+            enqueue(::flush)
         }
         return running.filter { it.unread }.map { it.id }.toSet()
+    }
+
+    /** Writes pending seen marks and the latest board JSON; failed items stay queued for the next update. */
+    private fun flush() {
+        var firstError: Throwable? = null
+        fun record(e: Throwable) {
+            val existing = firstError
+            if (existing == null) firstError = e else existing.addSuppressed(e)
+        }
+        for ((id, at) in pendingMarks.entries.map { it.key to it.value }) {
+            try {
+                seenStore.mark(id, at)
+                pendingMarks.remove(id, at)
+            } catch (e: Throwable) {
+                record(e)
+            }
+        }
+        val board = pendingBoard.get()
+        if (board != null) {
+            try {
+                writeAtomically(file, board)
+                pendingBoard.compareAndSet(board, null)
+            } catch (e: Throwable) {
+                record(e)
+            }
+        }
+        firstError?.let { throw it }
     }
 }
 

@@ -52,6 +52,7 @@ class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFi
     private val content = JPanel(BorderLayout())
     /** The view of the process this pane shows; null while it starts, shows elsewhere or a notice stands instead. */
     private var view: TerminalView? = null
+    private var disposed = false
 
     val component: JComponent get() = content
     val preferredFocusedComponent: JComponent get() = view?.preferredFocusableComponent ?: content
@@ -65,14 +66,23 @@ class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFi
 
     /** Called by [SessionTerminals] with this pane's view of the process. */
     fun show(view: TerminalView) {
+        if (disposed) return
         this.view = view
         replace(CenteredTerminal(view.component, { EditorGrid(view) }) { MyAirSettings.getInstance().terminalColumns })
     }
 
     /** Called by [SessionTerminals] when another pane took the process, as a second split of this one does. */
     fun showElsewhere() {
+        if (disposed) return
         view = null
         replace(notice("This session shows in another tab.", listOf("Show Here" to ::attach)))
+    }
+
+    /** Called by [SessionTerminals] when starting the process fails asynchronously. */
+    fun showError(message: String) {
+        if (disposed) return
+        view = null
+        replace(notice(message, listOf("Try Again" to ::attach)))
     }
 
     private fun replace(component: JComponent) {
@@ -125,5 +135,8 @@ class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFi
         })
     }
 
-    override fun dispose() = SessionTerminals.getInstance().release(file, this)
+    override fun dispose() {
+        disposed = true
+        SessionTerminals.getInstance().release(file, this)
+    }
 }

@@ -31,11 +31,13 @@ class TabsSync : Disposable {
     private val self = ProcessHandle.current().pid()
     private val publisher = AppExecutorUtil.createBoundedApplicationPoolExecutor("My Air tabs publish", 1)
     private val pendingTabs = AtomicReference<List<OpenTab>?>()
+    private val ioLock = Any()
     @Volatile
     private var disposed = false
 
     private val requests = store.receiveRequests(onError = { thisLogger().warn("Focus request error", it) }) { sessionId ->
         ApplicationManager.getApplication().invokeLater {
+            if (disposed) return@invokeLater
             val tab = SessionHosts.findTab(sessionId)
             if (tab != null) return@invokeLater SessionHosts.focus(tab)
             // The taskbar widget sends any running session here when no IDE shows it, and a tab may have closed since
@@ -55,12 +57,14 @@ class TabsSync : Disposable {
         if (disposed) return
         pendingTabs.set(SessionHosts.openTabs())
         publisher.execute {
-            if (disposed) return@execute
-            val tabs = pendingTabs.getAndSet(null) ?: return@execute
-            try {
-                store.publish(tabs)
-            } catch (e: Throwable) {
-                thisLogger().error("Failed to publish open tabs", e)
+            synchronized(ioLock) {
+                if (disposed) return@execute
+                val tabs = pendingTabs.getAndSet(null) ?: return@execute
+                try {
+                    store.publish(tabs)
+                } catch (e: Throwable) {
+                    thisLogger().error("Failed to publish open tabs", e)
+                }
             }
         }
     }
@@ -87,7 +91,9 @@ class TabsSync : Disposable {
         disposed = true
         pendingTabs.set(null)
         requests.close()
-        store.withdraw()
+        synchronized(ioLock) {
+            store.withdraw()
+        }
     }
 
     companion object {

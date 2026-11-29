@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -662,5 +663,48 @@ class GitTest {
     fun `headerPath throws on a quoted name, naming the whole header line`() {
         val e = assertThrows<IllegalStateException> { Git.headerPath("+++ \"a\tb.txt\"") }
         assertContains(e.message.orEmpty(), "+++ \"a\tb.txt\"")
+    }
+
+    @Test
+    @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `a hanging git command times out and throws GitFailure`() {
+        val repo = init("timeout")
+        val e = assertThrows<GitFailure> {
+            Git.run(repo, "-c", "alias.hang=!sleep 10", "hang", timeout = Duration.ofMillis(300))
+        }
+        assertContains(e.message.orEmpty(), "timed out")
+    }
+
+    @Test
+    fun `a failing git command with large stdin still throws GitFailure with stderr`() {
+        val repo = init("early-fail")
+        val largeInput = "x\n".repeat(100_000)
+        val e = assertThrows<GitFailure> {
+            Git.run(repo, "not-a-real-subcommand", input = largeInput)
+        }
+        assertContains(e.message.orEmpty(), "not-a-real-subcommand")
+    }
+
+    @Test
+    @Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `interrupting a running git command kills the process and preserves the interrupt flag`() {
+        val repo = init("interrupt")
+        var caughtInterrupt = false
+        var flagPreserved = false
+        val worker = Thread {
+            try {
+                Git.run(repo, "-c", "alias.hang=!sleep 10", "hang", timeout = Duration.ofSeconds(30))
+            } catch (_: InterruptedException) {
+                caughtInterrupt = true
+                flagPreserved = Thread.currentThread().isInterrupted
+            }
+        }
+        worker.start()
+        Thread.sleep(250)
+        worker.interrupt()
+        worker.join(5_000)
+        assertEquals(false, worker.isAlive, "git worker did not stop on interrupt")
+        assertEquals(true, caughtInterrupt)
+        assertEquals(true, flagPreserved)
     }
 }

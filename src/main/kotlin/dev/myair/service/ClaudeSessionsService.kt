@@ -51,7 +51,9 @@ class ClaudeSessionsService : Disposable {
     private val pinStore = PinStore(structure.file.resolveSibling("pins.json"))
     private val boardExecutor = AppExecutorUtil.createBoundedApplicationPoolExecutor("My Air taskbar board", 1)
     private val board = BoardWriter(structure.file.parent) { work ->
+        if (disposed) return@BoardWriter
         boardExecutor.execute {
+            if (disposed) return@execute
             try {
                 work()
             } catch (e: Throwable) {
@@ -178,10 +180,12 @@ class ClaudeSessionsService : Disposable {
                     SessionFolders() to e
                 }
                 val error = failure?.let { "${it.javaClass.simpleName}: ${it.message}" }
-                // Also read where updatePins writes, dropping dismissals that are over (written only when some are);
+                // Also read where updatePins writes, taking the cross-IDE file lock only when dismissals actually need pruning;
                 // a broken pins.json is logged and falls back to the last known pins instead of freezing the service.
                 val (pinned, pinsFailure) = try {
-                    pinStore.update { it.prune(scanned, current) } to null
+                    val currentPins = pinStore.read()
+                    val result = if (currentPins.prune(scanned, current) != currentPins) pinStore.update { it.prune(scanned, current) } else currentPins
+                    result to null
                 } catch (e: Exception) {
                     state.pins to e
                 }
@@ -228,8 +232,10 @@ class ClaudeSessionsService : Disposable {
     fun profileHome(name: String): Path = ProfileStore.getInstance().byName(name).dir
 
     private fun indexConversations(transcripts: List<Path>) {
+        if (disposed) return
         toIndex.set(transcripts)
         indexer.execute {
+            if (disposed) return@execute
             val wanted = toIndex.getAndSet(null) ?: return@execute
             val wrote = try {
                 index.update(wanted)
@@ -238,6 +244,7 @@ class ClaudeSessionsService : Disposable {
                 return@execute
             }
             if (wrote) ApplicationManager.getApplication().invokeLater {
+                if (disposed) return@invokeLater
                 indexGeneration++
                 changed()
             }

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using Xunit;
 
@@ -121,5 +122,35 @@ public class BoardTest
         var other = new BoardSession("j", "t", SessionStatus.Idle, false);
         var board = new BoardFile([idle, other, new BoardSession("w", "t", SessionStatus.Working, false)], [new RecentSession("i", "t", "p", 0)]);
         Assert.Equal(1, Board.HiddenIdle(board));
+    }
+
+    [Fact]
+    public void TryRead_distinguishes_missing_paths_from_transient_locks()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"my-air-board-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Assert.Null(BoardWatcher.TryRead(Path.Combine(dir, "absent.json"), out var missingTransient));
+            Assert.False(missingTransient);
+
+            Assert.Null(BoardWatcher.TryRead(Path.Combine(dir, "no-such-dir", "board.json"), out var missingDirTransient));
+            Assert.False(missingDirTransient);
+
+            var file = Path.Combine(dir, "board.json");
+            File.WriteAllText(file, """{"sessions":[],"recent":[]}""");
+            using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.Null(BoardWatcher.TryRead(file, out var lockedTransient));
+                Assert.True(lockedTransient);
+            }
+
+            Assert.Equal("""{"sessions":[],"recent":[]}""", BoardWatcher.TryRead(file, out var okTransient));
+            Assert.False(okTransient);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 }

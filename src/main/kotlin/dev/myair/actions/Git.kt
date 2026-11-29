@@ -3,8 +3,10 @@ package dev.myair.actions
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
@@ -79,29 +81,58 @@ object Git {
         val builder = ProcessBuilder(listOf("git") + args).directory(dir.toFile()).apply {
             environment()["GIT_TERMINAL_PROMPT"] = "0"
         }
+        val command = "git ${args.joinToString(" ")}"
+        val deadline = System.nanoTime() + timeout.toNanos()
         val process = builder.start()
         try {
-            val stdout = CompletableFuture.supplyAsync({ process.inputStream.readAllBytes() }, PIPES)
-            val stderr = CompletableFuture.supplyAsync({ process.errorStream.readAllBytes().toString(Charsets.UTF_8) }, PIPES)
+            val stdout = CompletableFuture.supplyAsync({ process.inputStream.use { it.readAllBytes() } }, PIPES)
+            val stderr = CompletableFuture.supplyAsync({ process.errorStream.use { it.readAllBytes().toString(Charsets.UTF_8) } }, PIPES)
             // Written apart from the stdout read: git may fill its stdout pipe before it has read all of a large input.
-            val stdin = CompletableFuture.runAsync({ process.outputStream.use { if (input != null) it.write(input.toByteArray()) } }, PIPES)
+            val stdin = if (input != null) {
+                CompletableFuture.runAsync({ process.outputStream.use { it.write(input.toByteArray()) } }, PIPES)
+            } else {
+                process.outputStream.close()
+                null
+            }
             if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 killTree(process)
-                throw GitFailure("git ${args.joinToString(" ")} timed out after $timeout in $dir")
+                throw GitFailure("$command timed out after $timeout in $dir")
             }
             val exit = process.exitValue()
-            stdin.get()
-            if (exit !in ok) throw GitFailure("git ${args.joinToString(" ")} failed in $dir (exit $exit):\n${stderr.get().trim()}")
-            return stdout.get()
+            // Check exit code before stdin.get(): if git exited early with an error, writing stdin may fail with Broken pipe.
+            if (exit !in ok) {
+                val err = awaitPipe(stderr, deadline, process, command, dir, timeout).trim()
+                if (!stdout.isDone || stdin?.isDone == false) killTree(process)
+                throw GitFailure("$command failed in $dir (exit $exit):\n$err")
+            }
+            if (stdin != null) awaitPipe(stdin, deadline, process, command, dir, timeout)
+            val out = awaitPipe(stdout, deadline, process, command, dir, timeout)
+            awaitPipe(stderr, deadline, process, command, dir, timeout)
+            return out
         } catch (e: InterruptedException) {
             killTree(process)
             Thread.currentThread().interrupt()
             throw e
         } catch (e: Throwable) {
-            if (process.isAlive) killTree(process)
+            killTree(process)
             throw e
         }
     }
+
+    /** Waits for a pipe future up to [deadline] (with a short post-exit grace), killing lingering descendants if a pipe stays open. */
+    private fun <T> awaitPipe(future: CompletableFuture<T>, deadline: Long, process: Process, command: String, dir: Path, timeout: Duration): T {
+        val waitMs = maxOf(PIPE_DRAIN_GRACE_MS, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()))
+        return try {
+            future.get(waitMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            killTree(process)
+            throw GitFailure("$command timed out after $timeout in $dir")
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    private const val PIPE_DRAIN_GRACE_MS = 1_000L
 
     private fun killTree(process: Process) {
         process.descendants().forEach { it.destroyForcibly() }
@@ -265,23 +296,30 @@ object Git {
 
     /** `merge-base --is-ancestor` answers by exit code alone: 0 yes, 1 no, anything else is a failure. */
     private fun isAncestor(root: Path, commit: String, of: String): Boolean {
+        val command = "git merge-base --is-ancestor $commit $of"
+        val deadline = System.nanoTime() + DEFAULT_TIMEOUT.toNanos()
         val process = ProcessBuilder("git", "merge-base", "--is-ancestor", commit, of)
             .directory(root.toFile())
             .redirectErrorStream(true)
             .apply { environment()["GIT_TERMINAL_PROMPT"] = "0" }
             .start()
         try {
-            val drain = CompletableFuture.runAsync({ process.inputStream.readAllBytes() }, PIPES)
+            process.outputStream.close()
+            val drain = CompletableFuture.runAsync({ process.inputStream.use { it.readAllBytes() } }, PIPES)
             if (!process.waitFor(DEFAULT_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
                 killTree(process)
-                throw GitFailure("git merge-base --is-ancestor $commit $of timed out after $DEFAULT_TIMEOUT in $root")
+                throw GitFailure("$command timed out after $DEFAULT_TIMEOUT in $root")
             }
-            drain.get()
+            awaitPipe(drain, deadline, process, command, root, DEFAULT_TIMEOUT)
             val exit = process.exitValue()
-            if (exit !in 0..1) throw GitFailure("git merge-base --is-ancestor $commit $of failed in $root (exit $exit)")
+            if (exit !in 0..1) throw GitFailure("$command failed in $root (exit $exit)")
             return exit == 0
+        } catch (e: InterruptedException) {
+            killTree(process)
+            Thread.currentThread().interrupt()
+            throw e
         } catch (e: Throwable) {
-            if (process.isAlive) killTree(process)
+            killTree(process)
             throw e
         }
     }

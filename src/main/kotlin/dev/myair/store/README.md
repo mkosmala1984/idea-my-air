@@ -10,7 +10,7 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
 
 ## Interface
 
-- `writeAtomically(target, text)` and `withFileLock(target, block)` (`AtomicFiles.kt`): temp file + Win32 POSIX-semantics rename over the target; `withFileLock` serializes read-modify-write stores across threads and IDE processes using a sibling `.locks/<name>.lock` file.
+- `writeAtomically(target, text)` and `withFileLock(target, timeoutMs, block)` (`AtomicFiles.kt`): temp file + Win32 POSIX-semantics rename over the target; `withFileLock` serializes read-modify-write stores across threads and IDE processes using a sibling `.locks/<name>.lock` file with a 5 s default timeout.
 - `Homes` (`Homes.kt`): `claude` (`~/.claude`, the `default` profile), `myAir` (`~/.my-air`).
 - `TabStore(root, self, isAlive)` (`TabStore.kt`): `publish(tabs)`, `all()`, `requestFocus(pid, sessionId)`,
   `receiveRequests(onError, onRequest): Closeable`, `withdraw()`; `TabStore.startMillis`, `TabStore.isAlive`; data `OpenTab`,
@@ -75,7 +75,7 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
 - `Pins.pin` unsettles and undismisses; `settle` unpins and undismisses. A dismissed session stays hidden until it has a
   message after the dismissal and is not working; `prune` drops dismissals whose process ended or that are over.
 - `pinnedSessions` orders needing input, then unread, then the rest, keeping the input order within a group.
-- `PinStore.update` and `PlanManagerStore.update` are `@Synchronized` and write only when the value changed.
+- `PinStore.update` and `PlanManagerStore.update` are `@Synchronized` and serialize across IDE processes with `withFileLock`, writing only when the value changed.
 - `PresetStore.read` and `ReviewProfileStore.read` parse again only when the file's modification time or size
   changed; a parse failure is returned as a failed `Result`, a missing review profiles file as none.
   `ProfileStore.all()` is cached the same way but throws on a broken file. `ReviewFiles.readAll` and `CanvasFiles.readAll` keep a broken

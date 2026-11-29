@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Windows.Threading;
 
 namespace MyAir.Taskbar;
@@ -19,7 +20,8 @@ public sealed partial class BoardWatcher : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly List<FileSystemWatcher> _watchers;
     private readonly DispatcherTimer _timer;
-    private bool _disposed;
+    private readonly Dictionary<string, Ide> _lastIdes = new(StringComparer.OrdinalIgnoreCase);
+    private volatile bool _disposed;
 
     public IReadOnlyList<BoardSession> Board { get; private set; } = [];
     public IReadOnlyList<RecentSession> Recent { get; private set; } = [];
@@ -48,7 +50,7 @@ public sealed partial class BoardWatcher : IDisposable
 
     private FileSystemWatcher Watch(string dir)
     {
-        var watcher = new FileSystemWatcher(dir) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite };
+        var watcher = new FileSystemWatcher(dir, "*.json") { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite };
         FileSystemEventHandler reload = (_, _) => _dispatcher.BeginInvoke(Reload);
         watcher.Created += reload;
         watcher.Changed += reload;
@@ -61,8 +63,32 @@ public sealed partial class BoardWatcher : IDisposable
     private void Reload()
     {
         if (_disposed) return;
-        var ides = Directory.GetFiles(_idesDir, "*.json").Select(p => TryRead(p, out _)).OfType<string>().Select(Taskbar.Board.ParseIde)
-            .Where(ide => IsAlive(ide.Pid, ide.Started)).ToList();
+        var ides = new List<Ide>();
+        var nextIdes = new Dictionary<string, Ide>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(_idesDir))
+        {
+            foreach (var path in Directory.GetFiles(_idesDir, "*.json"))
+            {
+                var ideText = TryRead(path, out var ideTransient);
+                if (ideTransient)
+                {
+                    // Reuse the last known live entry for this path on a transient lock without freezing Reload for other files.
+                    if (_lastIdes.TryGetValue(path, out var prev) && IsAlive(prev.Pid, prev.Started))
+                    {
+                        nextIdes[path] = prev;
+                        ides.Add(prev);
+                    }
+                    continue;
+                }
+                if (ideText is null) continue;
+                var ide = Taskbar.Board.ParseIde(ideText);
+                if (IsAlive(ide.Pid, ide.Started))
+                {
+                    nextIdes[path] = ide;
+                    ides.Add(ide);
+                }
+            }
+        }
         var boardText = TryRead(_boardFile, out var transient);
         // A transiently locked board.json (e.g. antivirus scan) keeps the last board rather than flashing empty.
         if (transient) return;
@@ -72,6 +98,8 @@ public sealed partial class BoardWatcher : IDisposable
         // The first read finds what waited before the app started; without an IDE the board is stale and a click fails.
         var arrived = _loaded && ides.Count > 0 ? Taskbar.Board.Arrivals(Board, file.Sessions) : [];
         _loaded = true;
+        _lastIdes.Clear();
+        foreach (var kv in nextIdes) _lastIdes[kv.Key] = kv.Value;
         Board = file.Sessions;
         Recent = file.Recent;
         Ides = ides;
@@ -80,16 +108,17 @@ public sealed partial class BoardWatcher : IDisposable
     }
 
     /** Null when the file is gone or transiently locked ([transient] true only for a sharing/access lock). */
-    private static string? TryRead(string path, out bool transient)
+    public static string? TryRead(string path, out bool transient)
     {
         transient = false;
         try
         {
             // The plugin replaces these files while they may be open here; without delete sharing its move would fail.
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return new StreamReader(stream).ReadToEnd();
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
         }
-        catch (FileNotFoundException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return null;
         }
@@ -130,8 +159,8 @@ public sealed partial class BoardWatcher : IDisposable
         var inbox = Directory.CreateDirectory(Path.Combine(_requestsDir, pid.ToString())).FullName;
         // The IDE drains *.json on every create event, so the request appears under that name complete.
         var temp = Path.Combine(inbox, $"{Guid.NewGuid()}.tmp");
-        File.WriteAllText(temp, $$"""{"sessionId":"{{sessionId}}"}""");
-        File.Move(temp, Path.ChangeExtension(temp, ".json"));
+        File.WriteAllText(temp, JsonSerializer.Serialize(new { sessionId }));
+        MoveWithRetry(temp, Path.ChangeExtension(temp, ".json"), overwrite: false);
         // The IDE marks a session seen when its tab gets focus; one running in a terminal has no tab.
         MarkSeen(sessionId);
     }
@@ -142,7 +171,38 @@ public sealed partial class BoardWatcher : IDisposable
         var target = Path.Combine(_seenDir, sessionId);
         var temp = $"{target}.{Guid.NewGuid()}.tmp";
         File.WriteAllText(temp, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
-        File.Move(temp, target, overwrite: true);
+        MoveWithRetry(temp, target, overwrite: true);
+    }
+
+    /** Moves [temp] to [target], retrying brief Windows sharing/access locks (e.g. antivirus or concurrent reader). */
+    private static void MoveWithRetry(string temp, string target, bool overwrite)
+    {
+        try
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    File.Move(temp, target, overwrite);
+                    return;
+                }
+                catch (Exception ex) when (attempt < 5 && ex is (IOException or UnauthorizedAccessException) and not FileNotFoundException and not DirectoryNotFoundException)
+                {
+                    Thread.Sleep(50);
+                }
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort cleanup of temp file.
+            }
+        }
     }
 
     [LibraryImport("user32.dll", SetLastError = true)]

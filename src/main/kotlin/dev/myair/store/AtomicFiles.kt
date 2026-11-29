@@ -7,12 +7,14 @@ import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinError
 import com.sun.jna.platform.win32.WinNT
 import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.writeText
@@ -22,15 +24,37 @@ private val jvmLocks = ConcurrentHashMap<Path, ReentrantLock>()
 /**
  * Serializes read-modify-write updates to [target] across threads in this JVM and across IDE processes via an OS lock
  * file under a sibling `.locks/` directory (kept out of [target]'s directory so non-recursive watchers ignore it).
+ * Bounded by [timeoutMs] so a hung or paused peer IDE never freezes the caller indefinitely.
  */
-fun <T> withFileLock(target: Path, block: () -> T): T {
+fun <T> withFileLock(target: Path, timeoutMs: Long = LOCK_TIMEOUT_MS, block: () -> T): T {
     val normalized = target.toAbsolutePath().normalize()
     val jvmLock = jvmLocks.computeIfAbsent(normalized) { ReentrantLock() }
-    return jvmLock.withLock {
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+    if (!jvmLock.tryLock(timeoutMs, TimeUnit.MILLISECONDS)) error("timed out after $timeoutMs ms waiting for lock on $target")
+    try {
+        // Already holds both jvmLock and the OS file lock on this thread; avoid opening a second channel (OverlappingFileLockException).
+        if (jvmLock.holdCount > 1) return block()
         val lockFile = normalized.resolveSibling(".locks").createDirectories().resolve("${normalized.fileName}.lock")
         FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
-            channel.lock().use { block() }
+            val lock = acquireFileLock(channel, target, deadline, timeoutMs)
+            lock.use { return block() }
         }
+    } finally {
+        jvmLock.unlock()
+    }
+}
+
+private fun acquireFileLock(channel: FileChannel, target: Path, deadline: Long, timeoutMs: Long): FileLock {
+    while (true) {
+        val lock = try {
+            channel.tryLock()
+        } catch (_: OverlappingFileLockException) {
+            null
+        }
+        if (lock != null) return lock
+        val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        check(remainingMs > 0) { "timed out after $timeoutMs ms waiting for lock on $target" }
+        Thread.sleep(minOf(LOCK_POLL_MS, remainingMs))
     }
 }
 
@@ -75,6 +99,8 @@ private fun rename(temp: Path, target: Path): Int? {
     }
 }
 
+private const val LOCK_TIMEOUT_MS = 5_000L
+private const val LOCK_POLL_MS = 10L
 private const val RENAME_ATTEMPTS = 5
 private val TRANSIENT_ERRORS = setOf(WinError.ERROR_ACCESS_DENIED, WinError.ERROR_SHARING_VIOLATION)
 
