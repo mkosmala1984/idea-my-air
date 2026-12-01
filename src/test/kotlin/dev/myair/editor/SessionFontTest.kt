@@ -28,6 +28,17 @@ class SessionFontTest {
     }
 
     @Test
+    fun `clampSpacing, stepSpacing and formatSpacing handle bounds and rounding`() {
+        assertEquals(MIN_SPACING, clampSpacing(0.1f))
+        assertEquals(MAX_SPACING, clampSpacing(9f))
+        assertEquals(0.95f, stepSpacing(1.0f, -SPACING_STEP))
+        assertEquals(1.25f, stepSpacing(1.2f, SPACING_STEP))
+        assertEquals("1.0", formatSpacing(1.0f))
+        assertEquals("1.2", formatSpacing(1.2f))
+        assertEquals("0.95", formatSpacing(0.95f))
+    }
+
+    @Test
     fun `filterFonts matches case-insensitively and ignores surrounding spaces`() {
         val fonts = listOf("Cascadia Code", "Consolas", "Fira Code", "JetBrains Mono")
         assertEquals(fonts, filterFonts(fonts, "   "))
@@ -49,6 +60,8 @@ class SessionFontTest {
 
         assertEquals(FontChoice("Fira Code", 14f), session.stepSize(1f))
         assertEquals(FontChoice("Fira Code", MAX_FONT_SIZE), session.withSize(200f))
+        assertEquals(FontChoice("Fira Code", MAX_FONT_SIZE, 1.15f, 1.0f), session.stepLineSpacing(-SPACING_STEP))
+        assertEquals(FontChoice("Fira Code", MAX_FONT_SIZE, 1.15f, 0.95f), session.stepColumnSpacing(-SPACING_STEP))
 
         assertEquals(initial, session.revert())
         assertFalse(session.isModified)
