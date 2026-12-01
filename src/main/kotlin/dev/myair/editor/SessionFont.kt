@@ -19,21 +19,25 @@ import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.ActionLink
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.FontInfo
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import org.jetbrains.plugins.terminal.TerminalColumnSpacing
 import org.jetbrains.plugins.terminal.TerminalFontSettingsService
 import org.jetbrains.plugins.terminal.TerminalFontSize
 import org.jetbrains.plugins.terminal.TerminalFontSizeProviderImpl
+import org.jetbrains.plugins.terminal.TerminalLineSpacing
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
+import java.util.Locale
 import javax.swing.BoxLayout
 import javax.swing.DefaultListCellRenderer
 import javax.swing.DefaultListModel
@@ -44,15 +48,27 @@ import javax.swing.JSpinner
 import javax.swing.ListSelectionModel
 import javax.swing.SpinnerNumberModel
 import javax.swing.event.DocumentEvent
+import kotlin.math.roundToInt
 
 const val MIN_FONT_SIZE = 8f
 const val MAX_FONT_SIZE = 36f
 const val FONT_SIZE_STEP = 1f
 
+const val MIN_SPACING = 0.6f
+const val MAX_SPACING = 3.0f
+const val SPACING_STEP = 0.05f
+const val DEFAULT_LINE_SPACING = 1.2f
+const val DEFAULT_COLUMN_SPACING = 1.0f
+
 private const val CONSOLE_SAMPLE = "ABCabc0123{}[]()+-=*/_"
 
-/** A terminal font family and size pair. */
-data class FontChoice(val family: String, val size: Float)
+/** A terminal font family, size, line spacing, and column spacing configuration. */
+data class FontChoice(
+    val family: String,
+    val size: Float,
+    val lineSpacing: Float = DEFAULT_LINE_SPACING,
+    val columnSpacing: Float = DEFAULT_COLUMN_SPACING,
+)
 
 /** A recommended console font that can be downloaded and installed automatically when not yet present. */
 data class SuggestedFont(
@@ -65,6 +81,16 @@ data class SuggestedFont(
 
 /** Curated console fonts (picking a popular static variant where a family ships many) that work well for Claude Code. */
 val SUGGESTED_CONSOLE_FONTS: List<SuggestedFont> = listOf(
+    SuggestedFont(
+        name = "Google Sans Code",
+        note = "Google's clean coding font used in Antigravity",
+        url = "https://github.com/googlefonts/googlesans-code/releases",
+        source = FontSource.GitHubReleaseAsset(
+            repo = "googlefonts/googlesans-code",
+            assetPattern = Regex(".*\\.zip", RegexOption.IGNORE_CASE),
+            entryPattern = Regex(".*GoogleSansCode.*\\.ttf", RegexOption.IGNORE_CASE),
+        ),
+    ),
     SuggestedFont(
         name = "JetBrains Mono",
         note = "Crisp coding font with tall x-height and ligatures",
@@ -184,10 +210,21 @@ fun clampFontSize(size: Float): Float = size.coerceIn(MIN_FONT_SIZE, MAX_FONT_SI
 /** Adds [delta] to [size] and clamps the result to [MIN_FONT_SIZE]..[MAX_FONT_SIZE]. */
 fun stepFontSize(size: Float, delta: Float): Float = clampFontSize(size + delta)
 
+/** Clamps line or column spacing to [MIN_SPACING]..[MAX_SPACING], rounded to 2 decimal places. */
+fun clampSpacing(value: Float): Float = ((value.coerceIn(MIN_SPACING, MAX_SPACING)) * 100f).roundToInt() / 100f
+
+/** Adds [delta] to a spacing value and clamps/rounds it. */
+fun stepSpacing(value: Float, delta: Float): Float = clampSpacing(value + delta)
+
 /** Formats a font size without a trailing `.0` for whole numbers (e.g. `13`, `13.5`). */
 fun formatFontSize(size: Float): String {
     val rounded = size.toInt()
     return if (size == rounded.toFloat()) rounded.toString() else size.toString()
+}
+
+/** Formats a line/column spacing value with up to 2 decimals (e.g. `1.0`, `1.2`, `0.95`). */
+fun formatSpacing(value: Float): String = String.format(Locale.ROOT, "%.2f", clampSpacing(value)).trimEnd('0').let {
+    if (it.endsWith('.')) "${it}0" else it
 }
 
 /** Filters [fonts] by a case-insensitive substring match on the trimmed [query]. */
@@ -197,7 +234,7 @@ fun filterFonts(fonts: List<String>, query: String): List<String> {
     return fonts.filter { it.contains(needle, ignoreCase = true) }
 }
 
-/** Tracks live font adjustments made while the font popup is open, with one-click revert to [initial]. */
+/** Tracks live font and spacing adjustments while the popup is open, with one-click revert to [initial]. */
 class FontSession(val initial: FontChoice) {
     var current: FontChoice = initial
         private set
@@ -216,16 +253,35 @@ class FontSession(val initial: FontChoice) {
 
     fun stepSize(delta: Float): FontChoice = withSize(stepFontSize(current.size, delta))
 
+    fun withLineSpacing(spacing: Float): FontChoice {
+        current = current.copy(lineSpacing = clampSpacing(spacing))
+        return current
+    }
+
+    fun stepLineSpacing(delta: Float): FontChoice = withLineSpacing(stepSpacing(current.lineSpacing, delta))
+
+    fun withColumnSpacing(spacing: Float): FontChoice {
+        current = current.copy(columnSpacing = clampSpacing(spacing))
+        return current
+    }
+
+    fun stepColumnSpacing(delta: Float): FontChoice = withColumnSpacing(stepSpacing(current.columnSpacing, delta))
+
     fun revert(): FontChoice {
         current = initial
         return current
     }
 }
 
-/** Reads the IDE's current terminal font family and size from [TerminalFontSettingsService]. */
+/** Reads the IDE's current terminal font family, size, line spacing, and column spacing from [TerminalFontSettingsService]. */
 fun currentTerminalFont(): FontChoice {
     val settings = TerminalFontSettingsService.getInstance().getSettings()
-    return FontChoice(settings.fontFamily, settings.fontSize.floatValue)
+    return FontChoice(
+        family = settings.fontFamily,
+        size = settings.fontSize.floatValue,
+        lineSpacing = clampSpacing(settings.lineSpacing.floatValue),
+        columnSpacing = clampSpacing(settings.columnSpacing.floatValue),
+    )
 }
 
 /** Applies [choice] to [TerminalFontSettingsService] and clears any temporary Ctrl+Wheel zoom override. */
@@ -234,16 +290,21 @@ fun applyTerminalFont(choice: FontChoice) {
     val updated = service.getSettings().copy(
         fontFamily = choice.family,
         fontSize = TerminalFontSize.ofFloat(clampFontSize(choice.size)),
+        lineSpacing = TerminalLineSpacing.ofFloat(clampSpacing(choice.lineSpacing)),
+        columnSpacing = TerminalColumnSpacing.ofFloat(clampSpacing(choice.columnSpacing)),
     )
     service.setSettings(updated)
     TerminalFontSizeProviderImpl.getInstance().resetFontSize()
 }
 
-/** Installed monospaced font families capable of displaying standard ASCII console characters, plus fonts installed this run. */
-private fun installedConsoleFonts(currentFamily: String): List<String> {
+/**
+ * Installed font families capable of displaying standard ASCII characters, plus fonts installed this run.
+ * When [monospacedOnly] is true, keeps only monospaced console fonts.
+ */
+private fun installedFonts(currentFamily: String, monospacedOnly: Boolean): List<String> {
     val merged = LinkedHashSet<String>()
     val fromSystem = FontInfo.getAll(false)
-        .filter { it.isMonospaced && it.font.canDisplayUpTo(CONSOLE_SAMPLE) == -1 }
+        .filter { (!monospacedOnly || it.isMonospaced) && it.font.canDisplayUpTo(CONSOLE_SAMPLE) == -1 }
         .map { it.toString() }
     merged.addAll(fromSystem)
     merged.addAll(sessionInstalledFonts)
@@ -255,10 +316,11 @@ private fun installedConsoleFonts(currentFamily: String): List<String> {
     }
 }
 
-/** Opens a lightweight non-modal popup for live terminal font and size switching and one-click font installation. */
+/** Opens a lightweight non-modal popup for live terminal font, size, line/column spacing switching and one-click installation. */
 fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, project: Project? = null) {
     val session = FontSession(currentTerminalFont())
-    var allFonts = installedConsoleFonts(session.initial.family)
+    var showAllFonts = false
+    var allFonts = installedFonts(session.initial.family, monospacedOnly = true)
 
     var syncing = false
 
@@ -286,25 +348,49 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
         MAX_FONT_SIZE.toDouble(),
         FONT_SIZE_STEP.toDouble(),
     )
-    val sizeSpinner = JSpinner(sizeModel).apply {
-        preferredSize = JBUI.size(64, preferredSize.height)
+    val sizeSpinner = JSpinner(sizeModel).apply { preferredSize = JBUI.size(60, preferredSize.height) }
+    val decreaseSize = JButton("-").apply { margin = JBUI.insets(1, 6); toolTipText = "Decrease font size" }
+    val increaseSize = JButton("+").apply { margin = JBUI.insets(1, 6); toolTipText = "Increase font size" }
+
+    val lineModel = SpinnerNumberModel(
+        session.current.lineSpacing.toDouble().coerceIn(MIN_SPACING.toDouble(), MAX_SPACING.toDouble()),
+        MIN_SPACING.toDouble(),
+        MAX_SPACING.toDouble(),
+        SPACING_STEP.toDouble(),
+    )
+    val lineSpinner = JSpinner(lineModel).apply {
+        editor = JSpinner.NumberEditor(this, "0.00")
+        preferredSize = JBUI.size(58, preferredSize.height)
     }
-    val decreaseButton = JButton("-").apply {
-        margin = JBUI.insets(1, 6)
-        toolTipText = "Decrease font size"
+    val decreaseLine = JButton("-").apply { margin = JBUI.insets(1, 4); toolTipText = "Decrease line spacing" }
+    val increaseLine = JButton("+").apply { margin = JBUI.insets(1, 4); toolTipText = "Increase line spacing" }
+
+    val colModel = SpinnerNumberModel(
+        session.current.columnSpacing.toDouble().coerceIn(MIN_SPACING.toDouble(), MAX_SPACING.toDouble()),
+        MIN_SPACING.toDouble(),
+        MAX_SPACING.toDouble(),
+        SPACING_STEP.toDouble(),
+    )
+    val colSpinner = JSpinner(colModel).apply {
+        editor = JSpinner.NumberEditor(this, "0.00")
+        preferredSize = JBUI.size(58, preferredSize.height)
     }
-    val increaseButton = JButton("+").apply {
-        margin = JBUI.insets(1, 6)
-        toolTipText = "Increase font size"
-    }
+    val decreaseCol = JButton("-").apply { margin = JBUI.insets(1, 4); toolTipText = "Decrease column spacing" }
+    val increaseCol = JButton("+").apply { margin = JBUI.insets(1, 4); toolTipText = "Increase column spacing" }
+
+    val beforeText = "${session.initial.family} ${formatFontSize(session.initial.size)} · L:${formatSpacing(session.initial.lineSpacing)} C:${formatSpacing(session.initial.columnSpacing)}"
     val revertButton = JButton("Revert").apply {
         isEnabled = false
         margin = JBUI.insets(1, 8)
-        toolTipText = "Revert to ${session.initial.family} ${formatFontSize(session.initial.size)}"
+        toolTipText = "Revert to $beforeText"
     }
 
     val searchField = SearchTextField(false).apply {
         textEditor.emptyText.text = "Filter console fonts..."
+    }
+    val allFontsCheckbox = JBCheckBox("All fonts", false).apply {
+        isOpaque = false
+        toolTipText = "Include proportional (non-monospaced) fonts such as Google Sans or Inter"
     }
 
     val suggestedContainer = JPanel(BorderLayout()).apply { isOpaque = false }
@@ -335,6 +421,8 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
         syncing = true
         try {
             sizeModel.value = session.current.size.toDouble()
+            lineModel.value = session.current.lineSpacing.toDouble()
+            colModel.value = session.current.columnSpacing.toDouble()
             selectCurrentFontInList()
             revertButton.isEnabled = session.isModified
         } finally {
@@ -358,7 +446,7 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
                 try {
                     val result = downloadAndInstallFont(font) { indicator.text = it }
                     ApplicationManager.getApplication().invokeLater {
-                        allFonts = installedConsoleFonts(result.primaryFamily)
+                        allFonts = installedFonts(result.primaryFamily, monospacedOnly = !showAllFonts)
                         applyTerminalFont(session.withFamily(result.primaryFamily))
                         refillFontList()
                         syncUi()
@@ -423,7 +511,7 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
                 border = JBUI.Borders.empty()
                 viewport.isOpaque = false
                 isOpaque = false
-                preferredSize = JBUI.size(300, minOf(missing.size * 22 + 4, 110))
+                preferredSize = JBUI.size(340, minOf(missing.size * 22 + 4, 110))
             }
             suggestedContainer.add(scroll, BorderLayout.CENTER)
         }
@@ -431,14 +519,38 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
         suggestedContainer.repaint()
     }
 
-    decreaseButton.addActionListener { applyAndSync(session.stepSize(-FONT_SIZE_STEP)) }
-    increaseButton.addActionListener { applyAndSync(session.stepSize(FONT_SIZE_STEP)) }
+    decreaseSize.addActionListener { applyAndSync(session.stepSize(-FONT_SIZE_STEP)) }
+    increaseSize.addActionListener { applyAndSync(session.stepSize(FONT_SIZE_STEP)) }
     sizeSpinner.addChangeListener {
         if (syncing) return@addChangeListener
-        val next = (sizeModel.number?.toFloat() ?: return@addChangeListener)
+        val next = sizeModel.number?.toFloat() ?: return@addChangeListener
         applyAndSync(session.withSize(next))
     }
+
+    decreaseLine.addActionListener { applyAndSync(session.stepLineSpacing(-SPACING_STEP)) }
+    increaseLine.addActionListener { applyAndSync(session.stepLineSpacing(SPACING_STEP)) }
+    lineSpinner.addChangeListener {
+        if (syncing) return@addChangeListener
+        val next = lineModel.number?.toFloat() ?: return@addChangeListener
+        applyAndSync(session.withLineSpacing(next))
+    }
+
+    decreaseCol.addActionListener { applyAndSync(session.stepColumnSpacing(-SPACING_STEP)) }
+    increaseCol.addActionListener { applyAndSync(session.stepColumnSpacing(SPACING_STEP)) }
+    colSpinner.addChangeListener {
+        if (syncing) return@addChangeListener
+        val next = colModel.number?.toFloat() ?: return@addChangeListener
+        applyAndSync(session.withColumnSpacing(next))
+    }
+
     revertButton.addActionListener { applyAndSync(session.revert()) }
+
+    allFontsCheckbox.addActionListener {
+        showAllFonts = allFontsCheckbox.isSelected
+        searchField.textEditor.emptyText.text = if (showAllFonts) "Filter all fonts..." else "Filter console fonts..."
+        allFonts = installedFonts(session.current.family, monospacedOnly = !showAllFonts)
+        refillFontList()
+    }
 
     fontList.addListSelectionListener { e ->
         if (syncing || e.valueIsAdjusting) return@addListSelectionListener
@@ -466,22 +578,43 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
     syncUi()
     rebuildSuggested()
 
-    val sizeControls = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+    val sizeRow = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
         isOpaque = false
-        add(JBLabel("Size:"))
-        add(decreaseButton)
-        add(sizeSpinner)
-        add(increaseButton)
-    }
-    val topRow = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-        isOpaque = false
-        add(sizeControls, BorderLayout.WEST)
+        add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+            isOpaque = false
+            add(JBLabel("Size:"))
+            add(decreaseSize)
+            add(sizeSpinner)
+            add(increaseSize)
+        }, BorderLayout.WEST)
         add(revertButton, BorderLayout.EAST)
+    }
+    val spacingRow = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
+        isOpaque = false
+        add(JBLabel("Line:"))
+        add(decreaseLine)
+        add(lineSpinner)
+        add(increaseLine)
+        add(JBLabel("Col:").apply { border = JBUI.Borders.emptyLeft(6) })
+        add(decreaseCol)
+        add(colSpinner)
+        add(increaseCol)
+    }
+    val topControls = JPanel().apply {
+        isOpaque = false
+        layout = BoxLayout(this, BoxLayout.Y_AXIS)
+        add(sizeRow)
+        add(spacingRow.apply { border = JBUI.Borders.emptyTop(4) })
+    }
+    val filterRow = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+        isOpaque = false
+        add(searchField, BorderLayout.CENTER)
+        add(allFontsCheckbox, BorderLayout.EAST)
     }
     val center = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
         isOpaque = false
-        add(searchField, BorderLayout.NORTH)
-        add(JBScrollPane(fontList).apply { preferredSize = JBUI.size(300, 210) }, BorderLayout.CENTER)
+        add(filterRow, BorderLayout.NORTH)
+        add(JBScrollPane(fontList).apply { preferredSize = JBUI.size(340, 210) }, BorderLayout.CENTER)
     }
     val bottom = JPanel().apply {
         isOpaque = false
@@ -490,7 +623,7 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
         add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
             isOpaque = false
             border = JBUI.Borders.emptyTop(2)
-            add(JBLabel("Before: ${session.initial.family} ${formatFontSize(session.initial.size)}").apply {
+            add(JBLabel("Before: $beforeText").apply {
                 foreground = JBColor.GRAY
                 font = JBFont.small()
             })
@@ -498,7 +631,7 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
     }
     val root = JPanel(BorderLayout(0, JBUI.scale(8))).apply {
         border = JBUI.Borders.empty(8)
-        add(topRow, BorderLayout.NORTH)
+        add(topControls, BorderLayout.NORTH)
         add(center, BorderLayout.CENTER)
         add(bottom, BorderLayout.SOUTH)
     }
@@ -521,9 +654,9 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
     }
 }
 
-/** Header button in a session tab to change terminal font and size with live preview. */
+/** Header button in a session tab to change terminal font, size and spacing with live preview. */
 internal class SessionFontHeaderAction :
-    DumbAwareAction("Terminal Font", "Change terminal font family and size with live preview", AllIcons.Actions.MatchCase) {
+    DumbAwareAction("Terminal Font", "Change terminal font family, size and spacing with live preview", AllIcons.Actions.MatchCase) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
@@ -538,7 +671,7 @@ internal class SessionFontHeaderAction :
 
 /** Opens the live terminal font popup from any session, plan, review or canvas tab's menu or ToolsMenu. */
 class SessionFontPopupAction :
-    DumbAwareAction("Terminal Font...", "Change terminal font family and size with live preview", AllIcons.Actions.MatchCase) {
+    DumbAwareAction("Terminal Font...", "Change terminal font family, size and spacing with live preview", AllIcons.Actions.MatchCase) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
