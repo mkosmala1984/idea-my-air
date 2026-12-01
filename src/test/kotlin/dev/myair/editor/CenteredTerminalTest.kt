@@ -18,9 +18,10 @@ class CenteredTerminalTest {
         border = EmptyBorder(0, 7, 0, 13)
         add(text)
     }
+    private var charWidth = 7.7f
     private val grid = object : TextGrid {
         override val visibleWidth get() = text.viewport.width
-        override val charWidth = 7.7f
+        override val charWidth get() = this@CenteredTerminalTest.charWidth
         override val background: Color = Color.BLACK
     }
     private var columns = 100
@@ -68,5 +69,17 @@ class CenteredTerminalTest {
         centered.invalidate()
         layOut(3000)
         assertEquals(80, shownColumns())
+    }
+
+    @Test
+    fun `a new font charWidth updates the centered terminal width on revalidation`() {
+        layOut(3000)
+        val initialWidth = terminal.width
+        charWidth = 10.5f
+        centered.invalidate()
+        layOut(3000)
+        assertEquals(100, shownColumns())
+        assertEquals(true, terminal.width > initialWidth)
+        assertEquals((3000 - terminal.width) / 2, terminal.x)
     }
 }

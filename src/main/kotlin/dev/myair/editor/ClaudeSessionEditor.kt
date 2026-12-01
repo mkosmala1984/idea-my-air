@@ -36,7 +36,7 @@ class ClaudeSessionEditorProvider : FileEditorProvider, DumbAware {
 /** A session tab: a header naming its session above its [SessionPane], which a tab restored on startup checks before starting. */
 class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtualFile) : UserDataHolderBase(), FileEditor, SessionPaneHost {
     override val pane = SessionPane(project, file, checkFirst = file.restored).also { Disposer.register(this, it) }
-    private val header = SessionHeader(listOf(ToggleRepliesHeaderAction(pane), NewSessionHereAction(project, file))) { updateHeader() }
+    private val header = SessionHeader(listOf(SessionFontHeaderAction(), ToggleRepliesHeaderAction(pane), NewSessionHereAction(project, file))) { updateHeader() }
     private val root = JPanel(BorderLayout()).apply {
         add(header, BorderLayout.NORTH)
         add(pane.component, BorderLayout.CENTER)
@@ -118,13 +118,13 @@ class ToggleRepliesPanelAction :
     override fun setSelected(e: AnActionEvent, state: Boolean) {
         sessionPaneOf(e)?.repliesVisible = state
     }
+}
 
-    private fun sessionPaneOf(e: AnActionEvent): SessionPane? {
-        val project = e.project ?: return null
-        val manager = FileEditorManager.getInstance(project)
-        val fromFile = e.getData(CommonDataKeys.VIRTUAL_FILE)?.let { file ->
-            manager.getEditors(file).filterIsInstance<SessionPaneHost>().firstOrNull()?.pane
-        }
-        return fromFile ?: (manager.selectedEditor as? SessionPaneHost)?.pane
+internal fun sessionPaneOf(e: AnActionEvent): SessionPane? {
+    val project = e.project ?: return null
+    val manager = FileEditorManager.getInstance(project)
+    val fromFile = e.getData(CommonDataKeys.VIRTUAL_FILE)?.let { file ->
+        manager.getEditors(file).filterIsInstance<SessionPaneHost>().firstOrNull()?.pane
     }
+    return fromFile ?: (manager.selectedEditor as? SessionPaneHost)?.pane
 }

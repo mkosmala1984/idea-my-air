@@ -27,6 +27,7 @@ This package covers session tabs. A tab file (`ClaudeSessionVirtualFile`, URL `m
   - `SessionRepliesPanel` and `RepliesSide` (`SessionRepliesPanel.kt`): toggleable side panel inside `SessionPane` (dockable left or right, persisted in `dev.myair.sessionReplies.side`, split in `dev.myair.sessionReplies.split`) listing a session's assistant replies chronologically with search filtering, lazy Markdown/raw rendering and one-click copy.
   - `CenteredTerminal(terminal, grid, columns)` and `TextGrid` (`CenteredTerminal.kt`).
   - `SessionHeader`, `HeaderText` (its `profile`, null for `default`, ends the first line) and `headerText(session, branch)` (`SessionHeader.kt`); `NewSessionHereAction` and `ToggleRepliesHeaderAction`, the header's buttons, `NEW_SESSION_HERE_TOOLTIP`, and `newSessionHere`, which Session Context's button calls too (`ClaudeSessionEditor.kt`).
+  - Live terminal font switcher (`SessionFont.kt`): `FontChoice`, `FontSession`, `MIN_FONT_SIZE`, `MAX_FONT_SIZE`, `FONT_SIZE_STEP`, `clampFontSize`, `stepFontSize`, `formatFontSize`, `filterFonts`, `currentTerminalFont`, `applyTerminalFont`, `showSessionFontPopup`, `SessionFontHeaderAction` (header button, `AllIcons.Actions.MatchCase`), and `SessionFontPopupAction` (action `dev.myair.SessionFont`, on `EditorTabPopupMenu` and `ToolsMenu`).
 - Processes (`SessionTerminals.kt`):
   - `SessionTerminals` (`@Service(APP)`) offers `attach`, `release`, `detach` (whatever `keepDetached` says), `starting` (no view yet), `startDetached(file, project)` (no pane, detached from the start, `deferSessionStartUntilUiShown = false`), `close`, `runs`, `detached`, `detachedTimes`, `subscribe`, `retireIdle(live, sessions, now, held)`, `jobOf`, `interrupted`, `wouldInterrupt` and `getInstance()`.
   - `SessionTerminals.ProjectClose` is a `ProjectCloseListener`.
@@ -53,7 +54,8 @@ This package covers session tabs. A tab file (`ClaudeSessionVirtualFile`, URL `m
   - the icon, title and colour providers;
   - the listener `SessionTerminals$ProjectClose`;
   - the action `dev.myair.CloseAndSettle`;
-  - the action `dev.myair.ToggleRepliesPanel`.
+  - the action `dev.myair.ToggleRepliesPanel`;
+  - the action `dev.myair.SessionFont`.
 
   `ExitConfirmation` is registered at runtime by the `SessionTerminals` constructor (`addApplicationListener`).
 

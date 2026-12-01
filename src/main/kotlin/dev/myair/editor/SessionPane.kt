@@ -5,6 +5,7 @@ import com.intellij.openapi.editor.impl.EditorComponentImpl
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.wm.IdeFocusManager
+import com.intellij.terminal.TerminalFontSizeProvider
 import com.intellij.terminal.frontend.view.TerminalView
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.dsl.builder.panel
@@ -15,6 +16,9 @@ import dev.myair.store.Homes
 import dev.myair.store.ProfileStore
 import dev.myair.store.PromptFiles
 import dev.myair.tabs.SessionHosts
+import org.jetbrains.plugins.terminal.TerminalFontSettingsListener
+import org.jetbrains.plugins.terminal.TerminalFontSettingsService
+import org.jetbrains.plugins.terminal.TerminalFontSizeProviderImpl
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.GridBagLayout
@@ -75,6 +79,16 @@ class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFi
 
     init {
         applySplitterOrder()
+        val relayout = {
+            content.revalidate()
+            content.repaint()
+        }
+        TerminalFontSettingsService.getInstance().addListener(object : TerminalFontSettingsListener {
+            override fun fontSettingsChanged() = relayout()
+        }, this)
+        TerminalFontSizeProviderImpl.getInstance().addListener(this, object : TerminalFontSizeProvider.Listener {
+            override fun fontChanged(showZoomIndicator: Boolean) = relayout()
+        })
         val blocker = if (checkFirst) restoreBlocker() else null
         if (blocker != null) content.add(blocker) else attach()
     }

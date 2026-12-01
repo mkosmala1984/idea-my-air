@@ -7,6 +7,7 @@ import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.options.BoundConfigurable
 import com.intellij.ui.dsl.builder.COLUMNS_LARGE
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -16,15 +17,19 @@ import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.Cell
 import com.intellij.ui.dsl.builder.selected
 import com.intellij.ui.components.JBCheckBox
+import com.intellij.ui.components.JBTextField
 import dev.myair.editor.SessionPaneHost
 import com.intellij.ui.dsl.builder.bindText
 import dev.myair.actions.PresetsEditor
 import dev.myair.actions.ProfilesEditor
+import dev.myair.http.generateApiToken
 import dev.myair.store.ProfileStore
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.Preset
 import dev.myair.store.PresetStore
 import com.intellij.ui.JBColor
+import org.jetbrains.ide.BuiltInServerManager
+import java.awt.datatransfer.StringSelection
 import javax.swing.JLabel
 import com.intellij.ui.dsl.builder.Align
 import com.intellij.ui.dsl.builder.columns
@@ -53,6 +58,12 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
 
         /** The tools Haiku may call to read a Jira issue when it names a branch, separated by spaces. */
         var jiraTools by string("mcp__atlassian__getJiraIssue mcp__atlassian__getAccessibleAtlassianResources")
+
+        /** Expose `/api/my-air/...` on the IDE's built-in loopback HTTP server for browser extensions. */
+        var httpApiEnabled by property(false)
+
+        /** Shared secret required in `X-My-Air-Token` for `/api/my-air/...` requests. */
+        var httpApiToken by string(null)
     }
 
     val jiraTools: List<String> get() = state.jiraTools.orEmpty().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -66,6 +77,13 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
     val terminalColumns: Int get() = state.terminalColumns
 
     val keepDetached: Boolean get() = state.keepDetached
+
+    val httpApiEnabled: Boolean get() = state.httpApiEnabled
+
+    val httpApiToken: String? get() = state.httpApiToken?.takeIf { it.isNotBlank() }
+
+    /** Ensures a non-blank token exists in state and returns it. */
+    fun ensureHttpApiToken(): String = httpApiToken ?: generateApiToken().also { state.httpApiToken = it }
 
     companion object {
         fun getInstance(): MyAirSettings = service()
@@ -106,6 +124,36 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
         row("Jira tools for branch names:") {
             textField().bindText(MyAirSettings.getInstance().state::jiraTools.toNonNullableProperty("")).columns(COLUMNS_LARGE)
                 .comment("MCP tools Haiku may call to read the Jira issue a task names when it suggests a branch name, separated by spaces.")
+        }
+        group("Local HTTP API") {
+            lateinit var apiEnabled: Cell<JBCheckBox>
+            lateinit var tokenField: JBTextField
+            row {
+                apiEnabled = checkBox("Enable local HTTP API on 127.0.0.1:${BuiltInServerManager.getInstance().port}/api/my-air/")
+                    .bindSelected(MyAirSettings.getInstance().state::httpApiEnabled)
+                    .comment("Lets browser extensions start sessions in a worktree. Requests must send the token below in the X-My-Air-Token header.")
+            }
+            row("API token:") {
+                tokenField = textField()
+                    .bindText(MyAirSettings.getInstance().state::httpApiToken.toNonNullableProperty(""))
+                    .columns(COLUMNS_LARGE)
+                    .enabledIf(apiEnabled.selected)
+                    .applyToComponent { isEditable = false }
+                    .component
+                button("Copy") {
+                    if (tokenField.text.isNotBlank()) {
+                        CopyPasteManager.getInstance().setContents(StringSelection(tokenField.text))
+                    }
+                }.enabledIf(apiEnabled.selected)
+                button("Regenerate") {
+                    tokenField.text = generateApiToken()
+                }.enabledIf(apiEnabled.selected)
+            }
+            apiEnabled.component.addActionListener {
+                if (apiEnabled.component.isSelected && tokenField.text.isBlank()) {
+                    tokenField.text = generateApiToken()
+                }
+            }
         }
         val profiles = ProfilesEditor()
         group("Claude Profiles") {

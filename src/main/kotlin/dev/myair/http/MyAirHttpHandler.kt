@@ -1,0 +1,258 @@
+package dev.myair.http
+
+import com.intellij.ide.impl.ProjectUtil
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectManager
+import dev.myair.MyAirSettings
+import dev.myair.actions.Git
+import dev.myair.actions.GitFailure
+import dev.myair.actions.createWorktree
+import dev.myair.actions.rememberBase
+import dev.myair.actions.runningDirs
+import dev.myair.editor.ClaudeSessionOpener
+import dev.myair.editor.projectBase
+import dev.myair.mcp.firstMessage
+import dev.myair.mcp.sessionStartPreset
+import dev.myair.store.DEFAULT_PROFILE
+import dev.myair.store.Preset
+import dev.myair.store.PresetStore
+import dev.myair.store.Profile
+import dev.myair.store.ProfileStore
+import io.netty.buffer.Unpooled
+import io.netty.channel.ChannelFutureListener
+import io.netty.channel.ChannelHandlerContext
+import io.netty.handler.codec.http.DefaultFullHttpResponse
+import io.netty.handler.codec.http.FullHttpRequest
+import io.netty.handler.codec.http.HttpHeaderNames
+import io.netty.handler.codec.http.HttpHeaderValues
+import io.netty.handler.codec.http.HttpMethod
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.netty.handler.codec.http.HttpUtil
+import io.netty.handler.codec.http.HttpVersion
+import io.netty.handler.codec.http.QueryStringDecoder
+import org.jetbrains.ide.BuiltInServerManager
+import org.jetbrains.ide.HttpRequestHandler
+import java.nio.file.Path
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import kotlin.io.path.isDirectory
+
+private const val PREFIX = "/api/my-air/"
+
+/**
+ * Local loopback HTTP endpoint (`/api/my-air/...`) on IntelliJ's built-in server for browser extensions.
+ * Requires `httpApiEnabled` and a matching [API_TOKEN_HEADER] from [MyAirSettings].
+ */
+class MyAirHttpHandler : HttpRequestHandler() {
+    override fun isSupported(request: FullHttpRequest): Boolean {
+        val method = request.method()
+        if (method != HttpMethod.GET && method != HttpMethod.POST) return false
+        return QueryStringDecoder(request.uri()).path().startsWith(PREFIX)
+    }
+
+    override fun process(urlDecoder: QueryStringDecoder, request: FullHttpRequest, context: ChannelHandlerContext): Boolean {
+        val path = urlDecoder.path().removePrefix(PREFIX)
+        val method = request.method()
+        val keepAlive = HttpUtil.isKeepAlive(request)
+        val token = request.headers().get(API_TOKEN_HEADER)
+        val body = if (method == HttpMethod.POST) request.content().toString(Charsets.UTF_8) else ""
+
+        val settings = MyAirSettings.getInstance()
+        if (!settings.httpApiEnabled) {
+            sendJson(context, keepAlive, HttpResponseStatus.FORBIDDEN, ApiErrorResponse("api_disabled", "My Air local HTTP API is disabled in Settings › Tools › My Air."))
+            return true
+        }
+        if (!isValidApiToken(settings.httpApiToken, token)) {
+            sendJson(context, keepAlive, HttpResponseStatus.UNAUTHORIZED, ApiErrorResponse("unauthorized", "Invalid or missing $API_TOKEN_HEADER header."))
+            return true
+        }
+
+        when {
+            method == HttpMethod.GET && path == "health" -> {
+                ApplicationManager.getApplication().executeOnPooledThread {
+                    handleHealth(context, keepAlive)
+                }
+            }
+            method == HttpMethod.POST && path == "sessions/start" -> {
+                ApplicationManager.getApplication().executeOnPooledThread {
+                    handleStartSession(body, context, keepAlive)
+                }
+            }
+            else -> {
+                sendJson(context, keepAlive, HttpResponseStatus.NOT_FOUND, ApiErrorResponse("not_found", "Unknown endpoint: $method $PREFIX$path"))
+            }
+        }
+        return true
+    }
+
+    private fun handleHealth(context: ChannelHandlerContext, keepAlive: Boolean) {
+        try {
+            val openProjects = ProjectManager.getInstance().openProjects
+                .filter { !it.isDisposed && it.basePath != null }
+                .map { project ->
+                    val base = projectBase(project)
+                    OpenProjectInfo(project.name, base.toString(), runCatching { Git.remoteUrl(base) }.getOrNull())
+                }
+            val presets = PresetStore.INSTANCE.read().getOrNull().orEmpty().map { it.name }
+            val port = BuiltInServerManager.getInstance().port
+            sendJson(context, keepAlive, HttpResponseStatus.OK, HealthResponse(true, port, openProjects, presets))
+        } catch (e: Exception) {
+            thisLogger().warn("My Air HTTP health check failed", e)
+            sendJson(context, keepAlive, HttpResponseStatus.INTERNAL_SERVER_ERROR, ApiErrorResponse("internal_error", e.message ?: "Health check failed"))
+        }
+    }
+
+    private fun handleStartSession(body: String, context: ChannelHandlerContext, keepAlive: Boolean) {
+        val req = try {
+            parseStartSessionRequest(body)
+        } catch (e: IllegalArgumentException) {
+            sendJson(context, keepAlive, HttpResponseStatus.BAD_REQUEST, ApiErrorResponse("invalid_request", e.message ?: "Invalid request"))
+            return
+        }
+
+        val target = resolveProject(req)
+        if (target == null) {
+            val hint = req.dir ?: req.repo ?: "target repository"
+            sendJson(context, keepAlive, HttpResponseStatus.NOT_FOUND, ApiErrorResponse("project_not_open", "No open IntelliJ project matches $hint."))
+            return
+        }
+        val (project, sessionProject) = target
+
+        try {
+            if (!sessionProject.isDirectory()) {
+                sendJson(context, keepAlive, HttpResponseStatus.BAD_REQUEST, ApiErrorResponse("invalid_dir", "Directory does not exist: $sessionProject"))
+                return
+            }
+
+            val mainRoot = Git.mainRoot(sessionProject)
+            if (!Git.isValidBranchName(mainRoot, req.branch)) {
+                sendJson(context, keepAlive, HttpResponseStatus.BAD_REQUEST, ApiErrorResponse("invalid_branch", "Invalid git branch name: ${req.branch}"))
+                return
+            }
+
+            if (req.fetch && "origin" in Git.remotes(mainRoot)) {
+                Git.fetchBranch(mainRoot, req.branch)
+            }
+
+            val repo = Git.repo(sessionProject)
+            val pickRef = resolveBranchRef(req.branch, repo.branches)
+            if (pickRef == null) {
+                sendJson(context, keepAlive, HttpResponseStatus.NOT_FOUND, ApiErrorResponse("branch_not_found", "Branch '${req.branch}' was not found in ${repo.mainRoot}."))
+                return
+            }
+
+            if (pickRef == "origin/${req.branch}") {
+                Git.fastForwardIfUnused(repo.mainRoot, req.branch, pickRef)
+            }
+
+            val prepared = runOnEdt {
+                val saved = if (req.preset == null) emptyList()
+                else PresetStore.INSTANCE.read().getOrElse { throw IllegalArgumentException("Cannot read ${PresetStore.INSTANCE.file}: ${it.message}") }
+                val start = sessionStartPreset(
+                    saved = saved,
+                    preset = req.preset,
+                    dir = sessionProject.toString(),
+                    model = null,
+                    effort = null,
+                    addDirs = null,
+                    worktree = true,
+                    base = pickRef,
+                    profile = req.profile,
+                )
+                val args = start.claudeArgs(firstMessage(start, req.prompt))
+                val profile = ProfileStore.getInstance().byName(start.profile ?: DEFAULT_PROFILE)
+                PreparedStart(start, args, profile, runningDirs())
+            }
+
+            val id = UUID.randomUUID().toString()
+            val cwd = createWorktree(repo, pickRef, null, id, prepared.running)
+            val checkedOutBranch = Git.headBranch(cwd) ?: req.branch
+
+            val destRef = resolveDestRef(req.dest, repo.branches)
+            if (destRef != null && destRef != checkedOutBranch) {
+                runCatching { Git.setBase(repo.mainRoot, checkedOutBranch, destRef) }
+                    .onFailure { thisLogger().warn("Could not set myAirBase for $checkedOutBranch to $destRef", it) }
+            }
+
+            runOnEdt {
+                rememberBase(repo, pickRef)
+                ClaudeSessionOpener.startNew(
+                    project = project,
+                    sessionProject = sessionProject,
+                    cwd = cwd,
+                    id = id,
+                    args = prepared.args,
+                    profile = prepared.profile,
+                )
+                ProjectUtil.focusProjectWindow(project, true)
+            }
+
+            sendJson(context, keepAlive, HttpResponseStatus.OK, StartSessionResponse(id, cwd.toString(), sessionProject.toString(), checkedOutBranch))
+        } catch (e: IllegalArgumentException) {
+            sendJson(context, keepAlive, HttpResponseStatus.BAD_REQUEST, ApiErrorResponse("invalid_request", e.message ?: "Invalid request"))
+        } catch (e: GitFailure) {
+            thisLogger().warn("My Air HTTP start failed in git", e)
+            sendJson(context, keepAlive, HttpResponseStatus.UNPROCESSABLE_ENTITY, ApiErrorResponse("git_error", e.message ?: "Git command failed"))
+        } catch (e: Exception) {
+            thisLogger().warn("My Air HTTP start failed", e)
+            sendJson(context, keepAlive, HttpResponseStatus.INTERNAL_SERVER_ERROR, ApiErrorResponse("internal_error", e.message ?: "Failed to start session"))
+        }
+    }
+
+    private fun resolveProject(req: StartSessionRequest): Pair<Project, Path>? {
+        val openProjects = ProjectManager.getInstance().openProjects.filter { !it.isDisposed && it.basePath != null }
+        if (openProjects.isEmpty()) return null
+
+        if (req.dir != null) {
+            val wanted = Path.of(req.dir).normalize()
+            val matching = openProjects.firstOrNull { projectBase(it).normalize() == wanted }
+            return (matching ?: openProjects.first()) to wanted
+        }
+
+        if (req.repo != null) {
+            for (project in openProjects) {
+                val base = projectBase(project)
+                val remote = runCatching { Git.remoteUrl(base) }.getOrNull()
+                if (remoteMatchesRepo(remote, req.repo)) return project to base
+            }
+            return null
+        }
+
+        val first = openProjects.first()
+        return first to projectBase(first)
+    }
+
+    private fun <T> runOnEdt(block: () -> T): T {
+        val future = CompletableFuture<T>()
+        ApplicationManager.getApplication().invokeLater {
+            try {
+                future.complete(block())
+            } catch (t: Throwable) {
+                future.completeExceptionally(t)
+            }
+        }
+        return try {
+            future.get()
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    private fun sendJson(context: ChannelHandlerContext, keepAlive: Boolean, status: HttpResponseStatus, payload: Any) {
+        val bytes = toJson(payload).toByteArray(Charsets.UTF_8)
+        val response = DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status, Unpooled.wrappedBuffer(bytes))
+        response.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/json; charset=UTF-8")
+        response.headers().setInt(HttpHeaderNames.CONTENT_LENGTH, bytes.size)
+        if (keepAlive) {
+            response.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.KEEP_ALIVE)
+            context.writeAndFlush(response)
+        } else {
+            response.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE)
+            context.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE)
+        }
+    }
+
+    private data class PreparedStart(val start: Preset, val args: List<String>, val profile: Profile, val running: List<Path>)
+}

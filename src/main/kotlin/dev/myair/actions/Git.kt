@@ -86,6 +86,38 @@ object Git {
     /** The names of the remotes of the repository of [root]. */
     fun remotes(root: Path): List<String> = run(root, "remote").lines().filter { it.isNotEmpty() }
 
+    /** The fetch URL of [remote] in the repository of [dir], or null when [dir] is outside a repository or lacks [remote]. */
+    fun remoteUrl(dir: Path, remote: String = "origin"): String? =
+        if (!inRepo(dir)) null
+        else run(dir, "remote", "get-url", remote, ok = setOf(0, 2)).trim().ifEmpty { null }
+
+    /** Fetches [branch] from [remote] into its remote-tracking ref. */
+    fun fetchBranch(mainRoot: Path, branch: String, remote: String = "origin") {
+        require(!branch.startsWith("-")) { "invalid branch name: $branch" }
+        run(mainRoot, "fetch", "--", remote, branch)
+    }
+
+    /** Whether [name] is a valid git branch name (and not a flag starting with `-`). */
+    fun isValidBranchName(dir: Path, name: String): Boolean {
+        if (name.isBlank() || name.startsWith("-")) return false
+        return run(dir, "check-ref-format", "--branch", name, ok = setOf(0, 1, 128)).isNotBlank()
+    }
+
+    /**
+     * Fast-forwards local [branch] to [remoteRef] when [branch] exists locally, is not checked out in any worktree,
+     * and [branch] is an ancestor of [remoteRef]. Leaves diverged or checked-out branches untouched.
+     */
+    fun fastForwardIfUnused(mainRoot: Path, branch: String, remoteRef: String): Boolean {
+        if (!isBranch(mainRoot, branch) || !isCommit(mainRoot, remoteRef)) return false
+        if (worktrees(mainRoot).any { it.branch == branch }) return false
+        if (!isAncestor(mainRoot, "refs/heads/$branch", remoteRef)) return false
+        val localSha = run(mainRoot, "rev-parse", "refs/heads/$branch^{commit}").trim()
+        val remoteSha = run(mainRoot, "rev-parse", "$remoteRef^{commit}").trim()
+        if (localSha == remoteSha) return false
+        run(mainRoot, "branch", "-f", "--", branch, remoteRef)
+        return true
+    }
+
     fun repo(dir: Path): GitRepo {
         check(dir.isDirectory()) { "$dir is not a directory." }
         val root = mainRoot(dir)

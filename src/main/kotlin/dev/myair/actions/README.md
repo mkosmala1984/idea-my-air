@@ -40,6 +40,10 @@ there by class name, so moving or renaming one means updating that file too.
   - `addWorktree(mainRoot, path, pick, fallback, inUse)`, `addBranchWorktree(mainRoot, path, branch, base)`.
   - `removeWorktree(mainRoot, tree, inUse)`: removes a linked worktree; throws, removing nothing, for the main checkout, a locked tree, one with a directory in use and one with uncommitted changes (no force, no fallback).
   - `remotes(root)`: the remote names.
+  - `remoteUrl(dir, remote)`: fetch URL of `remote`, or null outside a repository or when missing.
+  - `fetchBranch(mainRoot, branch, remote)`: fetches `branch` from `remote` (`git fetch -- <remote> <branch>`).
+  - `isValidBranchName(dir, name)`: validates a branch name with `git check-ref-format --branch` (rejecting leading `-`).
+  - `fastForwardIfUnused(mainRoot, branch, remoteRef)`: fast-forwards an existing local `branch` to `remoteRef` when not checked out in any worktree and an ancestor of `remoteRef`.
   - `setBase(dir, branch, base)` / `storedBase(dir, branch)`: config key `branch.<branch>.myAirBase`.
   - `includedFiles(mainRoot)`: gitignored untracked files matching `.worktreeinclude`.
   - `internal headerPath(line)`: the path of a `---`/`+++` diff header, null for `/dev/null`.

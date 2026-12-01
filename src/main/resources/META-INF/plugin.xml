@@ -52,6 +52,7 @@
     <editorEmptyStateComponentProvider implementation="dev.myair.prompt.PromptEmptyState"/>
     <notificationGroup id="My Air" displayType="BALLOON"/>
     <notificationGroup id="My Air Scheduled Tasks" displayType="STICKY_BALLOON"/>
+    <httpRequestHandler implementation="dev.myair.http.MyAirHttpHandler"/>
   </extensions>
 
   <applicationListeners>
@@ -114,6 +115,11 @@
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
       <keyboard-shortcut keymap="$default" first-keystroke="alt shift R"/>
+    </action>
+    <action id="dev.myair.SessionFont" class="dev.myair.editor.SessionFontPopupAction" text="Terminal Font..."
+            description="Change terminal font family and size with live preview" icon="AllIcons.Actions.MatchCase">
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
     <action id="dev.myair.ToggleCanvasPanel" class="dev.myair.canvasview.ToggleCanvasPanelAction" text="Show Canvas Panel"
             description="Show or hide the canvas page beside the manager's terminal">

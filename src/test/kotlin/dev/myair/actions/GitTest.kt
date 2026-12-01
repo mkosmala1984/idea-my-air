@@ -663,4 +663,31 @@ class GitTest {
         val e = assertThrows<IllegalStateException> { Git.headerPath("+++ \"a\tb.txt\"") }
         assertContains(e.message.orEmpty(), "+++ \"a\tb.txt\"")
     }
+
+    @Test
+    fun `remoteUrl, isValidBranchName, fetchBranch and fastForwardIfUnused work against a clone`() {
+        val upstream = init("upstream-ff")
+        git(upstream, "checkout", "-b", "feature")
+        git(upstream, "commit", "--allow-empty", "-m", "v1")
+        git(upstream, "checkout", "main")
+        git(dir, "clone", upstream.toString(), "clone-ff")
+        val clone = dir.resolve("clone-ff")
+        git(clone, "branch", "feature", "origin/feature")
+
+        assertEquals(upstream.toString(), Git.remoteUrl(clone))
+        assertEquals(null, Git.remoteUrl(clone, "missing"))
+        assertEquals(true, Git.isValidBranchName(clone, "feature/RTM-123"))
+        assertEquals(false, Git.isValidBranchName(clone, "--upload-pack=x"))
+        assertEquals(false, Git.isValidBranchName(clone, "bad..name"))
+
+        git(upstream, "checkout", "feature")
+        git(upstream, "commit", "--allow-empty", "-m", "v2")
+        val latest = git(upstream, "rev-parse", "HEAD")
+
+        Git.fetchBranch(clone, "feature")
+        assertEquals(latest, git(clone, "rev-parse", "origin/feature"))
+        assertEquals(true, Git.fastForwardIfUnused(clone, "feature", "origin/feature"))
+        assertEquals(latest, git(clone, "rev-parse", "feature"))
+        assertEquals(false, Git.fastForwardIfUnused(clone, "feature", "origin/feature"))
+    }
 }
