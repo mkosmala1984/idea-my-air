@@ -6,6 +6,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.terminal.frontend.view.TerminalView
+import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.UIUtil
 import dev.myair.MyAirSettings
@@ -50,15 +51,58 @@ private class EditorGrid(view: TerminalView) : TextGrid {
  */
 class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFile, checkFirst: Boolean) : Disposable {
     private val content = JPanel(BorderLayout())
+    private var repliesSide = RepliesSide.current
+    private val replies = SessionRepliesPanel(file, this, { repliesSide }, ::flipRepliesSide) { repliesVisible = false }.apply {
+        isVisible = false
+    }
+    private val splitter = OnePixelSplitter(false, REPLIES_SPLIT_KEY, if (repliesSide == RepliesSide.LEFT) 0.35f else 0.65f)
     /** The view of the process this pane shows; null while it starts, shows elsewhere or a notice stands instead. */
     private var view: TerminalView? = null
 
-    val component: JComponent get() = content
+    /** Whether the side panel listing this session's replies is shown beside the terminal. */
+    var repliesVisible: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            replies.isVisible = value
+            replies.setActive(value)
+            splitter.revalidate()
+            splitter.repaint()
+        }
+
+    val component: JComponent get() = splitter
     val preferredFocusedComponent: JComponent get() = view?.preferredFocusableComponent ?: content
 
     init {
+        applySplitterOrder()
         val blocker = if (checkFirst) restoreBlocker() else null
         if (blocker != null) content.add(blocker) else attach()
+    }
+
+    /** Moves the replies panel to the opposite side of the terminal and persists the choice. */
+    fun flipRepliesSide() {
+        repliesSide = repliesSide.opposite()
+        RepliesSide.current = repliesSide
+        splitter.proportion = (1f - splitter.proportion).coerceIn(0.15f, 0.85f)
+        applySplitterOrder()
+    }
+
+    private fun applySplitterOrder() {
+        splitter.firstComponent = null
+        splitter.secondComponent = null
+        if (repliesSide == RepliesSide.LEFT) {
+            splitter.firstComponent = replies
+            splitter.secondComponent = content
+        } else {
+            splitter.firstComponent = content
+            splitter.secondComponent = replies
+        }
+        splitter.revalidate()
+        splitter.repaint()
+    }
+
+    private companion object {
+        const val REPLIES_SPLIT_KEY = "dev.myair.sessionReplies.split"
     }
 
     private fun attach() = SessionTerminals.getInstance().attach(file, this, project)
