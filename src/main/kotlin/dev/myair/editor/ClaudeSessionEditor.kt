@@ -2,14 +2,18 @@ package dev.myair.editor
 
 import dev.myair.store.DEFAULT_PROFILE
 import dev.myair.store.ProfileStore
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.fileEditor.FileEditor
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
@@ -32,7 +36,7 @@ class ClaudeSessionEditorProvider : FileEditorProvider, DumbAware {
 /** A session tab: a header naming its session above its [SessionPane], which a tab restored on startup checks before starting. */
 class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtualFile) : UserDataHolderBase(), FileEditor, SessionPaneHost {
     override val pane = SessionPane(project, file, checkFirst = file.restored).also { Disposer.register(this, it) }
-    private val header = SessionHeader(listOf(NewSessionHereAction(project, file))) { updateHeader() }
+    private val header = SessionHeader(listOf(ToggleRepliesHeaderAction(pane), NewSessionHereAction(project, file))) { updateHeader() }
     private val root = JPanel(BorderLayout()).apply {
         add(header, BorderLayout.NORTH)
         add(pane.component, BorderLayout.CENTER)
@@ -88,3 +92,39 @@ const val NEW_SESSION_HERE_TOOLTIP = "A new Claude session in the folder this se
 /** A new session of [session]'s project in the folder it works in now (`workDir`), filed in the folder it shows in (`placeOf`). */
 fun newSessionHere(project: Project, session: ClaudeSession) =
     ClaudeSessionOpener.startNew(project, session.project, session.workDir, folderId = ClaudeSessionsService.getInstance().folders.placeOf(session), profile = ProfileStore.getInstance().byName(session.profile))
+
+/** Header toggle button for showing or hiding the replies side panel of a session tab. */
+private class ToggleRepliesHeaderAction(private val pane: SessionPane) :
+    DumbAwareToggleAction("Show Replies Panel", "Show or hide the list of replies beside the terminal", AllIcons.Actions.PreviewDetails) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun isSelected(e: AnActionEvent) = pane.repliesVisible
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        pane.repliesVisible = state
+    }
+}
+
+/** Show Replies Panel on any session, plan, review or canvas tab's menu and in ToolsMenu (with shortcut). */
+class ToggleRepliesPanelAction :
+    DumbAwareToggleAction("Show Replies Panel", "Show or hide the list of replies beside the terminal", AllIcons.Actions.PreviewDetails) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.presentation.isEnabledAndVisible = sessionPaneOf(e) != null
+    }
+
+    override fun isSelected(e: AnActionEvent) = sessionPaneOf(e)?.repliesVisible ?: false
+
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        sessionPaneOf(e)?.repliesVisible = state
+    }
+
+    private fun sessionPaneOf(e: AnActionEvent): SessionPane? {
+        val project = e.project ?: return null
+        val manager = FileEditorManager.getInstance(project)
+        val fromFile = e.getData(CommonDataKeys.VIRTUAL_FILE)?.let { file ->
+            manager.getEditors(file).filterIsInstance<SessionPaneHost>().firstOrNull()?.pane
+        }
+        return fromFile ?: (manager.selectedEditor as? SessionPaneHost)?.pane
+    }
+}

@@ -22,10 +22,11 @@ This package covers session tabs. A tab file (`ClaudeSessionVirtualFile`, URL `m
   - `isOtherProject(sessionProject, ideBase)`.
 - `ClaudeSessionFileSystem` (`ClaudeSessionFileSystem.kt`), protocol `myair-session` (`PROTOCOL`): resolves a saved tab URL on startup. `SessionTabRef(sessionId, cwd, project, profile)`, `sessionTabPath(sessionId, cwd, project, profile)` (adds `&profile=` only for a non-default one), `parseSessionTabPath`, `restartArgs` (`--resume` when a transcript exists, else `--session-id`) and `hasTranscript` (`SessionTabUrl.kt`) support it.
 - Editor and pane:
-  - `ClaudeSessionEditorProvider` (editor type `claude-session`, `HIDE_DEFAULT_EDITOR`) and `ClaudeSessionEditor` (`ClaudeSessionEditor.kt`).
-  - `SessionPaneHost` and `SessionPane(project, file, checkFirst)` (`SessionPane.kt`). The pane has `show(view)`, `showElsewhere()` (the Show Here notice), `type(text)`, which sends text unsent and returns `false` without a view, and `send(text)`, which sends it as a bracketed paste and submits it, `false` without a view. `MESSAGE_CHARS` (400) and `messageToType(text, write)` decide what `send` types.
+  - `ClaudeSessionEditorProvider` (editor type `claude-session`, `HIDE_DEFAULT_EDITOR`), `ClaudeSessionEditor`, and `ToggleRepliesPanelAction` (action `dev.myair.ToggleRepliesPanel`, `Alt+Shift+R`, on `EditorTabPopupMenu` and `ToolsMenu`) (`ClaudeSessionEditor.kt`).
+  - `SessionPaneHost` and `SessionPane(project, file, checkFirst)` (`SessionPane.kt`). The pane has `show(view)`, `showElsewhere()` (the Show Here notice), `type(text)`, which sends text unsent and returns `false` without a view, `send(text)`, which sends it as a bracketed paste and submits it, `false` without a view, `repliesVisible`, and `flipRepliesSide()`. `MESSAGE_CHARS` (400) and `messageToType(text, write)` decide what `send` types.
+  - `SessionRepliesPanel` and `RepliesSide` (`SessionRepliesPanel.kt`): toggleable side panel inside `SessionPane` (dockable left or right, persisted in `dev.myair.sessionReplies.side`, split in `dev.myair.sessionReplies.split`) listing a session's assistant replies chronologically with search filtering, lazy Markdown/raw rendering and one-click copy.
   - `CenteredTerminal(terminal, grid, columns)` and `TextGrid` (`CenteredTerminal.kt`).
-  - `SessionHeader`, `HeaderText` (its `profile`, null for `default`, ends the first line) and `headerText(session, branch)` (`SessionHeader.kt`); `NewSessionHereAction`, the header's button, `NEW_SESSION_HERE_TOOLTIP`, and `newSessionHere`, which Session Context's button calls too (`ClaudeSessionEditor.kt`).
+  - `SessionHeader`, `HeaderText` (its `profile`, null for `default`, ends the first line) and `headerText(session, branch)` (`SessionHeader.kt`); `NewSessionHereAction` and `ToggleRepliesHeaderAction`, the header's buttons, `NEW_SESSION_HERE_TOOLTIP`, and `newSessionHere`, which Session Context's button calls too (`ClaudeSessionEditor.kt`).
 - Processes (`SessionTerminals.kt`):
   - `SessionTerminals` (`@Service(APP)`) offers `attach`, `release`, `detach` (whatever `keepDetached` says), `starting` (no view yet), `startDetached(file, project)` (no pane, detached from the start, `deferSessionStartUntilUiShown = false`), `close`, `runs`, `detached`, `detachedTimes`, `subscribe`, `retireIdle(live, sessions, now, held)`, `jobOf`, `interrupted`, `wouldInterrupt` and `getInstance()`.
   - `SessionTerminals.ProjectClose` is a `ProjectCloseListener`.
@@ -51,7 +52,8 @@ This package covers session tabs. A tab file (`ClaudeSessionVirtualFile`, URL `m
   - `virtualFileSystem` `myair-session` `ClaudeSessionFileSystem`;
   - the icon, title and colour providers;
   - the listener `SessionTerminals$ProjectClose`;
-  - the action `dev.myair.CloseAndSettle`.
+  - the action `dev.myair.CloseAndSettle`;
+  - the action `dev.myair.ToggleRepliesPanel`.
 
   `ExitConfirmation` is registered at runtime by the `SessionTerminals` constructor (`addApplicationListener`).
 
