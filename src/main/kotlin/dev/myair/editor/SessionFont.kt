@@ -1,24 +1,14 @@
 package dev.myair.editor
 
 import com.intellij.icons.AllIcons
-import com.intellij.ide.BrowserUtil
-import com.intellij.notification.NotificationAction
-import com.intellij.notification.NotificationGroupManager
-import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataContext
-import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.progress.ProgressIndicator
-import com.intellij.openapi.progress.ProgressManager
-import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.DumbAwareAction
-import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
-import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
@@ -69,140 +59,6 @@ data class FontChoice(
     val lineSpacing: Float = DEFAULT_LINE_SPACING,
     val columnSpacing: Float = DEFAULT_COLUMN_SPACING,
 )
-
-/** A recommended console font that can be downloaded and installed automatically when not yet present. */
-data class SuggestedFont(
-    val name: String,
-    val note: String,
-    val url: String,
-    val source: FontSource,
-    val matchPrefix: String = name,
-)
-
-/** Curated console fonts (picking a popular static variant where a family ships many) that work well for Claude Code. */
-val SUGGESTED_CONSOLE_FONTS: List<SuggestedFont> = listOf(
-    SuggestedFont(
-        name = "Google Sans Code",
-        note = "Google's clean coding font used in Antigravity",
-        url = "https://github.com/googlefonts/googlesans-code/releases",
-        source = FontSource.GitHubReleaseAsset(
-            repo = "googlefonts/googlesans-code",
-            assetPattern = Regex(".*\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex(".*GoogleSansCode.*\\.ttf", RegexOption.IGNORE_CASE),
-        ),
-    ),
-    SuggestedFont(
-        name = "JetBrains Mono",
-        note = "Crisp coding font with tall x-height and ligatures",
-        url = "https://www.jetbrains.com/lp/mono/",
-        source = FontSource.GitHubReleaseAsset(
-            repo = "JetBrains/JetBrainsMono",
-            assetPattern = Regex("JetBrainsMono-.*\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex("fonts/ttf/JetBrainsMono-.*\\.ttf", RegexOption.IGNORE_CASE),
-        ),
-    ),
-    SuggestedFont(
-        name = "Cascadia Code",
-        note = "Microsoft terminal font with Powerline glyphs",
-        url = "https://github.com/microsoft/cascadia-code/releases",
-        source = FontSource.GitHubReleaseAsset(
-            repo = "microsoft/cascadia-code",
-            assetPattern = Regex("CascadiaCode-.*\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex("ttf/static/CascadiaCode-.*\\.ttf", RegexOption.IGNORE_CASE),
-        ),
-        matchPrefix = "Cascadia",
-    ),
-    SuggestedFont(
-        name = "Fira Code",
-        note = "Classic coding font with ligatures",
-        url = "https://github.com/tonsky/FiraCode/releases",
-        source = FontSource.GitHubReleaseAsset(
-            repo = "tonsky/FiraCode",
-            assetPattern = Regex("Fira_Code_v.*\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex("ttf/FiraCode-.*\\.ttf", RegexOption.IGNORE_CASE),
-        ),
-    ),
-    SuggestedFont(
-        name = "Geist Mono",
-        note = "Clean geometric monospace by Vercel",
-        url = "https://vercel.com/font",
-        source = FontSource.GitHubReleaseAsset(
-            repo = "vercel/geist-font",
-            assetPattern = Regex("geist-font-.*\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex(".*GeistMono.*\\.ttf", RegexOption.IGNORE_CASE),
-        ),
-    ),
-    SuggestedFont(
-        name = "Commit Mono",
-        note = "Neutral coding font with smart kerning",
-        url = "https://commitmono.com/",
-        source = FontSource.GitHubReleaseAsset(
-            repo = "eigilnikolajsen/commit-mono",
-            assetPattern = Regex("CommitMono-.*\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex(".*CommitMono.*\\.(otf|ttf)", RegexOption.IGNORE_CASE),
-        ),
-    ),
-    SuggestedFont(
-        name = "Maple Mono",
-        note = "Rounded monospace with Nerd Font builds",
-        url = "https://github.com/subframe7536/maple-font/releases",
-        source = FontSource.GitHubReleaseAsset(
-            repo = "subframe7536/maple-font",
-            assetPattern = Regex("MapleMono-TTF\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex(".*\\.ttf", RegexOption.IGNORE_CASE),
-        ),
-    ),
-    SuggestedFont(
-        name = "Iosevka Term",
-        note = "Slender monospace that fits more columns",
-        url = "https://typeof.net/Iosevka/",
-        source = FontSource.GitHubReleaseAsset(
-            repo = "be5invis/Iosevka",
-            assetPattern = Regex("PkgTTF-IosevkaTerm-.*\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex(".*IosevkaTerm-(Regular|Bold|Italic|BoldItalic)\\.ttf", RegexOption.IGNORE_CASE),
-        ),
-        matchPrefix = "Iosevka",
-    ),
-    SuggestedFont(
-        name = "Monaspace Neon",
-        note = "GitHub's neo-grotesque coding font",
-        url = "https://monaspace.githubnext.com/",
-        source = FontSource.GitHubReleaseAsset(
-            repo = "githubnext/monaspace",
-            assetPattern = Regex("monaspace-static-.*\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex(".*MonaspaceNeon.*\\.(otf|ttf)", RegexOption.IGNORE_CASE),
-        ),
-        matchPrefix = "Monaspace",
-    ),
-    SuggestedFont(
-        name = "IBM Plex Mono",
-        note = "Editorial monospace with distinct glyphs",
-        url = "https://github.com/IBM/plex/releases",
-        source = FontSource.GitHubReleaseAsset(
-            repo = "IBM/plex",
-            assetPattern = Regex("(ibm-plex-mono|TrueType)\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex(".*IBMPlexMono.*\\.(ttf|otf)", RegexOption.IGNORE_CASE),
-        ),
-    ),
-    SuggestedFont(
-        name = "MesloLGS Nerd Font",
-        note = "Popular Nerd Font patched with terminal icons",
-        url = "https://www.nerdfonts.com/font-downloads",
-        source = FontSource.DirectZip(
-            url = "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Meslo.zip",
-            entryPattern = Regex("MesloLGSNerdFont-.*\\.ttf", RegexOption.IGNORE_CASE),
-        ),
-        matchPrefix = "Meslo",
-    ),
-)
-
-/** Returns [suggested] fonts not already present among [installed] font family names. */
-fun missingSuggestedFonts(
-    installed: Collection<String>,
-    suggested: List<SuggestedFont> = SUGGESTED_CONSOLE_FONTS,
-): List<SuggestedFont> = suggested.filter { candidate ->
-    installed.none { it.contains(candidate.matchPrefix, ignoreCase = true) }
-}
 
 /** Clamps [size] to the supported terminal font size range ([MIN_FONT_SIZE]..[MAX_FONT_SIZE]). */
 fun clampFontSize(size: Float): Float = size.coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
@@ -298,17 +154,15 @@ fun applyTerminalFont(choice: FontChoice) {
 }
 
 /**
- * Installed font families capable of displaying standard ASCII characters, plus fonts installed this run.
+ * Installed font families capable of displaying standard ASCII characters.
  * When [monospacedOnly] is true, keeps only monospaced console fonts.
  */
 private fun installedFonts(currentFamily: String, monospacedOnly: Boolean): List<String> {
-    val merged = LinkedHashSet<String>()
-    val fromSystem = FontInfo.getAll(false)
+    val sorted = FontInfo.getAll(false)
         .filter { (!monospacedOnly || it.isMonospaced) && it.font.canDisplayUpTo(CONSOLE_SAMPLE) == -1 }
         .map { it.toString() }
-    merged.addAll(fromSystem)
-    merged.addAll(sessionInstalledFonts)
-    val sorted = merged.sortedWith(String.CASE_INSENSITIVE_ORDER)
+        .distinct()
+        .sortedWith(String.CASE_INSENSITIVE_ORDER)
     return if (currentFamily.isNotBlank() && sorted.none { it.equals(currentFamily, ignoreCase = true) }) {
         listOf(currentFamily) + sorted
     } else {
@@ -316,8 +170,8 @@ private fun installedFonts(currentFamily: String, monospacedOnly: Boolean): List
     }
 }
 
-/** Opens a lightweight non-modal popup for live terminal font, size, line/column spacing switching and one-click installation. */
-fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, project: Project? = null) {
+/** Opens a lightweight non-modal popup for live terminal font, size, and line/column spacing switching. */
+fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null) {
     val session = FontSession(currentTerminalFont())
     var showAllFonts = false
     var allFonts = installedFonts(session.initial.family, monospacedOnly = true)
@@ -393,8 +247,6 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
         toolTipText = "Include proportional (non-monospaced) fonts such as Google Sans or Inter"
     }
 
-    val suggestedContainer = JPanel(BorderLayout()).apply { isOpaque = false }
-
     fun selectCurrentFontInList() {
         val index = (0 until listModel.size()).firstOrNull { listModel.getElementAt(it).equals(session.current.family, ignoreCase = true) }
         if (index != null) {
@@ -433,90 +285,6 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
     fun applyAndSync(choice: FontChoice) {
         applyTerminalFont(choice)
         syncUi()
-    }
-
-    lateinit var rebuildSuggested: () -> Unit
-
-    fun startInstall(font: SuggestedFont, link: ActionLink) {
-        link.isEnabled = false
-        link.text = "Installing ${font.name}..."
-        ProgressManager.getInstance().run(object : Task.Backgroundable(project, "Installing ${font.name}", false) {
-            override fun run(indicator: ProgressIndicator) {
-                indicator.isIndeterminate = true
-                try {
-                    val result = downloadAndInstallFont(font) { indicator.text = it }
-                    ApplicationManager.getApplication().invokeLater {
-                        allFonts = installedFonts(result.primaryFamily, monospacedOnly = !showAllFonts)
-                        applyTerminalFont(session.withFamily(result.primaryFamily))
-                        refillFontList()
-                        syncUi()
-                        rebuildSuggested()
-                        NotificationGroupManager.getInstance().getNotificationGroup("My Air")
-                            .createNotification(
-                                "Installed ${font.name} (${result.files.size} files) and applied '${result.primaryFamily}'.",
-                                NotificationType.INFORMATION,
-                            ).notify(project)
-                    }
-                } catch (t: Throwable) {
-                    ApplicationManager.getApplication().invokeLater {
-                        link.isEnabled = true
-                        link.text = font.name
-                        NotificationGroupManager.getInstance().getNotificationGroup("My Air")
-                            .createNotification(
-                                "Could not install ${font.name}: ${t.message ?: t.javaClass.simpleName}",
-                                NotificationType.WARNING,
-                            )
-                            .addAction(NotificationAction.createSimple("Open Download Page") { BrowserUtil.browse(font.url) })
-                            .notify(project)
-                    }
-                }
-            }
-        })
-    }
-
-    rebuildSuggested = {
-        suggestedContainer.removeAll()
-        val missing = missingSuggestedFonts(allFonts)
-        suggestedContainer.isVisible = missing.isNotEmpty()
-        if (missing.isNotEmpty()) {
-            suggestedContainer.border = JBUI.Borders.compound(JBUI.Borders.customLineTop(JBColor.border()), JBUI.Borders.empty(6, 0, 4, 0))
-            suggestedContainer.add(JBLabel("Install console fonts (applies immediately):").apply {
-                foreground = JBColor.GRAY
-                font = JBFont.small()
-                border = JBUI.Borders.emptyBottom(4)
-            }, BorderLayout.NORTH)
-            val rows = JPanel().apply {
-                isOpaque = false
-                layout = BoxLayout(this, BoxLayout.Y_AXIS)
-                for (font in missing) {
-                    val row = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                        isOpaque = false
-                        border = JBUI.Borders.empty(1, 0)
-                        lateinit var installLink: ActionLink
-                        installLink = ActionLink(font.name) { startInstall(font, installLink) }.apply {
-                            icon = AllIcons.Actions.Download
-                            toolTipText = "Download and install ${font.name}: ${font.note}"
-                        }
-                        val openLink = ActionLink("") { BrowserUtil.browse(font.url) }.apply {
-                            icon = AllIcons.Ide.External_link_arrow
-                            toolTipText = "Open ${font.url}"
-                        }
-                        add(installLink, BorderLayout.WEST)
-                        add(openLink, BorderLayout.EAST)
-                    }
-                    add(row)
-                }
-            }
-            val scroll = JBScrollPane(rows).apply {
-                border = JBUI.Borders.empty()
-                viewport.isOpaque = false
-                isOpaque = false
-                preferredSize = JBUI.size(340, minOf(missing.size * 22 + 4, 110))
-            }
-            suggestedContainer.add(scroll, BorderLayout.CENTER)
-        }
-        suggestedContainer.revalidate()
-        suggestedContainer.repaint()
     }
 
     decreaseSize.addActionListener { applyAndSync(session.stepSize(-FONT_SIZE_STEP)) }
@@ -576,7 +344,6 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
     })
 
     syncUi()
-    rebuildSuggested()
 
     val sizeRow = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
         isOpaque = false
@@ -614,26 +381,17 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null, p
     val center = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
         isOpaque = false
         add(filterRow, BorderLayout.NORTH)
-        add(JBScrollPane(fontList).apply { preferredSize = JBUI.size(340, 210) }, BorderLayout.CENTER)
+        add(JBScrollPane(fontList).apply { preferredSize = JBUI.size(340, 220) }, BorderLayout.CENTER)
     }
-    val bottom = JPanel().apply {
-        isOpaque = false
-        layout = BoxLayout(this, BoxLayout.Y_AXIS)
-        add(suggestedContainer)
-        add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-            isOpaque = false
-            border = JBUI.Borders.emptyTop(2)
-            add(JBLabel("Before: $beforeText").apply {
-                foreground = JBColor.GRAY
-                font = JBFont.small()
-            })
-        })
+    val footer = JBLabel("Before: $beforeText").apply {
+        foreground = JBColor.GRAY
+        font = JBFont.small()
     }
     val root = JPanel(BorderLayout(0, JBUI.scale(8))).apply {
         border = JBUI.Borders.empty(8)
         add(topControls, BorderLayout.NORTH)
         add(center, BorderLayout.CENTER)
-        add(bottom, BorderLayout.SOUTH)
+        add(footer, BorderLayout.SOUTH)
     }
 
     val popup = JBPopupFactory.getInstance()
@@ -665,7 +423,7 @@ internal class SessionFontHeaderAction :
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-        showSessionFontPopup(e.inputEvent?.component, e.dataContext, e.project)
+        showSessionFontPopup(e.inputEvent?.component, e.dataContext)
     }
 }
 
@@ -679,6 +437,6 @@ class SessionFontPopupAction :
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-        showSessionFontPopup(e.inputEvent?.component, e.dataContext, e.project)
+        showSessionFontPopup(e.inputEvent?.component, e.dataContext)
     }
 }
