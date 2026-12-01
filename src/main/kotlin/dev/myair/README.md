@@ -24,6 +24,7 @@ Settings › Tools › My Air, which also hosts the Claude Profiles group (its e
   - [dashboard](./dashboard/README.md): the Sessions dashboard tab, its git facts and Haiku analyses.
   - [editor](./editor/README.md): session tabs, `SessionTerminals`, `ClaudeSessionOpener`, close and exit confirmations.
   - [folders](./folders/README.md): `SessionFolders`, plans, `structure.json` store and history, agent change lists.
+  - [http](./http/README.md): local loopback HTTP API (`/api/my-air/...`) on the IDE's built-in server for browser extensions.
   - [mcp](./mcp/README.md): the `my_air_*` MCP tools (`FoldersMcpToolset`, `BriefMcpToolset`, `ReviewMcpToolset`).
   - [planview](./planview/README.md): the plan editor tab and its manager session.
   - [prompt](./prompt/README.md): the new-session composer (`PromptPanel`, `PromptEmptyState`).
