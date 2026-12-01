@@ -60,7 +60,7 @@ data class InstalledFontResult(
 /** Families installed during this IDE run, so [installedConsoleFonts] sees them without waiting for a restart. */
 internal val sessionInstalledFonts = CopyOnWriteArraySet<String>()
 
-private const val MAX_EXTRACTED_BYTES = 100L * 1024 * 1024
+private const val MAX_EXTRACTED_BYTES = 300L * 1024 * 1024
 private const val USER_AGENT = "MyAir-IntelliJ-Plugin"
 private const val WINDOWS_FONTS_REG_KEY = "Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"
 private const val WM_FONTCHANGE = 0x001D
@@ -82,41 +82,49 @@ fun parseGitHubReleaseAssetUrl(releaseJson: String, assetPattern: Regex): String
 }
 
 /**
- * Extracts `.ttf`/`.otf` font files from [zipBytes]. Prefers static fonts matching [entryPattern], falling back to any
- * static font in the archive (and finally any font) so minor archive layout changes do not break installation.
+ * Extracts `.ttf`/`.otf` font files from [zipBytes]. First extracts only static fonts matching [entryPattern] so large
+ * multi-weight archives (like Iosevka) do not read unneeded variants into memory; falls back to any static font (and
+ * finally any font) only if nothing matched.
  */
 fun extractFontEntries(zipBytes: ByteArray, entryPattern: Regex): List<ExtractedFont> {
-    val allEntries = ArrayList<Pair<String, ExtractedFont>>()
-    var totalBytes = 0L
-    ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-        while (true) {
-            val entry = zis.nextEntry ?: break
-            val rawName = entry.name.replace('\\', '/')
-            if (!entry.isDirectory && !rawName.contains("__MACOSX/", ignoreCase = true)) {
-                val lower = rawName.lowercase(Locale.ROOT)
-                if (lower.endsWith(".ttf") || lower.endsWith(".otf")) {
-                    val fileName = rawName.substringAfterLast('/')
-                    if (fileName.isNotBlank() && !fileName.startsWith('.')) {
-                        val bytes = zis.readAllBytes()
-                        totalBytes += bytes.size
-                        check(totalBytes <= MAX_EXTRACTED_BYTES) { "Font archive exceeds $MAX_EXTRACTED_BYTES bytes" }
-                        allEntries += rawName to ExtractedFont(fileName, bytes)
+    fun scan(predicate: (String) -> Boolean): List<ExtractedFont> {
+        val result = ArrayList<ExtractedFont>()
+        var totalBytes = 0L
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                val rawName = entry.name.replace('\\', '/')
+                if (!entry.isDirectory && !rawName.contains("__MACOSX/", ignoreCase = true)) {
+                    val lower = rawName.lowercase(Locale.ROOT)
+                    if ((lower.endsWith(".ttf") || lower.endsWith(".otf")) && predicate(rawName)) {
+                        val fileName = rawName.substringAfterLast('/')
+                        if (fileName.isNotBlank() && !fileName.startsWith('.')) {
+                            val bytes = zis.readAllBytes()
+                            totalBytes += bytes.size
+                            check(totalBytes <= MAX_EXTRACTED_BYTES) { "Font archive exceeds $MAX_EXTRACTED_BYTES bytes" }
+                            result += ExtractedFont(fileName, bytes)
+                        }
                     }
                 }
+                zis.closeEntry()
             }
-            zis.closeEntry()
         }
+        return result.distinctBy { it.fileName.lowercase(Locale.ROOT) }
     }
-    if (allEntries.isEmpty()) error("No .ttf or .otf font files found in archive")
 
-    val staticEntries = allEntries.filterNot { (path, _) -> path.contains("variable", ignoreCase = true) }
-    val matchedStatic = staticEntries.filter { (path, _) -> entryPattern.matches(path) || entryPattern.matches(path.substringAfterLast('/')) }
-    val chosen = when {
-        matchedStatic.isNotEmpty() -> matchedStatic
-        staticEntries.isNotEmpty() -> staticEntries
-        else -> allEntries
+    val matchedStatic = scan { path ->
+        !path.contains("variable", ignoreCase = true) &&
+            (entryPattern.matches(path) || entryPattern.matches(path.substringAfterLast('/')))
     }
-    return chosen.map { it.second }.distinctBy { it.fileName.lowercase(Locale.ROOT) }
+    if (matchedStatic.isNotEmpty()) return matchedStatic
+
+    val anyStatic = scan { path -> !path.contains("variable", ignoreCase = true) }
+    if (anyStatic.isNotEmpty()) return anyStatic
+
+    val anyFont = scan { true }
+    if (anyFont.isNotEmpty()) return anyFont
+
+    error("No .ttf or .otf font files found in archive")
 }
 
 /** Formats the Windows registry value name for a font file (e.g. `Fira Code Regular (TrueType)`). */

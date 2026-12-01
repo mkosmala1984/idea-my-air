@@ -72,6 +72,17 @@ class FontInstallerTest {
     }
 
     @Test
+    fun `extractFontEntries skips unmatched variants during extraction`() {
+        val zip = zipOf(
+            "IosevkaTerm-Regular.ttf" to byteArrayOf(1, 2),
+            "IosevkaTerm-Bold.ttf" to byteArrayOf(3, 4),
+            "IosevkaTerm-ExtendedHeavyOblique.ttf" to byteArrayOf(5, 6),
+        )
+        val extracted = extractFontEntries(zip, Regex(".*IosevkaTerm-(Regular|Bold|Italic|BoldItalic)\\.ttf", RegexOption.IGNORE_CASE))
+        assertEquals(listOf("IosevkaTerm-Regular.ttf", "IosevkaTerm-Bold.ttf"), extracted.map { it.fileName })
+    }
+
+    @Test
     fun `registryFontValueName distinguishes TrueType and OpenType`() {
         assertEquals("Fira Code Regular (TrueType)", registryFontValueName("Fira Code Regular", "FiraCode-Regular.ttf"))
         assertEquals("Monaspace Neon (OpenType)", registryFontValueName("Monaspace Neon", "MonaspaceNeon-Regular.otf"))

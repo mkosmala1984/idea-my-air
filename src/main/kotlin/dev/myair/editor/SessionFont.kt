@@ -133,7 +133,7 @@ val SUGGESTED_CONSOLE_FONTS: List<SuggestedFont> = listOf(
         source = FontSource.GitHubReleaseAsset(
             repo = "be5invis/Iosevka",
             assetPattern = Regex("PkgTTF-IosevkaTerm-.*\\.zip", RegexOption.IGNORE_CASE),
-            entryPattern = Regex(".*\\.ttf", RegexOption.IGNORE_CASE),
+            entryPattern = Regex(".*IosevkaTerm-(Regular|Bold|Italic|BoldItalic)\\.ttf", RegexOption.IGNORE_CASE),
         ),
         matchPrefix = "Iosevka",
     ),
