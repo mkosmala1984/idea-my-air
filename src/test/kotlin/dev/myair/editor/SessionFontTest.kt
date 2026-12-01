@@ -54,4 +54,27 @@ class SessionFontTest {
         assertFalse(session.isModified)
         assertEquals(initial, session.current)
     }
+
+    @Test
+    fun `missingSuggestedFonts hides fonts already installed by prefix and keeps the rest`() {
+        val installed = listOf("JetBrains Mono", "Cascadia Mono", "Consolas", "MesloLGS Nerd Font")
+        val missing = missingSuggestedFonts(installed)
+        val names = missing.map { it.name }
+
+        assertFalse("JetBrains Mono" in names)
+        assertFalse("Cascadia Code" in names)
+        assertFalse("MesloLGS Nerd Font" in names)
+        assertTrue("Fira Code" in names)
+        assertTrue("Geist Mono" in names)
+    }
+
+    @Test
+    fun `every suggested console font has a name, note and https url`() {
+        assertTrue(SUGGESTED_CONSOLE_FONTS.isNotEmpty())
+        for (font in SUGGESTED_CONSOLE_FONTS) {
+            assertTrue(font.name.isNotBlank())
+            assertTrue(font.note.isNotBlank())
+            assertTrue(font.url.startsWith("https://"))
+        }
+    }
 }
