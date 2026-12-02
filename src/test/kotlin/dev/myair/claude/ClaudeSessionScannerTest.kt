@@ -287,8 +287,16 @@ class ClaudeSessionScannerTest {
         val scanner = ClaudeSessionScanner(dir)
         val (a1, w1, m1, m2) = scanner.scan().single().background
         assertEquals("claude-opus-5-5" to BackgroundTask.Usage(154221, 23, null), a1.model to a1.usage)
+        assertEquals("saw <usage><subagent_tokens>1</subagent_tokens><tool_uses>1</tool_uses></usage>", a1.end?.result)
         assertEquals(BackgroundTask.Usage(1377311, 125, BackgroundTask.Agents(11, 10, 1)), w1.usage)
         assertEquals(Triple(2, Instant.parse("2026-10-24T10:04:00Z"), null), Triple(m1.events, m1.lastEvent, m1.end))
+        assertEquals(
+            listOf(
+                BackgroundTask.MonitorEvent(Instant.parse("2026-10-24T10:03:00Z"), "ERROR one"),
+                BackgroundTask.MonitorEvent(Instant.parse("2026-10-24T10:04:00Z"), "ERROR two"),
+            ),
+            m1.eventLog,
+        )
         assertEquals(0 to BackgroundTask.Status.EXPIRED, m2.events to m2.end?.status)
 
         // A monitor's stream ends with a final notification that may carry its last events.
@@ -296,6 +304,7 @@ class ClaudeSessionScannerTest {
             "<event>ERROR three</event>\n</task-notification>", "2026-10-24T10:08:00Z") + "\n")
         val ended = scanner.scan().single().background[2]
         assertEquals(Triple(3, Instant.parse("2026-10-24T10:08:00Z"), BackgroundTask.Status.COMPLETED), Triple(ended.events, ended.lastEvent, ended.end?.status))
+        assertEquals(listOf("ERROR one", "ERROR two", "ERROR three"), ended.eventLog.map { it.text })
     }
 
     @Test

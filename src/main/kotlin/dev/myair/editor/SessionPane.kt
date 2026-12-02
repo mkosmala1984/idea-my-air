@@ -56,9 +56,9 @@ private class EditorGrid(view: TerminalView) : TextGrid {
 class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFile, checkFirst: Boolean) : Disposable {
     private val content = JPanel(BorderLayout())
     private var repliesSide = RepliesSide.current
-    private val replies = SessionRepliesPanel(file, this, { repliesSide }, ::flipRepliesSide) { repliesVisible = false }.apply {
-        isVisible = false
-    }
+    private val replies = SessionRepliesPanel(file, this, { repliesSide }, ::flipRepliesSide) { repliesVisible = false }
+    private val sideContainer = JPanel(BorderLayout()).apply { isVisible = false }
+    private var dockedTaskView: BackgroundTaskView? = null
     private val splitter = OnePixelSplitter(false, REPLIES_SPLIT_KEY, if (repliesSide == RepliesSide.LEFT) 0.35f else 0.65f)
     /** The view of the process this pane shows; null while it starts, shows elsewhere or a notice stands instead. */
     private var view: TerminalView? = null
@@ -66,13 +66,57 @@ class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFi
     /** Whether the side panel listing this session's replies is shown beside the terminal. */
     var repliesVisible: Boolean = false
         set(value) {
-            if (field == value) return
+            if (field == value && (!value || dockedTaskView == null)) return
             field = value
-            replies.isVisible = value
+            if (value) {
+                clearDockedTask()
+                sideContainer.removeAll()
+                sideContainer.add(replies, BorderLayout.CENTER)
+                sideContainer.isVisible = true
+            } else if (dockedTaskView == null) {
+                sideContainer.isVisible = false
+            }
             replies.setActive(value)
             splitter.revalidate()
             splitter.repaint()
         }
+
+    /** Docks a live [BackgroundTaskView] for [task] beside the terminal in this session pane. */
+    fun showBackgroundTask(session: dev.myair.claude.ClaudeSession, task: dev.myair.claude.BackgroundTask) {
+        repliesVisible = false
+        clearDockedTask()
+        val taskView = BackgroundTaskView(
+            project = project,
+            sessionId = session.id,
+            taskId = task.id,
+            parent = this,
+            onOpenInTab = {
+                BackgroundTaskOpener.open(project, session, task)
+                closeDockedTask()
+            },
+            onClose = ::closeDockedTask,
+        )
+        com.intellij.openapi.util.Disposer.register(this, taskView)
+        dockedTaskView = taskView
+        sideContainer.removeAll()
+        sideContainer.add(taskView, BorderLayout.CENTER)
+        sideContainer.isVisible = true
+        splitter.revalidate()
+        splitter.repaint()
+    }
+
+    private fun closeDockedTask() {
+        clearDockedTask()
+        sideContainer.removeAll()
+        sideContainer.isVisible = false
+        splitter.revalidate()
+        splitter.repaint()
+    }
+
+    private fun clearDockedTask() {
+        dockedTaskView?.let { com.intellij.openapi.util.Disposer.dispose(it) }
+        dockedTaskView = null
+    }
 
     val component: JComponent get() = splitter
     val preferredFocusedComponent: JComponent get() = view?.preferredFocusableComponent ?: content
@@ -105,11 +149,11 @@ class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFi
         splitter.firstComponent = null
         splitter.secondComponent = null
         if (repliesSide == RepliesSide.LEFT) {
-            splitter.firstComponent = replies
+            splitter.firstComponent = sideContainer
             splitter.secondComponent = content
         } else {
             splitter.firstComponent = content
-            splitter.secondComponent = replies
+            splitter.secondComponent = sideContainer
         }
         splitter.revalidate()
         splitter.repaint()

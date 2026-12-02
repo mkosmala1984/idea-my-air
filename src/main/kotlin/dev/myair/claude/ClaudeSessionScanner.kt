@@ -425,13 +425,23 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
             if (status != null) line.check(id, "final notification without a task id")
             val task = id?.let(::get) ?: return this
             val event = tag(content, "event")
-            val counted = if (event == null) task else task.copy(events = task.events + 1, lastEvent = time(o))
+            val at = time(o)
+            val counted = if (event == null) task else task.copy(
+                events = task.events + 1,
+                lastEvent = at,
+                eventLog = (task.eventLog + BackgroundTask.MonitorEvent(at, event)).takeLast(MAX_MONITOR_EVENTS),
+            )
             return this + (task.id to when {
-                event != null && event.startsWith(MONITOR_EXPIRED) -> task.copy(end = BackgroundTask.End(time(o), BackgroundTask.Status.EXPIRED, event))
+                event != null && event.startsWith(MONITOR_EXPIRED) -> task.copy(end = BackgroundTask.End(at, BackgroundTask.Status.EXPIRED, event))
                 status == null -> counted
                 else -> counted.copy(
                     output = tag(content, "output-file")?.let(Path::of) ?: task.output,
-                    end = BackgroundTask.End(time(o), BackgroundTask.Status.valueOf(status.uppercase()), line.check(tag(content, "summary"), "final notification without a summary")),
+                    end = BackgroundTask.End(
+                        at,
+                        BackgroundTask.Status.valueOf(status.uppercase()),
+                        line.check(tag(content, "summary"), "final notification without a summary"),
+                        result = resultTag(content),
+                    ),
                     // After an agent's result, whose text may hold anything.
                     usage = content.lastIndexOf("<usage>").takeIf { it >= 0 }?.let { usage(content.substring(it)) } ?: task.usage,
                 )
@@ -558,6 +568,18 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
 
         /** The text of the first `<name>` element of a notification. */
         private fun tag(content: String, name: String) = Regex("<$name>([\\s\\S]*?)</$name>").find(content)?.groupValues?.get(1)
+
+        /** The `<result>` body of a final notification, matched outer-to-outer so nested tags survive. */
+        private fun resultTag(content: String): String? {
+            val start = content.indexOf("<result>")
+            if (start < 0) return null
+            val bodyStart = start + "<result>".length
+            val end = content.lastIndexOf("</result>")
+            if (end < bodyStart) return null
+            return content.substring(bodyStart, end).trim().takeIf(String::isNotEmpty)
+        }
+
+        private const val MAX_MONITOR_EVENTS = 500
 
         /** The `<usage>` of an agent's or workflow's final notification; only a workflow's counts agents. */
         private fun usage(xml: String): BackgroundTask.Usage {

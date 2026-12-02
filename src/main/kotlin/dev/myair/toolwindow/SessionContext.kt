@@ -4,6 +4,7 @@ import dev.myair.actions.Commit
 import dev.myair.actions.Git
 import dev.myair.actions.GitState
 import dev.myair.claude.Artifact
+import dev.myair.claude.BackgroundLiveTelemetry
 import dev.myair.claude.BackgroundTask
 import dev.myair.claude.Brief
 import dev.myair.claude.ClaudeSession
@@ -113,6 +114,75 @@ private val MODEL_ID = Regex("""claude-([a-z]+)((?:-\d{1,2})+)(?:-\d{8})?""")
 fun modelName(id: String): String = MODEL_ID.matchEntire(id)?.let { m ->
     m.groupValues[1].replaceFirstChar { it.uppercase() } + " " + m.groupValues[2].drop(1).replace('-', '.')
 } ?: id
+
+/** Filter choices for the Background card in Session Context. */
+enum class BackgroundFilter(val label: String) {
+    ALL("All"),
+    RUNNING("Running"),
+    AGENTS("Agents"),
+    SHELL("Shell"),
+    FAILED("Failed");
+
+    fun shows(task: BackgroundTask, live: Boolean): Boolean = when (this) {
+        ALL -> true
+        RUNNING -> task.end == null && live
+        AGENTS -> task.kind == BackgroundTask.Kind.AGENT
+        SHELL -> task.kind != BackgroundTask.Kind.AGENT
+        FAILED -> task.end?.status in FAILED_STATUSES
+    }
+
+    companion object {
+        private val FAILED_STATUSES = setOf(BackgroundTask.Status.FAILED, BackgroundTask.Status.KILLED, BackgroundTask.Status.EXPIRED)
+    }
+}
+
+/** Visual state of a background task for status icons across the tree and Session Context card. */
+enum class BackgroundTaskVisualState { RUNNING, COMPLETED, FAILED, STOPPED }
+
+/** Visual state of [task] given whether its parent session is [live]. */
+fun backgroundVisualState(task: BackgroundTask, live: Boolean): BackgroundTaskVisualState {
+    val end = task.end ?: return if (live) BackgroundTaskVisualState.RUNNING else BackgroundTaskVisualState.STOPPED
+    return when (end.status) {
+        BackgroundTask.Status.COMPLETED -> BackgroundTaskVisualState.COMPLETED
+        BackgroundTask.Status.FAILED -> BackgroundTaskVisualState.FAILED
+        BackgroundTask.Status.KILLED, BackgroundTask.Status.STOPPED, BackgroundTask.Status.EXPIRED -> BackgroundTaskVisualState.STOPPED
+    }
+}
+
+/** Title of the Background card, showing running and total counts even while collapsed. */
+fun backgroundCardTitle(tasks: List<BackgroundTask>, live: Boolean): String {
+    val running = if (live) tasks.count { it.end == null } else 0
+    return if (running > 0) "Background ($running running · ${tasks.size})" else "Background (${tasks.size})"
+}
+
+/**
+ * Second-line preview for [task]: live activity while running, final `<result>` or summary once ended, falling back
+ * to the task's command or prompt.
+ */
+fun backgroundSubtitle(task: BackgroundTask, live: Boolean, telemetry: BackgroundLiveTelemetry?): String? {
+    val running = task.end == null && live
+    if (running) {
+        telemetry?.activity?.takeIf(String::isNotBlank)?.let { return it }
+    } else {
+        task.end?.result?.lineSequence()?.map(String::trim)?.firstOrNull(String::isNotEmpty)?.let { return it }
+        task.end?.summary?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
+    }
+    return task.command?.trim()?.replace(Regex("\\s+"), " ")?.takeIf(String::isNotEmpty)
+}
+
+/** Extra live counters for a running [task] from [telemetry], or null when ended or unavailable. */
+fun backgroundLiveStats(task: BackgroundTask, live: Boolean, telemetry: BackgroundLiveTelemetry?, now: Instant = Instant.now()): String? {
+    if (task.end != null || !live || telemetry == null) return null
+    val parts = listOfNotNull(
+        telemetry.toolUses?.let { "$it tools" },
+        telemetry.tokens?.let { "${countText(it)} tokens" },
+        telemetry.lastActivity?.let {
+            val seconds = Duration.between(it, now).seconds.coerceAtLeast(0L)
+            if (seconds < 5) "active just now" else "active ${durationText(Duration.ofSeconds(seconds))} ago"
+        },
+    )
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
 
 /** Background tasks as the pane and the tree list them: the unended ones first, in the order launched, then the ended ones, latest first. */
 val BACKGROUND_ORDER: Comparator<BackgroundTask> = compareBy(nullsFirst(reverseOrder())) { it.end?.time }

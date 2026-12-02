@@ -38,7 +38,7 @@ Session Context panel:
   - Types: `SessionContext` (with the session's `profile`, shown as a chip after model and effort unless `default`, and the directory its skills are read from), `AddedDirBranch`, `GitRead`, `PlanContext`.
   - Builders: `contextOf`, `gitRead`, `workTreeOf`, `planContextOf`.
   - Skills: `skillGroups`, `skillSections`, `NO_PLUGIN`, `updateState`.
-  - Formatting: `modelName`, `backgroundState`, `countText`, `durationText`, `fileLabel`.
+  - Formatting and background helpers: `modelName`, `backgroundState`, `BackgroundFilter`, `BackgroundTaskVisualState`, `backgroundVisualState`, `backgroundCardTitle`, `backgroundSubtitle`, `backgroundLiveStats`, `countText`, `durationText`, `fileLabel`.
   - `OUTPUT_EXTENSIONS` (`md`, `html`), `BACKGROUND_ORDER` (the order of background tasks, shared with the tree's `AgentsGroup`).
 - Cards (`ContextCards.kt`): `ContextCard`, `ShrinkingLine`, `Chip`, `commentLabel`, `Cell.shrinkable`, `WrapLine` and `wrapRows` (parts wrapped onto rows when narrow), `horizontallyScrolled`.
 - Changes tree (`ChangeTree.kt`): `ChangesFilter` (All, Not pushed, Uncommitted, Commits: the branch's commits instead of files), `openByDefault`, `changeTree(changes, filter): ChangeDir`, the changed files as folders (`ChangeDir`, with file and line counts) and files (`ChangeFile`, with its index in the list), single-folder chains merged as Branch Diff does.
@@ -79,7 +79,7 @@ Session Context panel:
 
 - Application `PropertiesComponent` keys:
   - Claude Sessions: `dev.myair.foldersMode`, `dev.myair.showSettled`, `dev.myair.maxAgeDays`, `dev.myair.recentCount`, `dev.myair.density`, `dev.myair.singleClick`, `dev.myair.followActiveTab`, `dev.myair.pinnedMaxHeight`, `dev.myair.searchConversations`, `dev.myair.treeState.{projects|folders}[.workTree]`.
-  - Session Context: `dev.myair.context.sections`, `dev.myair.context.pinnedSkills`, `dev.myair.context.changesAsTree`, `dev.myair.context.changesFilter`.
+  - Session Context: `dev.myair.context.sections`, `dev.myair.context.pinnedSkills`, `dev.myair.context.changesAsTree`, `dev.myair.context.changesFilter`, `dev.myair.context.backgroundFilter`.
   - Both windows: `dev.myair.fontSize` (published on an application message bus topic).
 - Project `PropertiesComponent` key: `dev.myair.thisWorkTree`.
 - Folder, plan and pin changes go through `ClaudeSessionsService.updateFolders(ChangeSource.UI, ...)` and `updatePins`, which persist them in `~/.my-air`.
