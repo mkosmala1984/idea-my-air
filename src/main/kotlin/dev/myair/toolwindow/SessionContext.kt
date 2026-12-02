@@ -156,19 +156,30 @@ fun backgroundCardTitle(tasks: List<BackgroundTask>, live: Boolean): String {
 }
 
 /**
- * Second-line preview for [task]: live activity while running, final `<result>` or summary once ended, falling back
- * to the task's command or prompt.
+ * Second-line preview for [task]: live activity while running, meaningful final `<result>` once ended, falling back
+ * to the task's command or prompt (skipping harness handback/artifact-warning boilerplate).
  */
 fun backgroundSubtitle(task: BackgroundTask, live: Boolean, telemetry: BackgroundLiveTelemetry?): String? {
     val running = task.end == null && live
     if (running) {
         telemetry?.activity?.takeIf(String::isNotBlank)?.let { return it }
     } else {
-        task.end?.result?.lineSequence()?.map(String::trim)?.firstOrNull(String::isNotEmpty)?.let { return it }
-        task.end?.summary?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
+        meaningfulResultLine(task.end?.result)?.let { return it }
     }
     return task.command?.trim()?.replace(Regex("\\s+"), " ")?.takeIf(String::isNotEmpty)
+        ?: task.end?.summary?.trim()?.takeIf(String::isNotEmpty)
 }
+
+private fun meaningfulResultLine(result: String?): String? = result
+    ?.lineSequence()
+    ?.map(String::trim)
+    ?.firstOrNull { line ->
+        line.isNotEmpty() &&
+            !line.startsWith("<artifact-content-authored-by-others") &&
+            !line.startsWith("&lt;artifact-content-authored-by-others") &&
+            !line.startsWith("This agent read Artifact content") &&
+            !line.startsWith("This agent's report was delivered to you as a message")
+    }
 
 /** Extra live counters for a running [task] from [telemetry], or null when ended or unavailable. */
 fun backgroundLiveStats(task: BackgroundTask, live: Boolean, telemetry: BackgroundLiveTelemetry?, now: Instant = Instant.now()): String? {

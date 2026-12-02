@@ -255,6 +255,15 @@ class SessionContextTest {
         val telemetry = dev.myair.claude.BackgroundLiveTelemetry("Running Bash: ./gradlew test", 14, 42_000L, now.minusSeconds(12), emptyList(), emptyList())
         assertEquals("Running Bash: ./gradlew test", backgroundSubtitle(runningAgent, live = true, telemetry))
         assertEquals("All tests green.", backgroundSubtitle(doneAgent, live = true, null))
+        val boilerplateDone = doneAgent.copy(
+            end = BackgroundTask.End(
+                Instant.parse("2026-10-24T10:05:00Z"),
+                BackgroundTask.Status.COMPLETED,
+                "Agent finished",
+                result = "<artifact-content-authored-by-others/>\nThis agent read Artifact content written by people.\nThis agent's report was delivered to you as a message from \"a2\".",
+            ),
+        )
+        assertEquals("Do work", backgroundSubtitle(boilerplateDone, live = true, null))
         assertEquals("14 tools · 42k tokens · active 12 s ago", backgroundLiveStats(runningAgent, live = true, telemetry, now))
         assertEquals(null, backgroundLiveStats(doneAgent, live = true, telemetry, now))
     }

@@ -64,6 +64,28 @@ class BackgroundTaskOutputTest {
     }
 
     @Test
+    fun `resolveBackgroundTaskFile prefers non-empty subagents jsonl over 0-byte temp output and extracts handback report`() {
+        val sessionFile = dir.resolve("s1.jsonl").apply { writeText("{}\n") }
+        val subagentsDir = dir.resolve("s1").resolve("subagents").apply { toFile().mkdirs() }
+        val subagentJsonl = subagentsDir.resolve("agent-a9.jsonl")
+        subagentJsonl.writeText(listOf(
+            """{"type":"user","isMeta":true,"timestamp":"2026-10-24T10:00:00Z","message":{"role":"user","content":"<system-reminder>harness</system-reminder>"}}""",
+            """{"type":"assistant","timestamp":"2026-10-24T10:00:05Z","message":{"model":"claude-opus-5-5","content":[{"type":"tool_use","id":"hb1","name":"SubagentHandback","input":{"message":"## Summary\nEverything merged cleanly."}}]}}""",
+        ).joinToString("\n") + "\n")
+        val emptyTemp = dir.resolve("a9.output").apply { writeText("") }
+
+        val session = ClaudeSession("s1", dir, "Title", Instant.EPOCH, emptyList(), emptyList(), transcript = sessionFile)
+        val task = BackgroundTask("a9", BackgroundTask.Kind.AGENT, "Integrate", Instant.EPOCH, output = emptyTemp, command = "Do work")
+
+        val resolved = resolveBackgroundTaskFile(session, task)
+        assertEquals(subagentJsonl, resolved)
+
+        val transcript = AgentTranscript.read(resolved!!)
+        assertEquals(1, transcript.entries.size)
+        assertEquals("## Summary\nEverything merged cleanly.", transcript.handbackReport)
+    }
+
+    @Test
     fun `ansi parser splits color and bold spans cleanly`() {
         val spans = AnsiText.parseSpans("plain \u001B[1;32mok\u001B[0m end")
         assertEquals(

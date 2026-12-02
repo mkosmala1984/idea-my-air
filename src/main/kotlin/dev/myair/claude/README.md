@@ -13,7 +13,7 @@ This package reads the files that `claude` and Claude Desktop write. It covers s
 - `queryWords(query)` (`ClaudeSession.kt`): the words of a search query, split on spaces, as `matches` and `search/SessionIndex` take them.
 - `ShownFrame(folder, frame)` (`ClaudeSession.kt`): a frame of a canvas folder (by id) that a session showed; `dev.myair.canvas.learnAuthors` turns these into frame authors.
 - `Artifact`, `BackgroundTask` (with `Kind`, `End` including `<result>`, `Status`, `Usage`, `Agents`, `MonitorEvent`) (`ClaudeSession.kt`): artifacts and background tasks found in a transcript.
-- `AgentEntry`, `AgentTranscript`, `BackgroundLiveTelemetry`, `AnsiSpan`, `AnsiText` (`BackgroundTaskOutput.kt`): incremental JSONL parser for subagent transcripts, live tail telemetry for background tasks, and ANSI SGR span parser/stripper for shell logs.
+- `resolveBackgroundTaskFile(session, task)`, `AgentEntry`, `AgentTranscript` (with `handbackReport`), `BackgroundLiveTelemetry`, `AnsiSpan`, `AnsiText` (`BackgroundTaskOutput.kt`): resolves subagent transcripts (`<sessionId>/subagents/agent-<id>.jsonl` over 0-byte Windows `.output` placeholders), incrementally parses subagent JSONL, reads live tail telemetry, and parses/strips ANSI SGR spans for shell logs.
 - `mcpServers(tools)` (`ClaudeSession.kt`): the sorted server names taken from `mcp__<server>__<tool>` names. A server whose only tools are `authenticate`/`complete_authentication` is left out.
 - `Path.isAtOrUnder(dir)` (`ClaudeSession.kt`): a text comparison, equal to `dir` or below `dir` plus the separator.
 - `Brief`, `BriefTask`, `TaskStatus` (`Brief.kt`): what a session is for, set by `my_air_set_brief` (`SET_BRIEF`) or by a Desktop `mcp__ccd_turn__update_plan` (`UPDATE_PLAN`).
