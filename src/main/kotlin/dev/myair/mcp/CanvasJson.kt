@@ -13,7 +13,7 @@ import dev.myair.folders.SessionFolders
 import dev.myair.store.Canvas
 import dev.myair.store.Frame
 
-private val gson = GsonBuilder().serializeNulls().setPrettyPrinting().disableHtmlEscaping().create()
+private val gson = GsonBuilder().serializeNulls().disableHtmlEscaping().create()
 
 /**
  * The canvas folder [folder] names, a folder id or else a path (names joined by /), among [canvases] (folder ids);
@@ -180,6 +180,17 @@ fun canvasGetJson(folderId: String, path: String, canvas: Canvas, frameId: Strin
             }
             add("frame", frameJson(frame))
         }
+    },
+)
+
+/** Compact confirmation for `my_air_canvas_apply` when `full` is not requested (omits `newest.openui`). */
+fun canvasApplyJson(folderId: String, path: String, canvas: Canvas, applied: Int): String = gson.toJson(
+    JsonObject().apply {
+        addProperty("folder", folderId)
+        addProperty("path", path)
+        addProperty("applied", applied)
+        addProperty("frameCount", canvas.frames.size)
+        addProperty("newest", canvas.newest?.id)
     },
 )
 

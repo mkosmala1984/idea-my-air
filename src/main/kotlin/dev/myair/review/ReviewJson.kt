@@ -7,7 +7,7 @@ import dev.myair.folders.SessionFolders
 import dev.myair.store.BranchReview
 import dev.myair.store.toJson
 
-private val GSON = GsonBuilder().setPrettyPrinting().serializeNulls().create()
+private val GSON = GsonBuilder().serializeNulls().create()
 
 /**
  * What `my_air_review_get` returns: the review of folder [folderId] as `review.json` holds it, without `format`, `next`
@@ -38,5 +38,17 @@ fun reviewJson(structure: SessionFolders, folderId: String, review: BranchReview
     json.addProperty("files", git?.size?.files)
     json.addProperty("stored_base", git?.storedBase)
     json.addProperty("git_error", git?.error)
+    return GSON.toJson(json)
+}
+
+/** Compact confirmation for `my_air_review_apply` when `full` is not requested (skips git and full markdown/reports). */
+fun reviewApplyJson(structure: SessionFolders, folderId: String, review: BranchReview, applied: Int): String {
+    val counts = review.findings.groupingBy { it.state.name }.eachCount()
+    val json = com.google.gson.JsonObject().apply {
+        addProperty("folder", structure.pathOf(folderId))
+        addProperty("applied", applied)
+        add("findings", com.google.gson.JsonObject().apply { counts.forEach { (k, v) -> addProperty(k, v) } })
+        addProperty("unresolvedQuestions", review.questions.count { !it.resolved })
+    }
     return GSON.toJson(json)
 }

@@ -1,6 +1,7 @@
 package dev.myair.folders
 
 import com.google.gson.JsonParser
+import dev.myair.mcp.historyJson
 import dev.myair.mcp.toJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -84,5 +85,48 @@ class StructureHistoryTest {
         root.resolve("history").toFile().mkdirs()
         root.resolve("history/structure-copy.json").writeText("{}")
         assertThrows<IllegalStateException> { store().history.list() }
+    }
+
+    @Test
+    fun `inline plans from v5 structure migrate to per-plan files on read, and task status edits touch only that plan file`() {
+        val legacy = SessionFolders()
+            .createFolder(null, "p1", "Plan 1", plan = Plan("Goal 1"))
+            .addMilestone("p1", "M").addTask("M1", "T")
+            .createFolder(null, "p2", "Plan 2", plan = Plan("Goal 2"))
+            .addMilestone("p2", "M").addTask("M3", "T")
+        root.resolve("structure.json").writeText(legacy.toJson())
+
+        val s = StructureStore(
+            root.resolve("structure.json"),
+            StructureHistory(root.resolve("history"), 20, clock),
+            PlanFilesStore(root.resolve("plans"), root.resolve("plans/history"), 20, clock),
+        )
+        val loaded = s.read()
+        assertEquals(legacy, loaded)
+        // Migrated: structure.json now holds boolean markers, plans live in plans/<id>.json, and backup snapshot taken
+        assertTrue("\"plan\": true" in root.resolve("structure.json").readText())
+        assertTrue(root.resolve("plans/p1.json").toFile().exists())
+        assertTrue(root.resolve("plans/p2.json").toFile().exists())
+        assertEquals(1, s.history.list().size)
+        val structureTextAfterMigration = root.resolve("structure.json").readText()
+
+        // Updating T2 status in p1 touches ONLY plans/p1.json and plans/history, NOT structure.json
+        s.update(ChangeSource.MCP) { it.editTask("T2") { t -> t.copy(status = PlanStatus.WAITING, next = "review") } }
+        assertEquals(structureTextAfterMigration, root.resolve("structure.json").readText())
+        assertEquals(1, s.history.list().size)
+        assertEquals(1, s.plans.listHistory("p1").size)
+        assertEquals(0, s.plans.listHistory("p2").size)
+
+        // Edit p2 meanwhile, then restore ONLY p1 from its per-plan history: p2's edit stays intact!
+        s.update(ChangeSource.MCP) { it.editTask("T4") { t -> t.copy(status = PlanStatus.DONE) } }
+        val snapName = s.plans.listHistory("p1").first().name
+        val listedJson = JsonParser.parseString(s.plans.historyJson("p1")).asJsonArray
+        assertEquals(1, listedJson[0].asJsonObject["tasks"].asInt)
+        val restoredPlan = s.plans.readHistory("p1", snapName)
+        s.update(ChangeSource.RESTORE) { it.restorePlan("p1", restoredPlan) }
+
+        val afterRestore = s.read()
+        assertEquals(PlanStatus.PENDING, afterRestore.findTask("T2")!!.second.status)
+        assertEquals(PlanStatus.DONE, afterRestore.findTask("T4")!!.second.status)
     }
 }

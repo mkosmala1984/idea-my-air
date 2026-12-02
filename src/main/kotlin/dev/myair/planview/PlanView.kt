@@ -99,6 +99,45 @@ val RequirementStatus.glyph
 /** The mark before a blocker: `✓` resolved, else `✗`. */
 val Blocker.glyph get() = if (resolved) RequirementStatus.PROVEN.glyph else RequirementStatus.NOT_DONE.glyph
 
+/** Filter mode for the task list in [PlanPanel]. */
+enum class FilterMode { ALL, OPEN, WAITING, IN_PROGRESS, READY }
+
+/** What tasks [filterMilestones] keeps in view. */
+data class PlanFilter(val mode: FilterMode = FilterMode.ALL, val query: String = "") {
+    val narrowing get() = mode in setOf(FilterMode.WAITING, FilterMode.IN_PROGRESS, FilterMode.READY) || query.isNotBlank()
+}
+
+/** Filters [milestones] and their tasks by [filter], always keeping the item currently edited ([openEditItemId]). */
+fun filterMilestones(
+    milestones: List<MilestoneView>, plan: Plan, filter: PlanFilter, openEditItemId: String? = null,
+): List<MilestoneView> {
+    val words = filter.query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    fun matches(task: PlanTask): Boolean {
+        if (task.id == openEditItemId) return true
+        val modeOk = when (filter.mode) {
+            FilterMode.ALL -> true
+            FilterMode.OPEN -> !task.status.closed
+            FilterMode.WAITING -> task.status == PlanStatus.WAITING
+            FilterMode.IN_PROGRESS -> task.status == PlanStatus.IN_PROGRESS
+            FilterMode.READY -> !task.status.closed && plan.openDependenciesOf(task.id).isEmpty()
+        }
+        if (!modeOk) return false
+        if (words.isEmpty()) return true
+        return words.all { w ->
+            task.id.contains(w, ignoreCase = true) ||
+                task.title.contains(w, ignoreCase = true) ||
+                task.next?.contains(w, ignoreCase = true) == true ||
+                task.description?.contains(w, ignoreCase = true) == true ||
+                task.refs.any { it.contains(w, ignoreCase = true) }
+        }
+    }
+    return milestones.mapNotNull { m ->
+        val kept = m.tasks.filter { matches(it.task) }
+        if (filter.narrowing && kept.isEmpty() && m.milestone.id != openEditItemId) null
+        else m.copy(tasks = kept)
+    }
+}
+
 /** The plan of [folderId] with the sessions under each task, [managerId] left out; null when the folder is gone or has no plan. */
 fun planViewOf(structure: SessionFolders, folderId: String, sessions: List<ClaudeSession>, managerId: String?): PlanView? {
     val folder = structure.find(folderId) ?: return null

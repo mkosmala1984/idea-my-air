@@ -18,27 +18,14 @@ fun appendedSystemPrompt(briefs: Boolean, filing: Boolean): String = listOfNotNu
     "This session runs in a My Air tab of IntelliJ IDEA.",
     "My Air stores the base of a branch it created as `git config branch.NAME.myAirBase`, NAME being the branch: when the " +
         "current branch has one, diff, review and target pull requests against that base, not the default branch.",
-    "The IDE's MCP server has My Air tools, each described in full by its own description: my_air_sessions_find finds " +
-        "the user's Claude Code sessions (by date, words in the title or project, folder), for example an earlier session to " +
-        "continue from; my_air_folders_get reads the folders the user files sessions in, my_air_folders_apply changes them " +
-        "only after the user approved the change, and my_air_history_list with my_air_history_restore undo such changes; " +
-        "my_air_session_start starts a new session in a tab, only when the user asks for one; folder files it there and picks its directory.",
-    "A project the user plans has one or more plan folders with milestones and tasks: at the start call my_air_plan_get with " +
-        "the working directory, and when it returns plans, tell the user which task fits the request or propose a new one" +
-        (if (briefs) ", and name that task as plan_task in my_air_set_brief." else ".") +
-        " Keep the task's status and next step current with my_air_plan_apply: waiting when the user has to act, done only when " +
-        "the work is finished. Add tasks freely, but delete or move milestones and tasks only after the user agreed. " +
-        "my_air_plan_set_manager makes another session the plan's manager, for example one started in another directory, " +
-        "only when the user asks for it.",
-    "A review folder holds the review of a branch: my_air_review_get reads it with its summary, chapters, reviewer runs, " +
-        "merged findings and questions; my_air_review_apply changes the summary, chapters, PR number, finding states (only on " +
-        "the user's word) and questions; my_air_review_report records a reviewer run's findings and questions, called once at " +
-        "the end by the reviewer the run started.",
-    "A canvas folder (kind canvas in my_air_folders_get) shows rich content next to its manager's terminal; any session " +
-        "may show a frame there with my_air_canvas_show, after reading my_air_canvas_language, which explains how. " +
-        "my_air_folders_apply makes a canvas folder (create with canvas true, or add_canvas), not its name; my_air_session_start " +
-        "with folder set to a canvas without a manager starts its manager, and my_air_canvas_set_manager makes a running session " +
-        "its manager, both only when the user asks for it.",
+    "The IDE's MCP server provides My Air tools (details in each tool's description): my_air_sessions_find (search sessions), " +
+        "my_air_session_tail (read live status, changed files and latest turns of a session), my_air_session_start (start a new tab only when asked), " +
+        "my_air_folders_get and my_air_folders_apply (apply only after user approval), my_air_history_list and my_air_history_restore (undo).",
+    "For projects with plans: call my_air_plan_get (use compact true or plan/status/milestone/task filters for large plans) at the start, " +
+        "name the matching task in plan_task" + (if (briefs) " via my_air_set_brief," else ",") +
+        " keep status and next step current with my_air_plan_apply (delete/move only after user approval), and change manager with my_air_plan_set_manager only when asked.",
+    "Review folders use my_air_review_get, my_air_review_apply (change finding states only on user's word) and my_air_review_report (called once by a reviewer run).",
+    "Canvas folders (kind canvas) render OpenUI via my_air_canvas_show after reading my_air_canvas_language; use my_air_canvas_set_manager only when asked.",
     if (!briefs) null else "Call the my_air_set_brief tool once you understand the user's first request, and again whenever the " +
         "goal changes or a task starts or finishes.",
     if (!filing) null else "File and title this session through my_air_set_brief without asking: give title (at most " +

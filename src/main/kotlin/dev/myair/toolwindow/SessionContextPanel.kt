@@ -92,7 +92,6 @@ import java.awt.Point
 import java.awt.Rectangle
 import java.awt.event.HierarchyEvent
 import java.nio.file.Path
-import java.time.Instant
 import java.time.ZoneId
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -179,7 +178,10 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         val session = service.sessions.firstOrNull { it.id == id }
         val context = session?.let { contextOf(it, it.workDir.exists(), it.id in service.live, git) }
         val plan = session?.let { planContextOf(it, service.folders, service.sessions) }
-        val shown = listOf(id, context, plan, context?.let { shortAge(it.lastMessage, Instant.now()) }, fullLists.toSet(), skills.toMap(), commitFiles.toMap(), pinnedSkills(), changesAsTree(), changesFilter())
+        val planShown = plan?.let {
+            listOf(it.folderId, it.path, it.milestone, it.task, it.others.map { o -> listOf(o.id, o.title, service.live[o.id]?.status, o.id in service.unread) })
+        }
+        val shown = listOf(id, context, planShown, fullLists.toSet(), skills.toMap(), commitFiles.toMap(), pinnedSkills(), changesAsTree(), changesFilter())
         if (!force && shown == rendered) return
         rendered = shown
         val content = when {
@@ -190,6 +192,11 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         PaneFont.growAll(content)
         removeAll()
         add(content, BorderLayout.NORTH)
+        // WrapLine learns its wrapped height on its first layout; settle both passes before the first paint.
+        if (width > 0) {
+            validate()
+            validate()
+        }
         revalidate()
         repaint()
     }
@@ -637,7 +644,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                     newSessionHere(project, service.sessions.first { it.id == shownId })
                 })
             }
-            parts.add(commentLabel(shortAge(context.lastMessage, Instant.now())))
+            parts.add(commentLabel(context.age))
             cell(WrapLine(parts)).align(AlignX.FILL)
         }
     }.apply { isOpaque = false }

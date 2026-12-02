@@ -177,13 +177,17 @@ class CanvasMcpToolset : McpToolset {
         "Changes the frames of a My Air canvas folder, all or none. changes is a JSON array applied in order: " +
             "{\"op\":\"remove_frame\",\"id\":\"C3\"}, {\"op\":\"set_title\",\"id\":\"C3\",\"title\":\"...\"} (one line; null clears it), " +
             "{\"op\":\"clear\"} (removes every frame; ids are never given again). An unknown op or field fails naming the change. " +
-            "Returns the canvas as my_air_canvas_get does.",
+            "Returns a compact summary by default; pass full true for the full canvas.",
     )
     suspend fun my_air_canvas_apply(
         @McpDescription("The canvas folder's id or path, as for my_air_canvas_show.") folder: String,
         @McpDescription("The JSON array of changes.") changes: String,
+        @McpDescription("true: return the full canvas including newest.openui; default false.") full: Boolean? = null,
     ): String = withCanvas(folder) { service, id ->
-        canvasGetJson(id, ClaudeSessionsService.getInstance().folders.pathOf(id), service.update(id) { CanvasChanges.apply(it, changes) })
+        val count = try { com.google.gson.JsonParser.parseString(changes).takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0 } catch (_: Exception) { 0 }
+        val updated = service.update(id) { CanvasChanges.apply(it, changes) }
+        val path = ClaudeSessionsService.getInstance().folders.pathOf(id)
+        if (full == true) canvasGetJson(id, path, updated) else canvasApplyJson(id, path, updated, count)
     }
 
     @McpTool
