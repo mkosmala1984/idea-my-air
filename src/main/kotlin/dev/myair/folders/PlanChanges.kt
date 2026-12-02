@@ -15,13 +15,14 @@ object PlanChanges {
     /** What [applyWithReport] changed in one plan: the updated structure and the ids created, updated or deleted. */
     data class Report(val folders: SessionFolders, val created: List<String>, val updated: List<String>, val deleted: List<String>)
 
-    /** The fields `update` takes per kind of id (`M`, `T`, `R`, `D`, `B`). */
+    /** The fields `update` takes per kind of id (`M`, `T`, `R`, `D`, `B`, `Q`). */
     private val UPDATE_FIELDS = mapOf(
         "M" to setOf("id", "title", "description", "status", "next"),
         "T" to setOf("id", "title", "description", "status", "next", "dependsOn", "refs"),
         "R" to setOf("id", "text", "eval", "tasks", "evidence"),
-        "D" to setOf("id", "text"),
+        "D" to setOf("id", "text", "status"),
         "B" to setOf("id", "text", "resolved"),
+        "Q" to setOf("id", "text", "resolved"),
     )
     private val FIELDS = mapOf(
         "set_description" to setOf("description"),
@@ -29,6 +30,7 @@ object PlanChanges {
         "add_task" to setOf("milestone", "title", "description", "index", "dependsOn", "refs"),
         "set_constraints" to setOf("constraints"),
         "add_decision" to setOf("text", "session"),
+        "add_question" to setOf("text", "session"),
         "add_requirement" to setOf("text", "eval", "tasks", "index"),
         "add_evidence" to setOf("id", "evidence"),
         "set_review" to setOf("status", "commit"),
@@ -77,6 +79,7 @@ object PlanChanges {
         val plan = folders.find(folderId)!!.plan!!
         fun requirement(id: String) = requireNotNull(plan.requirements.firstOrNull { it.id == id }) { "no requirement '$id' in this plan" }
         fun decision(id: String) = requireNotNull(plan.decisions.firstOrNull { it.id == id }) { "no decision '$id' in this plan" }
+        fun question(id: String) = requireNotNull(plan.questions.firstOrNull { it.id == id }) { "no question '$id' in this plan" }
         fun blocker(id: String) = requireNotNull(plan.review?.blockers?.firstOrNull { it.id == id }) { "no blocker '$id' in this plan" }
         fun taskIds(): List<String> = change.get("tasks").let { t ->
             require(t != null) { "'tasks' is missing" }
@@ -111,6 +114,8 @@ object PlanChanges {
                 .also { updated += "constraints" }
             "add_decision" -> folders.addDecision(folderId, change.text(), today, change.get("session")?.let { change.string("session") })
                 .also { created += "D${plan.next["D"] ?: 1}" }
+            "add_question" -> folders.addQuestion(folderId, change.text(), today, change.get("session")?.let { change.string("session") })
+                .also { created += "Q${plan.next["Q"] ?: 1}" }
             "add_requirement" -> folders.addRequirement(folderId, change.text(), EvalKind.of(change.string("eval")), if (change.has("tasks")) taskIds() else emptyList(), index)
                 .also { created += "R${plan.next["R"] ?: 1}" }
             "add_evidence" -> {
@@ -137,7 +142,19 @@ object PlanChanges {
                             } ?: r.evidence,
                         )
                     }.also { updated += id }
-                    "D" -> return folders.editDecision(folderId, decision(id).id) { it.copy(text = if (change.has("text")) change.text() else it.text) }.also { updated += id }
+                    "D" -> return folders.editDecision(folderId, decision(id).id) { d ->
+                        d.copy(
+                            text = if (change.has("text")) change.text() else d.text,
+                            status = change.get("status")?.let { DecisionStatus.of(change.string("status")) } ?: d.status,
+                        )
+                    }.also { updated += id }
+                    "Q" -> return folders.editQuestion(folderId, question(id).id) { q ->
+                        val resolved = change.get("resolved")?.let {
+                            require(it.isJsonPrimitive && it.asJsonPrimitive.isBoolean) { "'resolved' must be true or false" }
+                            it.asBoolean
+                        }
+                        q.copy(text = if (change.has("text")) change.text() else q.text, resolved = resolved ?: q.resolved)
+                    }.also { updated += id }
                     "B" -> return folders.editBlocker(folderId, blocker(id).id) { b ->
                         val resolved = change.get("resolved")?.let {
                             require(it.isJsonPrimitive && it.asJsonPrimitive.isBoolean) { "'resolved' must be true or false" }
@@ -188,6 +205,7 @@ object PlanChanges {
                 when (id.take(1)) {
                     "R" -> requirement(id)
                     "D" -> decision(id)
+                    "Q" -> question(id)
                     "B" -> blocker(id)
                     else -> if (!isMilestone(id)) task(id)
                 }

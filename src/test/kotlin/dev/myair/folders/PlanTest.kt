@@ -75,6 +75,7 @@ class PlanTest {
         listOf(
             empty.setConstraints("rtm", "c"),
             empty.addDecision("rtm", "d", LocalDate.of(2026, 11, 18)),
+            empty.addQuestion("rtm", "q?", LocalDate.of(2026, 11, 18)),
             empty.addRequirement("rtm", "r", EvalKind.CODE),
             empty.setReview("rtm", ReviewStatus.NOT_DONE, null, LocalDate.of(2026, 11, 18)),
         ).forEach { folders ->

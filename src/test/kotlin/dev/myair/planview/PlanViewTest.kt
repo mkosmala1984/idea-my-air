@@ -4,10 +4,12 @@ import dev.myair.claude.Brief
 import dev.myair.claude.ClaudeSession
 import dev.myair.folders.Blocker
 import dev.myair.folders.Decision
+import dev.myair.folders.DecisionStatus
 import dev.myair.folders.EvalKind
 import dev.myair.folders.Milestone
 import dev.myair.folders.Plan
 import dev.myair.folders.PlanChanges
+import dev.myair.folders.PlanQuestion
 import dev.myair.folders.PlanStatus
 import dev.myair.folders.PlanTask
 import dev.myair.folders.Requirement
@@ -95,28 +97,30 @@ class PlanViewTest {
     @Test
     fun `requirements start open, review open while a blocker is unresolved, other sections folded when they hold anything`() {
         val today = LocalDate.of(2026, 11, 18)
-        val filled = structure.setConstraints("f", "No new deps").addDecision("f", "Use Gson", today).addBlocker("f", "Race", today)
+        val filled = structure.setConstraints("f", "No new deps").addDecision("f", "Use Gson", today).addQuestion("f", "SQLite?", today).addBlocker("f", "Race", today)
         val plan = filled.find("f")!!.plan!!
         val folding = Folding()
         assertEquals(true, folding.open(Section.REQUIREMENTS, plan))
+        assertEquals(true, folding.open(Section.QUESTIONS, plan))
         assertEquals(true, folding.open(Section.REVIEW, plan))
         assertEquals(false, folding.open(Section.CONSTRAINTS, plan))
         assertEquals(false, folding.open(Section.DECISIONS, plan))
         assertEquals(false, folding.open(Section.IDEAL, plan.copy(description = "Ideal")))
         assertEquals(true, folding.open(Section.IDEAL, plan))
-        val resolved = filled.editBlocker("f", "B1") { it.copy(resolved = true) }.find("f")!!.plan!!
+        val resolved = filled.editBlocker("f", "B1") { it.copy(resolved = true) }.editQuestion("f", "Q1") { it.copy(resolved = true) }.find("f")!!.plan!!
         assertEquals(false, folding.open(Section.REVIEW, resolved))
+        assertEquals(false, folding.open(Section.QUESTIONS, resolved))
         assertEquals(true, folding.toggle("constraints").open(Section.CONSTRAINTS, plan))
         val empty = structure.find("f")!!.plan!!
-        assertEquals(listOf(true, true, true, false), listOf(Section.CONSTRAINTS, Section.DECISIONS, Section.REQUIREMENTS, Section.REVIEW).map { folding.open(it, empty) })
+        assertEquals(listOf(true, false, true, true, false), listOf(Section.CONSTRAINTS, Section.QUESTIONS, Section.DECISIONS, Section.REQUIREMENTS, Section.REVIEW).map { folding.open(it, empty) })
     }
 
     @Test
     fun `fold all opens or folds every section too`() {
         val today = LocalDate.of(2026, 11, 18)
         val plan = structure.setConstraints("f", "c").addBlocker("f", "b", today).find("f")!!.plan!!.copy(description = "d")
-        assertEquals(List(5) { true }, Section.entries.map { Folding.all(true, plan).open(it, plan) })
-        assertEquals(List(5) { false }, Section.entries.map { Folding.all(false, plan).open(it, plan) })
+        assertEquals(List(Section.entries.size) { true }, Section.entries.map { Folding.all(true, plan).open(it, plan) })
+        assertEquals(List(Section.entries.size) { false }, Section.entries.map { Folding.all(false, plan).open(it, plan) })
     }
 
     @Test
@@ -154,9 +158,25 @@ class PlanViewTest {
     }
 
     @Test
-    fun `a requirement's glyph tells unproven, not done and proven apart, a blocker's resolved or not`() {
+    fun `a requirement's glyph tells unproven, not done and proven apart, a blocker's and question's resolved or not`() {
         assertEquals(listOf("○", "✗", "✓"), listOf(RequirementStatus.UNPROVEN, RequirementStatus.NOT_DONE, RequirementStatus.PROVEN).map { it.glyph })
         assertEquals(listOf("✗", "✓"), listOf(Blocker("B1", "a"), Blocker("B2", "b", resolved = true)).map { it.glyph })
+        assertEquals(listOf("?", "✓"), listOf(PlanQuestion("Q1", "2026-11-18", "a"), PlanQuestion("Q2", "2026-11-18", "b", resolved = true)).map { it.glyph })
+    }
+
+    @Test
+    fun `questions come open first then newest first, and summaries count open questions and active decisions`() {
+        val questions = listOf(
+            PlanQuestion("Q1", "2026-11-19", "done", resolved = true),
+            PlanQuestion("Q2", "2026-11-17", "older"),
+            PlanQuestion("Q3", "2026-11-18", "newer"),
+        )
+        assertEquals(listOf("Q3", "Q2", "Q1"), openFirst(questions).map { it.id })
+        assertEquals("questions: 2 open", questionsSummary(questions))
+        assertNull(questionsSummary(listOf(questions[0])))
+        assertNull(decisionsSummary(emptyList()))
+        assertEquals("2", decisionsSummary(listOf(Decision("D1", "2026-11-18", "a"), Decision("D2", "2026-11-18", "b"))))
+        assertEquals("1/2 active", decisionsSummary(listOf(Decision("D1", "2026-11-18", "a"), Decision("D2", "2026-11-18", "b", status = DecisionStatus.REVOKED))))
     }
 
     @Test

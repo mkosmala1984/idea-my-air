@@ -241,7 +241,7 @@ class FoldersMcpToolset : McpToolset {
     @McpTool
     @McpDescription(
         "Reads one plan (by plan path) or the plans of a directory (by dir) as JSON. At least one of plan or dir must be given. " +
-            "Use compact true for an overview without descriptions/decisions/evidence; filter with status (open, pending, in_progress, waiting, blocked, done, canceled), " +
+            "Use compact true for an overview without descriptions/questions/decisions/evidence; filter with status (open, pending, in_progress, waiting, blocked, done, canceled), " +
             "milestone (M<n>) or task (T<n>, returns that task alone with its description and sessions).",
     )
     suspend fun my_air_plan_get(
@@ -282,12 +282,14 @@ class FoldersMcpToolset : McpToolset {
             "{\"op\":\"update\",\"id\":\"T4\",\"title\":\"...\",\"description\":\"...\",\"status\":\"waiting\",\"next\":\"...\",\"dependsOn\":[...],\"refs\":[...]} (milestone takes title, description, status open|done), " +
             "{\"op\":\"move\",\"id\":\"T4\",\"milestone\":\"M2\",\"index\":0}, {\"op\":\"delete\",\"id\":\"T4\"}, " +
             "{\"op\":\"set_constraints\",\"constraints\":\"...\"}, " +
-            "{\"op\":\"add_decision\",\"text\":\"...\",\"session\":\"<id>\"}, " +
+            "{\"op\":\"add_question\",\"text\":\"...\",\"session\":\"<id>\"} (Q<n>, open question for the user), " +
+            "{\"op\":\"add_decision\",\"text\":\"...\",\"session\":\"<id>\"} (D<n>, status active), " +
             "{\"op\":\"add_requirement\",\"text\":\"...\",\"eval\":\"assert|code|questions|judge\",\"tasks\":[\"T2\"],\"index\":0}, " +
             "{\"op\":\"add_evidence\",\"id\":\"R1\",\"evidence\":\"test <Class> › <name>|commit <sha>|checked: ...|not done: ...\"}, " +
             "{\"op\":\"set_review\",\"status\":\"not_done|in_progress|done\",\"commit\":\"<sha>\"}, " +
             "{\"op\":\"add_blocker\",\"text\":\"...\"}. " +
-            "update/delete accept R<n>, D<n>, B<n> too. Returns a compact report (progress, created/updated/deleted ids) by default; pass full true for the whole plan.",
+            "update/delete accept R<n>, D<n> (text, status active|revoked), Q<n> (text, resolved), B<n> (text, resolved) too. " +
+            "Returns a compact report (progress, created/updated/deleted ids) by default; pass full true for the whole plan.",
     )
     suspend fun my_air_plan_apply(
         @McpDescription("The plan's folder path, as my_air_plan_get gives it.") plan: String,

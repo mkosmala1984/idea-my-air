@@ -155,7 +155,7 @@ class SessionFoldersTest {
         val folder = """{"id":"a","name":"a","folders":[],"items":[]}"""
         listOf(
             """{"folders":[]}""",
-            """{"version":7,"nextId":1,"folders":[],"unfiled":[]}""",
+            """{"version":8,"nextId":1,"folders":[],"unfiled":[]}""",
             """{"version":4,"nextId":1,"folders":[]}""",
             """{"version":1,"folders":[{"id":"a","name":"a","folders":[]}]}""",
             """{"version":1,"folders":[{"id":"a","name":"a","folders":[],"items":[{"type":"jira","id":"PW-1"}]}]}""",
@@ -296,6 +296,8 @@ class SessionFoldersTest {
         val again = two.deleteEntry("p", "R2").addRequirement("p", "c", EvalKind.ASSERT)
         assertEquals(listOf("R1", "R3"), again.plan("p").requirements.map { it.id })
         assertEquals(listOf("D1"), again.addDecision("p", "d", today).plan("p").decisions.map { it.id })
+        val q = again.addQuestion("p", "q1?", today).deleteEntry("p", "Q1").addQuestion("p", "q2?", today)
+        assertEquals(listOf("Q2"), q.plan("p").questions.map { it.id })
         assertEquals(listOf("R1"), again.addRequirement("q", "x", EvalKind.CODE).plan("q").requirements.map { it.id })
     }
 
@@ -379,5 +381,31 @@ class SessionFoldersTest {
         val text = """{"version":5,"nextId":2,"folders":[{"id":"p","name":"p","folders":[],"items":[],"dirs":[],"plan":{"milestones":[],"extra":1}}],"unfiled":[]}"""
         val e = assertThrows<IllegalArgumentException> { SessionFolders.parse(text) }
         assertTrue("extra" in e.message!!, e.message)
+    }
+
+    @Test
+    fun `a plan with questions or a revoked decision is written as version 7 and reads back equal`() {
+        val withQuestion = plans.addQuestion("p", "Use SQLite?", today, "s1").editQuestion("p", "Q1") { it.copy(resolved = true) }
+        val qJson = withQuestion.toJson()
+        assertEquals(withQuestion, SessionFolders.parse(qJson))
+        assertTrue("\"version\": 7" in qJson, qJson)
+        assertTrue(withQuestion.plan("p").usesVersion7)
+        assertFalse(withQuestion.plan("q").usesVersion7)
+        assertTrue("\"version\": 7" in withQuestion.toExternalJson())
+
+        val revoked = plans.addDecision("p", "Use XML", today).editDecision("p", "D1") { it.copy(status = DecisionStatus.REVOKED) }
+        val rJson = revoked.toJson()
+        assertEquals(revoked, SessionFolders.parse(rJson))
+        assertTrue("\"version\": 7" in rJson, rJson)
+        assertTrue("\"status\": \"revoked\"" in rJson, rJson)
+        assertEquals(revoked.plan("p"), PlanFilesStore.parsePlan(PlanFilesStore.serializePlan(revoked.plan("p"))))
+
+        val activeOnly = plans.addDecision("p", "Use Gson", today)
+        val aJson = activeOnly.toJson()
+        assertTrue("\"version\": 5" in aJson, aJson)
+        assertTrue("\"version\": 6" in activeOnly.toExternalJson())
+        assertFalse("\"status\": \"active\"" in aJson, aJson)
+        assertFalse("\"status\": \"active\"" in PlanFilesStore.serializePlan(activeOnly.plan("p")))
+        assertEquals(DecisionStatus.ACTIVE, SessionFolders.parse(aJson).plan("p").decisions.single().status)
     }
 }

@@ -87,8 +87,23 @@ data class Requirement(val id: String, val text: String, val eval: EvalKind, val
     }
 }
 
-/** A decision `D<n>` taken on [date] (ISO local date), in [session] when one is named. */
-data class Decision(val id: String, val date: String, val text: String, val session: String? = null)
+/** Whether a decision binds work in the plan (`active`) or no longer does (`revoked`). */
+enum class DecisionStatus {
+    @SerializedName("active") ACTIVE,
+    @SerializedName("revoked") REVOKED;
+
+    val label = name.lowercase()
+
+    companion object {
+        fun of(label: String) = requireNotNull(entries.firstOrNull { it.label == label }) { "unknown decision status '$label', expected one of ${entries.map { it.label }}" }
+    }
+}
+
+/** A binding decision `D<n>` taken on [date] (ISO local date), in [session] when one is named. */
+data class Decision(val id: String, val date: String, val text: String, val session: String? = null, val status: DecisionStatus = DecisionStatus.ACTIVE)
+
+/** An open question `Q<n>` for the user to decide, raised on [date] (ISO local date), in [session] when one is named. */
+data class PlanQuestion(val id: String, val date: String, val text: String, val session: String? = null, val resolved: Boolean = false)
 
 data class Blocker(val id: String, val text: String, val resolved: Boolean = false)
 
@@ -97,14 +112,14 @@ data class Review(val status: ReviewStatus, val commit: String?, val date: Strin
 
 /**
  * What makes a folder a plan folder, the folder's name being the plan's: its description and milestones in order, the
- * [constraints] work in it follows, its [decisions], [requirements] and [review]. [next] numbers the next requirement,
- * decision and blocker per prefix (`R`, `D`, `B`), so their ids are never reused within the plan.
+ * [constraints] work in it follows, its [decisions], [questions], [requirements] and [review]. [next] numbers the next
+ * requirement, decision, blocker and question per prefix (`R`, `D`, `B`, `Q`), so their ids are never reused within the plan.
  */
 data class Plan(
     val description: String? = null, val milestones: List<Milestone> = emptyList(),
     val constraints: String? = null, val decisions: List<Decision> = emptyList(),
     val requirements: List<Requirement> = emptyList(), val review: Review? = null,
-    val next: Map<String, Int> = emptyMap(),
+    val next: Map<String, Int> = emptyMap(), val questions: List<PlanQuestion> = emptyList(),
 ) {
     init {
         require(next.keys.all { it in ENTRY_PREFIXES } && next.values.all { it > 1 }) { "bad next $next" }
@@ -134,7 +149,7 @@ data class Plan(
             state[id] = 2
         }
         allTasks.forEach { if (it.id !in state) dfs(it.id, listOf(it.id)) }
-        val ids = requirements.map { it.id } + decisions.map { it.id } + review?.blockers.orEmpty().map { it.id }
+        val ids = requirements.map { it.id } + decisions.map { it.id } + review?.blockers.orEmpty().map { it.id } + questions.map { it.id }
         require(ids.toSet().size == ids.size) { "duplicate plan entry ids $ids" }
         ids.forEach { id -> require(id.drop(1).toIntOrNull()?.let { it in 1 until (next[id.take(1)] ?: 1) } == true) { "bad entry id '$id' with next $next" } }
         requirements.forEach { r ->
@@ -145,6 +160,7 @@ data class Plan(
             r.evidence.forEach(::requireEvidence)
         }
         decisions.forEach { require(it.id.startsWith('D') && it.text.isNotBlank() && it.session?.isBlank() != true) { "bad decision $it" }; LocalDate.parse(it.date) }
+        questions.forEach { require(it.id.startsWith('Q') && it.text.isNotBlank() && it.session?.isBlank() != true) { "bad question $it" }; LocalDate.parse(it.date) }
         review?.let { r ->
             LocalDate.parse(r.date)
             require(r.commit?.isBlank() != true) { "blank review commit" }
@@ -163,8 +179,8 @@ data class Plan(
         return byId[taskId]?.dependsOn.orEmpty().filter { dep -> byId[dep]?.status?.closed != true }
     }
 
-    /** Whether removing the plan loses nothing but its description: no milestone, constraints, decision, requirement or review. */
-    val removable get() = milestones.isEmpty() && constraints == null && decisions.isEmpty() && requirements.isEmpty() && review == null
+    /** Whether removing the plan loses nothing but its description: no milestone, constraints, decision, question, requirement or review. */
+    val removable get() = milestones.isEmpty() && constraints == null && decisions.isEmpty() && questions.isEmpty() && requirements.isEmpty() && review == null
 
     /** Whether the plan holds anything `structure.json` version 5 brought, so the file must be written as version 5+. */
     val usesVersion5 get() = constraints != null || decisions.isNotEmpty() || requirements.isNotEmpty() || review != null || next.isNotEmpty()
@@ -172,8 +188,11 @@ data class Plan(
     /** Whether the plan holds anything version 6 brought (`dependsOn` or `refs` on tasks). */
     val usesVersion6 get() = tasks().any { it.dependsOn.isNotEmpty() || it.refs.isNotEmpty() }
 
+    /** Whether the plan holds anything version 7 brought (questions or a non-active decision status). */
+    val usesVersion7 get() = questions.isNotEmpty() || decisions.any { it.status != DecisionStatus.ACTIVE } || "Q" in next
+
     companion object {
-        val ENTRY_PREFIXES = setOf("R", "D", "B")
+        val ENTRY_PREFIXES = setOf("R", "D", "B", "Q")
 
         /** A requirement or blocker is one sentence: its text holds no line break. */
         private fun requireOneLine(text: String, what: () -> String) = require('\n' !in text && '\r' !in text) { "${what()} text must be one line, got '$text'" }

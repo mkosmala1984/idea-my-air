@@ -157,6 +157,7 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
             cell(commentLabel(progress(tasks)))
             cell(ProgressLine(counts, PLAN_BAR))
             cell(commentLabel(openWork(counts)))
+            questionsSummary(view.plan.questions)?.let { cell(commentLabel(it)) }
             requirementsSummary(view.plan.requirements)?.let { cell(commentLabel(it)) }
             cell(commentLabel(reviewSummary(view.plan.review)))
         }
@@ -398,7 +399,7 @@ private val PlanEdit.itemId: String?
         is PlanEdit.Next -> taskId
         is PlanEdit.Description -> id
         is PlanEdit.NewTask -> milestoneId
-        PlanEdit.NewMilestone, PlanEdit.Constraints, PlanEdit.NewDecision, PlanEdit.NewRequirement, PlanEdit.NewBlocker -> null
+        PlanEdit.NewMilestone, PlanEdit.Constraints, PlanEdit.NewDecision, PlanEdit.NewQuestion, PlanEdit.NewRequirement, PlanEdit.NewBlocker -> null
     }
 
 /**

@@ -263,7 +263,8 @@ private fun SessionFolders.planMap(
         if (!compact) {
             plan.description?.let { put("description", it) }
             plan.constraints?.let { put("constraints", it) }
-            putNonEmpty("decisions", plan.decisions.map { linkedMapOf("id" to it.id, "date" to it.date, "text" to it.text, "session" to it.session) })
+            putNonEmpty("questions", plan.questions.map { linkedMapOf("id" to it.id, "date" to it.date, "text" to it.text, "session" to it.session, "resolved" to it.resolved) })
+            putNonEmpty("decisions", plan.decisions.map { linkedMapOf("id" to it.id, "date" to it.date, "text" to it.text, "session" to it.session, "status" to it.status.label) })
             putNonEmpty("requirements", plan.requirements.map { r ->
                 linkedMapOf<String, Any?>("id" to r.id, "text" to r.text, "eval" to r.eval.label, "status" to r.status.name.lowercase()).apply {
                     putNonEmpty("tasks", r.tasks)
@@ -271,6 +272,8 @@ private fun SessionFolders.planMap(
                 }
             })
         } else {
+            val openQuestions = plan.questions.count { !it.resolved }
+            if (openQuestions > 0) put("openQuestions", openQuestions)
             if (plan.decisions.isNotEmpty()) put("decisionsCount", plan.decisions.size)
             if (plan.requirements.isNotEmpty()) {
                 put("requirementsSummary", "${plan.requirements.count { it.status == RequirementStatus.PROVEN }}/${plan.requirements.size} proven")

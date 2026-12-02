@@ -84,10 +84,11 @@ class PlanFilesStore(
         private val GSON = GsonBuilder().setPrettyPrinting()
             .registerTypeAdapter(Plan::class.java, PlanSerializer)
             .registerTypeAdapter(PlanTask::class.java, PlanTaskSerializer)
+            .registerTypeAdapter(Decision::class.java, DecisionSerializer)
             .create()
 
         fun serializePlan(plan: Plan): String = GSON.toJson(plan, Plan::class.java)
 
-        fun parsePlan(text: String): Plan = SessionFolders.plan(JsonParser.parseString(text).asJsonObject, 6)
+        fun parsePlan(text: String): Plan = SessionFolders.plan(JsonParser.parseString(text).asJsonObject, 7)
     }
 }

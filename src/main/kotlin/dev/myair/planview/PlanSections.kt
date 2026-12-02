@@ -12,10 +12,13 @@ import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.myair.editor.NEEDS_INPUT_AMBER
 import dev.myair.folders.Blocker
 import dev.myair.folders.Decision
+import dev.myair.folders.DecisionStatus
 import dev.myair.folders.EvalKind
 import dev.myair.folders.Plan
+import dev.myair.folders.PlanQuestion
 import dev.myair.folders.Requirement
 import dev.myair.folders.RequirementStatus
 import dev.myair.folders.ReviewStatus
@@ -46,6 +49,7 @@ private val Section.title
     get() = when (this) {
         Section.IDEAL -> "Ideal state"
         Section.CONSTRAINTS -> "Constraints"
+        Section.QUESTIONS -> "Questions"
         Section.DECISIONS -> "Decisions"
         Section.REQUIREMENTS -> "Requirements"
         Section.REVIEW -> "Code review"
@@ -53,7 +57,11 @@ private val Section.title
 
 private fun summary(section: Section, plan: Plan): List<String> = when (section) {
     Section.IDEAL, Section.CONSTRAINTS -> emptyList()
-    Section.DECISIONS -> listOfNotNull(plan.decisions.size.takeIf { it > 0 }?.toString())
+    Section.QUESTIONS -> listOfNotNull(
+        plan.questions.count { !it.resolved }.takeIf { it > 0 }?.let { "$it open" }
+            ?: plan.questions.size.takeIf { it > 0 }?.toString(),
+    )
+    Section.DECISIONS -> listOfNotNull(decisionsSummary(plan.decisions))
     Section.REQUIREMENTS -> listOfNotNull(requirementsSummary(plan.requirements))
     Section.REVIEW -> listOf(reviewSummary(plan.review))
 }
@@ -61,6 +69,7 @@ private fun summary(section: Section, plan: Plan): List<String> = when (section)
 private fun PlanPanel.sectionMenu(section: Section, plan: Plan) = when (section) {
     Section.IDEAL -> more(action("Edit Ideal State") { openEdit(PlanEdit.Description(null)) })
     Section.CONSTRAINTS -> more(action("Edit Constraints") { openEdit(PlanEdit.Constraints) })
+    Section.QUESTIONS -> more(action("Add Question") { openEdit(PlanEdit.NewQuestion) })
     Section.DECISIONS -> more(action("Add Decision") { openEdit(PlanEdit.NewDecision) })
     Section.REQUIREMENTS -> more(action("Add Requirement") { openEdit(PlanEdit.NewRequirement) })
     Section.REVIEW -> more(
@@ -74,6 +83,7 @@ private fun PlanPanel.sectionMenu(section: Section, plan: Plan) = when (section)
 private fun PlanPanel.body(section: Section, plan: Plan): List<JComponent> = when (section) {
     Section.IDEAL -> listOf(sectionText(PlanEdit.Description(null), plan.description, "+ Add ideal state"))
     Section.CONSTRAINTS -> listOf(sectionText(PlanEdit.Constraints, plan.constraints, "+ Add constraints"))
+    Section.QUESTIONS -> openFirst(plan.questions).map(::questionRow) + addLine(PlanEdit.NewQuestion, "+ Add question")
     Section.DECISIONS -> newestFirst(plan.decisions).map(::decisionRow) + addLine(PlanEdit.NewDecision, "+ Add decision")
     Section.REQUIREMENTS -> plan.requirements.flatMap(::requirementRows) + addLine(PlanEdit.NewRequirement, "+ Add requirement")
     Section.REVIEW -> listOf(reviewLine(plan)) + plan.review?.blockers.orEmpty().map(::blockerRow) + addLine(PlanEdit.NewBlocker, "+ Add blocker")
@@ -102,13 +112,39 @@ private fun PlanPanel.itemRow(lead: List<JComponent>, body: JComponent, trail: L
         add(side(trail), BorderLayout.EAST)
     }
 
+private fun PlanPanel.questionRow(q: PlanQuestion): JComponent {
+    val edit = PlanEdit.Title(q.id)
+    return itemRow(
+        listOf(glyph(q.glyph, if (q.resolved) SUCCESS else NEEDS_INPUT_AMBER), commentLabel(q.date), commentLabel(q.id)),
+        card { markdown(edit, q.text, null) },
+        listOf(buttons(more(
+            action(if (q.resolved) "Reopen" else "Resolve") { change { it.editQuestion(folderId, q.id) { x -> x.copy(resolved = !q.resolved) } } },
+            action("Edit") { openEdit(edit) },
+            action("Delete") { change { it.deleteEntry(folderId, q.id) } },
+        ))),
+        top = true,
+    )
+}
+
 private fun PlanPanel.decisionRow(d: Decision): JComponent {
     val edit = PlanEdit.Title(d.id)
     val body = card { markdown(edit, d.text, null) }
-    return itemRow(listOf(commentLabel(d.date), commentLabel(d.id)), body, listOf(buttons(more(
-        action("Edit") { openEdit(edit) },
-        action("Delete") { change { it.deleteEntry(folderId, d.id) } },
-    ))), top = true)
+    val active = d.status == DecisionStatus.ACTIVE
+    return itemRow(
+        listOf(commentLabel(d.date), commentLabel(d.id)),
+        body,
+        listOfNotNull(
+            d.status.takeIf { !active }?.let { Chip(it.label) },
+            buttons(more(
+                action(if (active) "Revoke" else "Reactivate") {
+                    change { it.editDecision(folderId, d.id) { x -> x.copy(status = if (active) DecisionStatus.REVOKED else DecisionStatus.ACTIVE) } }
+                },
+                action("Edit") { openEdit(edit) },
+                action("Delete") { change { it.deleteEntry(folderId, d.id) } },
+            )),
+        ),
+        top = true,
+    )
 }
 
 /** A requirement's text, then its evidence, dim and read-only. */
