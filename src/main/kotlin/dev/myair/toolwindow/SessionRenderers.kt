@@ -224,10 +224,11 @@ class SessionRenderer(
                 if (item.running > 0 && liveOf(item.session) != null) append("  ${item.running} running", SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
             }
             is AgentRow -> {
-                val running = item.task.end == null && liveOf(item.session) != null
-                icon = d.grow(AllIcons.Actions.Execute)
+                val live = liveOf(item.session) != null
+                val running = item.task.end == null && live
+                icon = d.grow(dev.myair.editor.backgroundTaskIcon(item.task, live))
                 append(item.task.description, if (running) SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES else SimpleTextAttributes.REGULAR_ATTRIBUTES)
-                append("  ${backgroundState(item.task, liveOf(item.session) != null, ZoneId.systemDefault())}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                append("  ${backgroundState(item.task, live, ZoneId.systemDefault())}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                 toolTipText = item.task.command?.let { "<html>${StringUtil.escapeXmlEntities(it.take(1000)).replace("\n", "<br>")}</html>" }
             }
             is FilesGroup -> {

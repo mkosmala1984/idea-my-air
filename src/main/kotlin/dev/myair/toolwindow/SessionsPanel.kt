@@ -733,7 +733,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         when {
             session != null -> ClaudeSessionOpener.open(project, session)
             item is ChangedFile -> openFile(project, item.path)
-            item is AgentRow -> item.task.output?.let { openFile(project, it) }
+            item is AgentRow -> dev.myair.editor.BackgroundTaskOpener.open(project, item.session, item.task)
             else -> toggle(path)
         }
         return true

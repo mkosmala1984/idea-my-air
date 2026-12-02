@@ -11,8 +11,17 @@ import com.intellij.ide.DataManager
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.util.Disposer
+import dev.myair.claude.BackgroundLiveTelemetry
+import dev.myair.editor.BackgroundTaskOpener
+import dev.myair.editor.backgroundTaskIcon
 import dev.myair.editor.SessionPaneHost
 import dev.myair.editor.ClaudeSessionOpener
+import java.awt.datatransfer.StringSelection
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import javax.swing.Timer
 import dev.myair.editor.sessionIcon
 import dev.myair.editor.CONTINUE_SESSION_ICON
 import dev.myair.editor.NEW_SESSION_HERE_ICON
@@ -131,6 +140,25 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
     private val skills = HashMap<Pair<Path, String>, Result<SkillFiles?>?>()
     /** The folders opened in each skill's tree. */
     private val skillFolders = HashMap<Pair<Path, String>, MutableSet<Path>>()
+    /** Background tasks expanded inline in the Background card, by task id. */
+    private val expandedTasks = HashSet<String>()
+    /** Live telemetry read off the EDT for running and inline-expanded background tasks, by task id. */
+    private val bgTelemetry = HashMap<String, BackgroundLiveTelemetry?>()
+    private var telemetryTick = 0
+    private val telemetryReads = LatestRead.onPool<Triple<String, List<BackgroundTask>, Int>, Map<String, BackgroundLiveTelemetry?>>(
+        AppExecutorUtil.createBoundedApplicationPoolExecutor("Session context telemetry", 1),
+        { ModalityState.any() },
+        { (_, tasks, _) -> tasks.associate { it.id to BackgroundLiveTelemetry.read(it) } },
+    ) { (sid, _, _), read ->
+        if (sid != shownId) return@onPool
+        bgTelemetry.clear()
+        bgTelemetry.putAll(read.getOrThrow())
+        render()
+    }
+    private val telemetryTimer = Timer(TELEMETRY_POLL_MS) {
+        telemetryTick++
+        requestTelemetry()
+    }.apply { isRepeats = true }
     /** What the pane was last built from, by [render]. */
     private var rendered: Any? = null
 
@@ -139,8 +167,13 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         active.subscribe(parent, ::update)
         service.subscribe(parent, ::update)
         PaneFont.subscribe(parent) { render(force = true) }
+        Disposer.register(parent) { telemetryTimer.stop() }
         // A hidden pane reads nothing; it catches up when shown.
-        addHierarchyListener { if (it.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L && isShowing) update() }
+        addHierarchyListener {
+            if (it.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L) {
+                if (isShowing) update() else telemetryTimer.stop()
+            }
+        }
         update()
     }
 
@@ -158,15 +191,34 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         if (id != shownId) {
             git = null
             gitReads.forget()
+            telemetryReads.forget()
+            telemetryTimer.stop()
             fullLists.clear()
             changeFolders.clear()
             commitFiles.clear()
+            expandedTasks.clear()
+            bgTelemetry.clear()
         }
         shownId = id
         render()
         val session = service.sessions.firstOrNull { it.id == id } ?: return
         val key = Triple(session, service.live[session.id], active.baseGeneration)
         if (isShowing && key != gitReads.asked && session.workDir.exists()) gitReads.request(key)
+        requestTelemetry()
+    }
+
+    private fun requestTelemetry() {
+        val id = shownId ?: return
+        val session = service.sessions.firstOrNull { it.id == id } ?: return
+        val live = session.id in service.live
+        val hasRunning = live && session.background.any { it.end == null }
+        if (isShowing && hasRunning && !telemetryTimer.isRunning) telemetryTimer.start()
+        else if ((!isShowing || !hasRunning) && telemetryTimer.isRunning) telemetryTimer.stop()
+        if (!isShowing) return
+        val interesting = session.background.filter { (live && it.end == null) || it.id in expandedTasks }
+        if (interesting.isEmpty()) return
+        val req = Triple(session.id, interesting, telemetryTick)
+        if (req != telemetryReads.asked) telemetryReads.request(req)
     }
 
     /**
@@ -181,13 +233,16 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         val planShown = plan?.let {
             listOf(it.folderId, it.path, it.milestone, it.task, it.others.map { o -> listOf(o.id, o.title, service.live[o.id]?.status, o.id in service.unread) })
         }
-        val shown = listOf(id, context, planShown, fullLists.toSet(), skills.toMap(), commitFiles.toMap(), pinnedSkills(), changesAsTree(), changesFilter())
+        val shown = listOf(
+            id, context, planShown, fullLists.toSet(), skills.toMap(), commitFiles.toMap(),
+            pinnedSkills(), changesAsTree(), changesFilter(), backgroundFilter(), expandedTasks.toSet(), bgTelemetry.toMap(),
+        )
         if (!force && shown == rendered) return
         rendered = shown
         val content = when {
             id == null -> panel { row { comment("No session tab selected") } }
-            context == null -> panel { row { comment("Starting...") } }
-            else -> content(context, plan)
+            context == null || session == null -> panel { row { comment("Starting...") } }
+            else -> content(session, context, plan)
         }
         PaneFont.growAll(content)
         removeAll()
@@ -202,7 +257,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
     }
 
     /** One card per section, the session itself first, as artboard I of the panel's design lays them out. */
-    private fun content(context: SessionContext, plan: PlanContext?) = JPanel(VerticalLayout(JBUI.scale(CARD_GAP))).apply {
+    private fun content(session: ClaudeSession, context: SessionContext, plan: PlanContext?) = JPanel(VerticalLayout(JBUI.scale(CARD_GAP))).apply {
         isOpaque = false
         add(ContextCard(header(context)))
         card("Environment") {
@@ -360,33 +415,118 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                 }
             }
         }
-        if (context.background.isNotEmpty()) card("Background") {
-            paged("Background", context.background) { task, _ ->
-                val kindIcon = BACKGROUND_ICONS.getValue(task.kind)
-                row {
-                    icon(kindIcon)
-                    val output = task.output
-                    if (output == null) label(task.description).shrinkable()
-                    else link(task.description) { openFile(project, output) }.applyToComponent { toolTipText = output.toString() }.shrinkable()
-                    comment(backgroundState(task, context.live, ZoneId.systemDefault())).applyToComponent { toolTipText = task.end?.summary }
+        if (context.background.isNotEmpty()) card(backgroundCardTitle(context.background, context.live), key = "Background") {
+            val filter = backgroundFilter()
+            val filterChips = BackgroundFilter.entries.mapNotNull { choice ->
+                val count = context.background.count { choice.shows(it, context.live) }
+                if (choice != BackgroundFilter.ALL && choice != filter && count == 0) return@mapNotNull null
+                val text = "${choice.label} $count"
+                if (choice == filter) JBLabel(text).apply { font = font.deriveFont(Font.BOLD) }
+                else ActionLink(text) {
+                    PropertiesComponent.getInstance().setValue(BACKGROUND_FILTER, choice.name)
+                    render()
                 }
-                // What it runs, under its description: a workflow's script file, else the command or prompt on one line.
-                row {
-                    icon(EmptyIcon.create(kindIcon))
-                    val script = task.script
-                    if (script != null) link(script.name) { openFile(project, script) }.applyToComponent { toolTipText = script.toString() }.shrinkable()
-                    else {
-                        val command = checkNotNull(task.command) { "${task.kind} task ${task.id} without a command" }
-                        // Grey as a comment, but a click shows it whole, to select and copy.
-                        cell(commentLabel(command.trim().replace(WHITESPACE, " ")).apply {
-                            toolTipText = "Show the whole ${if (task.kind == BackgroundTask.Kind.AGENT) "prompt" else "command"}"
+            }
+            if (filterChips.size > 1) {
+                row { cell(WrapLine(filterChips)).align(AlignX.FILL) }
+            }
+            val filtered = context.background.filter { filter.shows(it, context.live) }
+            if (filtered.isEmpty()) {
+                row { comment("No ${filter.label.lowercase()} background tasks") }
+            } else {
+                val now = Instant.now()
+                paged("Background", filtered) { task, _ ->
+                    val expanded = task.id in expandedTasks
+                    val statusIcon = backgroundTaskIcon(task, context.live)
+                    val telemetry = bgTelemetry[task.id]
+                    row {
+                        cell(JBLabel(if (expanded) AllIcons.General.ArrowDown else AllIcons.General.ArrowRight).apply {
                             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                            toolTipText = if (expanded) "Collapse preview" else "Expand preview"
                             addMouseListener(object : MouseAdapter() {
                                 override fun mouseClicked(e: MouseEvent) {
-                                    CommandDialog(project, task.description, command).show()
+                                    if (!expandedTasks.add(task.id)) expandedTasks.remove(task.id)
+                                    else requestTelemetry()
+                                    render()
                                 }
                             })
-                        }).shrinkable()
+                        })
+                        icon(statusIcon)
+                        link(task.description) { BackgroundTaskOpener.open(project, session, task) }
+                            .applyToComponent { toolTipText = task.output?.toString() ?: "Open background task viewer" }
+                            .shrinkable()
+                        val state = backgroundState(task, context.live, ZoneId.systemDefault())
+                        val liveStats = backgroundLiveStats(task, context.live, telemetry, now)
+                        val combinedState = if (liveStats != null) "$state · $liveStats" else state
+                        comment(combinedState).applyToComponent { toolTipText = task.end?.summary }
+                        cell(InplaceButton("Task actions", AllIcons.Actions.More) {
+                            showBackgroundTaskMenu(session, task, (it.source as MouseEvent).component as JComponent)
+                        })
+                    }
+                    // Second line: live activity while running, final result/summary once ended, or script/prompt.
+                    row {
+                        icon(EmptyIcon.create(statusIcon))
+                        val script = task.script
+                        val subtitle = backgroundSubtitle(task, context.live, telemetry)
+                        if (script != null && subtitle == null) {
+                            link(script.name) { openFile(project, script) }.applyToComponent { toolTipText = script.toString() }.shrinkable()
+                        } else if (subtitle != null) {
+                            cell(commentLabel(subtitle).apply {
+                                toolTipText = if (task.end == null && context.live) "Open live viewer" else "Open viewer (or use menu for full prompt)"
+                                cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                                addMouseListener(object : MouseAdapter() {
+                                    override fun mouseClicked(e: MouseEvent) {
+                                        BackgroundTaskOpener.open(project, session, task)
+                                    }
+                                })
+                            }).shrinkable()
+                        }
+                    }
+                    if (expanded) indent {
+                        if (task.kind == BackgroundTask.Kind.MONITOR) {
+                            val recent = task.eventLog.takeLast(5)
+                            if (recent.isEmpty()) row { comment("No events yet") }
+                            else for (ev in recent) {
+                                val clock = MONITOR_CLOCK.format(ev.time.atZone(ZoneId.systemDefault()))
+                                row { comment("$clock  ${ev.text}").shrinkable() }
+                            }
+                        } else {
+                            task.end?.result?.let { res ->
+                                val snippet = res.lineSequence().map(String::trim).filter(String::isNotEmpty).take(3).joinToString("  ")
+                                if (snippet.isNotEmpty()) row { text(snippet.take(260), MAX_LINE_LENGTH_WORD_WRAP) }
+                            }
+                            val steps = telemetry?.recentSteps.orEmpty()
+                            if (steps.isEmpty() && task.end?.result == null) {
+                                row { comment(if (task.output == null) "No output file recorded" else "Reading output…") }
+                            } else {
+                                for (step in steps) row { comment(step).shrinkable() }
+                            }
+                            val touched = telemetry?.touchedFiles.orEmpty()
+                            if (touched.isNotEmpty()) {
+                                row {
+                                    val fileLinks = touched.take(6).map<Path, JComponent> { path ->
+                                        ActionLink(fileLabel(path, context.cwd)) { openFile(project, path) }.apply { toolTipText = path.toString() }
+                                    }
+                                    cell(WrapLine(listOf(commentLabel("Files:")) + fileLinks)).align(AlignX.FILL)
+                                }
+                            }
+                        }
+                        row {
+                            val quickLinks = buildList<JComponent> {
+                                add(ActionLink("Open Viewer") { BackgroundTaskOpener.open(project, session, task) })
+                                if (activeSessionPane(session.id) != null) {
+                                    add(ActionLink("Beside Terminal") { activeSessionPane(session.id)?.showBackgroundTask(session, task) })
+                                }
+                                task.command?.let { cmd ->
+                                    add(ActionLink(if (task.kind == BackgroundTask.Kind.AGENT) "Prompt" else "Command") {
+                                        CommandDialog(project, task.description, cmd).show()
+                                    })
+                                }
+                                task.script?.let { sc -> add(ActionLink("Script") { openFile(project, sc) }) }
+                                task.output?.let { out -> add(ActionLink("Raw file") { openFile(project, out) }) }
+                            }
+                            cell(WrapLine(quickLinks)).align(AlignX.FILL)
+                        }
                     }
                 }
             }
@@ -650,8 +790,38 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
     }.apply { isOpaque = false }
 
     /** A card holding a section that stays collapsed or expanded across renders. */
-    private fun JPanel.card(title: String, init: Panel.() -> Unit) {
-        add(ContextCard(panel { section(title, init = init) }.apply { isOpaque = false }))
+    private fun JPanel.card(title: String, key: String = title, init: Panel.() -> Unit) {
+        add(ContextCard(panel { section(title, key = key, init = init) }.apply { isOpaque = false }))
+    }
+
+    /** Returns the [dev.myair.editor.SessionPane] of the open tab showing [sessionId], if any. */
+    private fun activeSessionPane(sessionId: String): dev.myair.editor.SessionPane? {
+        val manager = FileEditorManager.getInstance(project)
+        val selected = (manager.selectedEditor as? SessionPaneHost)?.pane
+        if (selected != null && selected.file.sessionId == sessionId) return selected
+        return manager.allEditors.filterIsInstance<SessionPaneHost>().mapNotNull { it.pane }.firstOrNull { it.file.sessionId == sessionId }
+    }
+
+    /** Shows the actions menu for a background task under [anchor]. */
+    private fun showBackgroundTaskMenu(session: ClaudeSession, task: BackgroundTask, anchor: JComponent) {
+        val pane = activeSessionPane(session.id)
+        val promptLabel = if (task.kind == BackgroundTask.Kind.AGENT) "Prompt" else "Command"
+        val group = DefaultActionGroup(listOfNotNull(
+            DumbAwareAction.create("Open Viewer") { BackgroundTaskOpener.open(project, session, task) },
+            pane?.let { targetPane -> DumbAwareAction.create("Show Beside Terminal") { targetPane.showBackgroundTask(session, task) } },
+            task.output?.let { out -> DumbAwareAction.create("Open Raw Output File") { openFile(project, out) } },
+            task.script?.let { sc -> DumbAwareAction.create("Open Workflow Script") { openFile(project, sc) } },
+            task.command?.let { cmd -> DumbAwareAction.create("Show Full $promptLabel") { CommandDialog(project, task.description, cmd).show() } },
+            task.command?.let { cmd ->
+                DumbAwareAction.create("Copy $promptLabel") { CopyPasteManager.getInstance().setContents(StringSelection(cmd)) }
+            },
+            task.end?.result?.let { res ->
+                DumbAwareAction.create("Copy Result") { CopyPasteManager.getInstance().setContents(StringSelection(res)) }
+            },
+        ))
+        JBPopupFactory.getInstance()
+            .createActionGroupPopup(null, group, DataManager.getInstance().getDataContext(anchor), JBPopupFactory.ActionSelectionAid.MNEMONICS, true)
+            .showUnderneathOf(anchor)
     }
 
     /**
@@ -725,17 +895,18 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         /** Which changes Changes vs base shows ([ChangesFilter]'s name), in every session's pane. */
         private const val CHANGES_FILTER = "dev.myair.context.changesFilter"
         private fun changesFilter() = ChangesFilter.valueOf(PropertiesComponent.getInstance().getValue(CHANGES_FILTER, ChangesFilter.ALL.name))
+        /** Which background tasks the Background card shows ([BackgroundFilter]'s name). */
+        private const val BACKGROUND_FILTER = "dev.myair.context.backgroundFilter"
+        private fun backgroundFilter() = runCatching {
+            BackgroundFilter.valueOf(PropertiesComponent.getInstance().getValue(BACKGROUND_FILTER, BackgroundFilter.ALL.name))
+        }.getOrDefault(BackgroundFilter.ALL)
+        private const val TELEMETRY_POLL_MS = 3000
+        private val MONITOR_CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss")
         private fun sectionStates(): List<String> = PropertiesComponent.getInstance().getList(SECTIONS).orEmpty()
         private fun setSectionStates(states: List<String>) = PropertiesComponent.getInstance().setList(SECTIONS, states)
         private const val FILES_SHOWN = 5
         private const val CARD_GAP = 4
         private val KIND_LETTERS = mapOf(Kind.ADDED to "A", Kind.MODIFIED to "M", Kind.DELETED to "D", Kind.UNTRACKED to "U")
-        private val WHITESPACE = Regex("\\s+")
-
-        private val BACKGROUND_ICONS = mapOf(
-            BackgroundTask.Kind.SHELL to AllIcons.Nodes.Console, BackgroundTask.Kind.MONITOR to AllIcons.Actions.Show,
-            BackgroundTask.Kind.AGENT to AllIcons.Actions.Execute, BackgroundTask.Kind.WORKFLOW to AllIcons.Actions.RunAll,
-        )
     }
 }
 

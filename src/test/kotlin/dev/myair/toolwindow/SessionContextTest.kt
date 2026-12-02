@@ -225,4 +225,37 @@ class SessionContextTest {
         assertEquals(first, second)
         assertEquals("2m", older.age)
     }
+
+    @Test
+    fun `background filters, titles, visual states and live subtitles reflect task state`() {
+        val runningAgent = task("a1").copy(kind = BackgroundTask.Kind.AGENT, command = "Do work")
+        val doneAgent = task("a2", BackgroundTask.Status.COMPLETED, summary = "Agent finished")
+            .copy(
+                kind = BackgroundTask.Kind.AGENT,
+                command = "Do work",
+                end = BackgroundTask.End(Instant.parse("2026-10-24T10:05:00Z"), BackgroundTask.Status.COMPLETED, "Agent finished", result = "All tests green.\nDetails..."),
+            )
+        val failedShell = task("s1", BackgroundTask.Status.FAILED, summary = "failed with exit code 1")
+        val tasks = listOf(runningAgent, doneAgent, failedShell)
+
+        assertEquals("Background (1 running · 3)", backgroundCardTitle(tasks, live = true))
+        assertEquals("Background (3)", backgroundCardTitle(tasks, live = false))
+
+        assertEquals(listOf("a1"), tasks.filter { BackgroundFilter.RUNNING.shows(it, live = true) }.map { it.id })
+        assertEquals(listOf("a1", "a2"), tasks.filter { BackgroundFilter.AGENTS.shows(it, live = true) }.map { it.id })
+        assertEquals(listOf("s1"), tasks.filter { BackgroundFilter.SHELL.shows(it, live = true) }.map { it.id })
+        assertEquals(listOf("s1"), tasks.filter { BackgroundFilter.FAILED.shows(it, live = true) }.map { it.id })
+
+        assertEquals(BackgroundTaskVisualState.RUNNING, backgroundVisualState(runningAgent, live = true))
+        assertEquals(BackgroundTaskVisualState.STOPPED, backgroundVisualState(runningAgent, live = false))
+        assertEquals(BackgroundTaskVisualState.COMPLETED, backgroundVisualState(doneAgent, live = true))
+        assertEquals(BackgroundTaskVisualState.FAILED, backgroundVisualState(failedShell, live = true))
+
+        val now = Instant.parse("2026-10-24T10:06:00Z")
+        val telemetry = dev.myair.claude.BackgroundLiveTelemetry("Running Bash: ./gradlew test", 14, 42_000L, now.minusSeconds(12), emptyList(), emptyList())
+        assertEquals("Running Bash: ./gradlew test", backgroundSubtitle(runningAgent, live = true, telemetry))
+        assertEquals("All tests green.", backgroundSubtitle(doneAgent, live = true, null))
+        assertEquals("14 tools · 42k tokens · active 12 s ago", backgroundLiveStats(runningAgent, live = true, telemetry, now))
+        assertEquals(null, backgroundLiveStats(doneAgent, live = true, telemetry, now))
+    }
 }

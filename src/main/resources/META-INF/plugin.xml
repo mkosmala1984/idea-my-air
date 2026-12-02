@@ -27,6 +27,10 @@
     <fileEditorProvider implementation="dev.myair.editor.ClaudeSessionEditorProvider"/>
     <virtualFileSystem key="myair-session" implementationClass="dev.myair.editor.ClaudeSessionFileSystem"/>
     <fileIconProvider order="first" implementation="dev.myair.editor.ClaudeSessionFileIconProvider"/>
+    <virtualFileSystem key="myair-bg-task" implementationClass="dev.myair.editor.BackgroundTaskFileSystem"/>
+    <fileEditorProvider implementation="dev.myair.editor.BackgroundTaskEditorProvider"/>
+    <fileIconProvider order="first" implementation="dev.myair.editor.BackgroundTaskFileIconProvider"/>
+    <editorTabTitleProvider implementation="dev.myair.editor.BackgroundTaskTabTitleProvider"/>
     <virtualFileSystem key="myair-plan" implementationClass="dev.myair.planview.PlanFileSystem"/>
     <fileEditorProvider implementation="dev.myair.planview.PlanEditorProvider"/>
     <fileIconProvider order="first" implementation="dev.myair.planview.PlanFileIconProvider"/>
