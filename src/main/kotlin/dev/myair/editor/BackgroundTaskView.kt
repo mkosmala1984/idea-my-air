@@ -71,6 +71,7 @@ import javax.swing.JTextPane
 import javax.swing.ScrollPaneConstants
 import javax.swing.Timer
 import javax.swing.event.DocumentEvent
+import javax.swing.text.DefaultCaret
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 import kotlin.io.path.exists
@@ -141,13 +142,15 @@ class BackgroundTaskView(
     ) { _, result ->
         when (val data = result.getOrNull()) {
             is ReadResult.Agent -> {
+                val grew = data.transcript.offset > lastTranscript.offset
                 lastTranscript = data.transcript
-                renderView(scrollIfFollowing = true)
+                renderView(scrollIfFollowing = grew)
             }
             is ReadResult.TextLog -> {
+                val grew = data.size > lastRawSize
                 lastRawLog = data.text
                 lastRawSize = data.size
-                renderView(scrollIfFollowing = true)
+                renderView(scrollIfFollowing = grew)
             }
             else -> renderView(scrollIfFollowing = false)
         }
@@ -474,6 +477,9 @@ class BackgroundTaskView(
         private var promptExpanded = false
         private var resultExpanded = true
         private var renderedKey: Any? = null
+        private val toolHolders = HashMap<String, JPanel>()
+        private var promptHolder: JPanel? = null
+        private var resultHolder: JPanel? = null
 
         init {
             border = JBUI.Borders.empty(10, 12)
@@ -509,17 +515,25 @@ class BackgroundTaskView(
 
         override fun render(force: Boolean) {
             val t = task
-            val key = listOf(t, transcript.offset, transcript.entries.size, filter, thinking, defaultExpandTools, expandedTools.toSet(), promptExpanded, resultExpanded)
+            // Note: per-card expand toggles swap only their own holder in-place so the scroll position never jumps.
+            val key = listOf(t, transcript.offset, transcript.entries.size, filter, thinking, defaultExpandTools)
             if (!force && key == renderedKey) return
             renderedKey = key
 
+            toolHolders.clear()
+            promptHolder = null
+            resultHolder = null
             val content = JPanel(VerticalLayout(JBUI.scale(CARD_GAP))).apply {
                 isOpaque = false
                 if (t == null) {
                     add(commentLabel("Task not found."))
                 } else {
-                    t.command?.let { cmd -> add(holder(collapsibleTextCard("Prompt", cmd, promptExpanded) { promptExpanded = !promptExpanded; render(force = true) })) }
-                    effectiveResult(t, transcript)?.let { res -> add(holder(resultCard(res))) }
+                    t.command?.let { cmd ->
+                        add(holder(promptCard(cmd)).also { promptHolder = it })
+                    }
+                    effectiveResult(t, transcript)?.let { res ->
+                        add(holder(resultCard(res)).also { resultHolder = it })
+                    }
                     if (transcript.touchedFiles.isNotEmpty()) {
                         add(holder(touchedFilesCard(session?.cwd, transcript.touchedFiles)))
                     }
@@ -537,6 +551,25 @@ class BackgroundTaskView(
             repaint()
         }
 
+        private fun swapInHolder(h: JPanel?, card: JComponent) {
+            if (h == null) return
+            val viewport = timelineScroll.viewport
+            val savedPos = viewport.viewPosition
+            PaneFont.growAll(card)
+            h.removeAll()
+            h.add(card)
+            h.revalidate()
+            h.repaint()
+            ApplicationManager.getApplication()?.invokeLater {
+                viewport.viewPosition = savedPos
+            }
+        }
+
+        private fun promptCard(cmd: String): JComponent = collapsibleTextCard("Prompt", cmd, promptExpanded) {
+            promptExpanded = !promptExpanded
+            swapInHolder(promptHolder, promptCard(cmd))
+        }
+
         private fun cardBox() = Rounded(CARD, JBUI.scale(CARD_ARC), squareTop = false)
 
         private fun markdownBlock(md: String): JComponent = panel {
@@ -548,6 +581,10 @@ class BackgroundTaskView(
             isOpaque = false
             lineWrap = true
             wrapStyleWord = true
+            columns = 1
+            minimumSize = Dimension(0, 0)
+            (caret as? DefaultCaret)?.updatePolicy = DefaultCaret.NEVER_UPDATE
+            caretPosition = 0
             font = JBFont.label()
             if (muted) foreground = JBColor.GRAY
         }
@@ -590,7 +627,9 @@ class BackgroundTaskView(
                 return
             }
             for (entry in items) {
-                container.add(holder(entryCard(entry)))
+                val h = holder(entryCard(entry))
+                if (entry is AgentEntry.ToolCall) toolHolders[entry.id] = h
+                container.add(h)
             }
         }
 
@@ -619,7 +658,7 @@ class BackgroundTaskView(
         }
 
         private fun toolCard(call: AgentEntry.ToolCall): JComponent {
-            val isExpanded = defaultExpandTools || call.id in expandedTools
+            val isExpanded = call.id in expandedTools
             val statusIcon = when {
                 call.result == null -> AllIcons.Actions.Execute
                 call.isError -> AllIcons.RunConfigurations.TestError
@@ -653,7 +692,7 @@ class BackgroundTaskView(
                 border = JBUI.Borders.empty(6, 10)
                 add(head(chevron(isExpanded), titlePanel, trail, label = null) {
                     if (!expandedTools.add(call.id)) expandedTools.remove(call.id)
-                    render(force = true)
+                    swapInHolder(toolHolders[call.id], toolCard(call))
                 })
                 if (body != null) add(body)
             }
@@ -701,7 +740,7 @@ class BackgroundTaskView(
                 border = JBUI.Borders.empty(8, 10)
                 add(head(chevron(resultExpanded), headerTitle, listOf(copy), label = null) {
                     resultExpanded = !resultExpanded
-                    render(force = true)
+                    swapInHolder(resultHolder, resultCard(result))
                 })
                 if (resultExpanded) add(markdownBlock(result).apply { border = JBUI.Borders.empty(2, 18, 2, 4) })
             }
@@ -725,6 +764,10 @@ class BackgroundTaskView(
             isOpaque = false
             lineWrap = true
             wrapStyleWord = true
+            columns = 1
+            minimumSize = Dimension(0, 0)
+            (caret as? DefaultCaret)?.updatePolicy = DefaultCaret.NEVER_UPDATE
+            caretPosition = 0
             font = Font(Font.MONOSPACED, Font.PLAIN, JBFont.label().size)
         }
     }
