@@ -3,9 +3,11 @@ package dev.myair.planview
 import dev.myair.claude.ClaudeSession
 import dev.myair.folders.Blocker
 import dev.myair.folders.Decision
+import dev.myair.folders.DecisionStatus
 import dev.myair.folders.Folder
 import dev.myair.folders.Milestone
 import dev.myair.folders.Plan
+import dev.myair.folders.PlanQuestion
 import dev.myair.folders.PlanStatus
 import dev.myair.folders.PlanTask
 import dev.myair.folders.Requirement
@@ -23,12 +25,12 @@ data class MilestoneView(val milestone: Milestone, val progress: String, val tas
 data class PlanView(val folder: Folder, val plan: Plan, val milestones: List<MilestoneView>)
 
 /** The cards between the plan's header and its milestones; [id] is the one [Folding.toggle] takes. */
-enum class Section(val id: String) { IDEAL("ideal"), CONSTRAINTS("constraints"), DECISIONS("decisions"), REQUIREMENTS("requirements"), REVIEW("review") }
+enum class Section(val id: String) { IDEAL("ideal"), CONSTRAINTS("constraints"), QUESTIONS("questions"), DECISIONS("decisions"), REQUIREMENTS("requirements"), REVIEW("review") }
 
 /**
- * Which sections, milestones and tasks the plan view shows open: by default Requirements, Code review while it has an
- * unresolved blocker, the other sections while empty, every milestone not done, and the tasks in progress or waiting for
- * the user; [toggled] holds the ids the user flipped from that.
+ * Which sections, milestones and tasks the plan view shows open: by default Requirements, Questions while it has an
+ * open question, Code review while it has an unresolved blocker, the other sections while empty, every milestone not
+ * done, and the tasks in progress or waiting for the user; [toggled] holds the ids the user flipped from that.
  */
 data class Folding(val toggled: Set<String> = emptySet()) {
     fun open(milestone: Milestone) = byDefault(milestone) != (milestone.id in toggled)
@@ -50,6 +52,7 @@ data class Folding(val toggled: Set<String> = emptySet()) {
         private fun byDefault(section: Section, plan: Plan) = when (section) {
             Section.IDEAL -> plan.description == null
             Section.CONSTRAINTS -> plan.constraints == null
+            Section.QUESTIONS -> plan.questions.any { !it.resolved }
             Section.DECISIONS -> plan.decisions.isEmpty()
             Section.REQUIREMENTS -> true
             Section.REVIEW -> plan.review?.blockers.orEmpty().any { !it.resolved }
@@ -84,9 +87,24 @@ fun reviewSummary(review: Review?): String {
     }
 }
 
+/** "questions: 2 open": open questions waiting for the user; null without any open. */
+fun questionsSummary(questions: List<PlanQuestion>): String? =
+    questions.count { !it.resolved }.takeIf { it > 0 }?.let { "questions: $it open" }
+
+/** Active decisions count: "3" when all are active, "2/3 active" when some are revoked; null without any. */
+fun decisionsSummary(decisions: List<Decision>): String? {
+    if (decisions.isEmpty()) return null
+    val active = decisions.count { it.status == DecisionStatus.ACTIVE }
+    return if (active == decisions.size) "${decisions.size}" else "$active/${decisions.size} active"
+}
+
 /** [decisions] newest first: by date, then by number, so `D10` comes before `D9`. */
 fun newestFirst(decisions: List<Decision>): List<Decision> =
     decisions.sortedWith(compareByDescending<Decision> { it.date }.thenByDescending { it.id.drop(1).toInt() })
+
+/** [questions] open first, then newest first by date and number. */
+fun openFirst(questions: List<PlanQuestion>): List<PlanQuestion> =
+    questions.sortedWith(compareBy<PlanQuestion> { it.resolved }.thenByDescending { it.date }.thenByDescending { it.id.drop(1).toInt() })
 
 /** The mark before a requirement: `○` unproven, `✗` not done, `✓` proven. */
 val RequirementStatus.glyph
@@ -98,6 +116,9 @@ val RequirementStatus.glyph
 
 /** The mark before a blocker: `✓` resolved, else `✗`. */
 val Blocker.glyph get() = if (resolved) RequirementStatus.PROVEN.glyph else RequirementStatus.NOT_DONE.glyph
+
+/** The mark before a question: `✓` resolved, else `?`. */
+val PlanQuestion.glyph get() = if (resolved) RequirementStatus.PROVEN.glyph else "?"
 
 /** Filter mode for the task list in [PlanPanel]. */
 enum class FilterMode { ALL, OPEN, WAITING, IN_PROGRESS, READY }

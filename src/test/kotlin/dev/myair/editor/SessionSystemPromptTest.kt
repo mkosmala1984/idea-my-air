@@ -105,28 +105,35 @@ class SessionSystemPromptTest {
 
     private val sectioned = structure
         .setConstraints("a", "No new dependencies")
+        .addDecision("a", "Use Gson", java.time.LocalDate.of(2026, 11, 18))
+        .addDecision("a", "Use XML", java.time.LocalDate.of(2026, 11, 18))
+        .editDecision("a", "D2") { it.copy(status = dev.myair.folders.DecisionStatus.REVOKED) }
         .addRequirement("a", "Fields map", EvalKind.CODE, listOf("T2"))
         .addRequirement("a", "Checks run", EvalKind.ASSERT, listOf("T3"))
 
     @Test
-    fun `a task session gets the ideal state, constraints and only the requirements of its task`() {
+    fun `a task session gets the ideal state, constraints, active decisions and only the requirements of its task`() {
         val prompt = planPrompt(sectioned, sectioned.find("a")!!, sectioned.findTask("T2")!!.second, briefs = true)
-        listOf("## Ideal state", "## Constraints", "No new dependencies", "- **R1** (code) Fields map").forEach { assertTrue(it in prompt, it) }
+        listOf("## Ideal state", "## Constraints", "No new dependencies", "## Decisions", "binding", "- **D1** (2026-11-18) Use Gson", "- **R1** (code) Fields map").forEach { assertTrue(it in prompt, it) }
+        assertFalse("D2" in prompt)
+        assertFalse("Use XML" in prompt)
         assertFalse("R2" in prompt)
         assertTrue("add_evidence" in prompt, prompt)
         assertFalse("add_evidence" in planPrompt(structure, structure.find("a")!!, structure.findTask("T2")!!.second, briefs = true))
     }
 
     @Test
-    fun `a manager gets every requirement and the rules for decisions, evidence and review`() {
+    fun `a manager gets every requirement and the rules for questions, decisions, evidence and review`() {
         val prompt = planPrompt(sectioned, sectioned.find("a")!!, null, briefs = true, manager = true)
-        listOf("- **R1** (code) Fields map", "- **R2** (assert) Checks run", "add_decision", "add_evidence", "set_review", "add_blocker").forEach { assertTrue(it in prompt, it) }
+        listOf("- **D1** (2026-11-18) Use Gson", "- **R1** (code) Fields map", "- **R2** (assert) Checks run", "add_question", "add_decision", "status revoked", "add_evidence", "set_review", "add_blocker").forEach { assertTrue(it in prompt, it) }
+        assertFalse("D2" in prompt)
     }
 
     @Test
     fun `a plan without sections has no empty headings`() {
         val prompt = planPrompt(structure, structure.find("a")!!, null, briefs = true)
         assertFalse("## Constraints" in prompt)
+        assertFalse("## Decisions" in prompt)
         assertFalse("## Requirements" in prompt)
         assertFalse("## Requirements" in planPrompt(sectioned, sectioned.find("a")!!, null, briefs = true))
     }

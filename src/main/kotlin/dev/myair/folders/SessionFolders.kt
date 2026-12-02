@@ -243,7 +243,7 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
 
     /** Takes the plan off its folder; only a [Plan.removable] one, so that nothing but its description is lost. */
     fun removePlan(folderId: String) = editPlan(folderId) { plan ->
-        require(plan.removable) { "the plan is not empty: it has milestones, constraints, decisions, requirements or a review" }
+        require(plan.removable) { "the plan is not empty: it has milestones, constraints, decisions, questions, requirements or a review" }
         null
     }
 
@@ -325,6 +325,15 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
         plan.copy(decisions = plan.decisions.map { if (it.id == id) change(it) else it })
     }
 
+    /** Adds question `Q<n>` dated [today], raised in [session] when one is named. */
+    fun addQuestion(folderId: String, text: String, today: LocalDate, session: String? = null) = editPlan(folderId) { plan ->
+        plan.allocate('Q').let { (id, p) -> p.copy(questions = p.questions + PlanQuestion(id, today.toString(), text, session)) }
+    }
+
+    fun editQuestion(folderId: String, id: String, change: (PlanQuestion) -> PlanQuestion) = if (!hasEntry(folderId, id, "Q")) this else editPlan(folderId) { plan ->
+        plan.copy(questions = plan.questions.map { if (it.id == id) change(it) else it })
+    }
+
     /** Sets the review's status at [commit] as of [today], keeping its blockers. */
     fun setReview(folderId: String, status: ReviewStatus, commit: String?, today: LocalDate) = editPlan(folderId) { plan ->
         plan.copy(review = Review(status, commit, today.toString(), plan.review?.blockers.orEmpty()))
@@ -342,22 +351,23 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
         plan.copy(review = plan.review!!.let { r -> r.copy(blockers = r.blockers.map { if (it.id == id) change(it) else it }) })
     }
 
-    /** Deletes the requirement, decision or blocker [id]; its number is not handed out again. */
+    /** Deletes the requirement, decision, question or blocker [id]; its number is not handed out again. */
     fun deleteEntry(folderId: String, id: String): SessionFolders {
         if (!hasEntry(folderId, id, *Plan.ENTRY_PREFIXES.toTypedArray())) return this
         return editPlan(folderId) { plan ->
             plan.copy(
                 requirements = plan.requirements.filter { it.id != id }, decisions = plan.decisions.filter { it.id != id },
+                questions = plan.questions.filter { it.id != id },
                 review = plan.review?.let { r -> r.copy(blockers = r.blockers.filter { it.id != id }) },
             )
         }
     }
 
-    /** Whether the plan of [folderId] holds the requirement, decision or blocker [id], which must be of one of the [kinds] (`R`, `D`, `B`). */
+    /** Whether the plan of [folderId] holds the requirement, decision, question or blocker [id], which must be of one of the [kinds] (`R`, `D`, `B`, `Q`). */
     private fun hasEntry(folderId: String, id: String, vararg kinds: String): Boolean {
         require(id.take(1) in kinds) { "'$id' is no ${kinds.joinToString("/")} id" }
         return find(folderId)?.plan?.let { p ->
-            p.requirements.any { it.id == id } || p.decisions.any { it.id == id } || p.review?.blockers.orEmpty().any { it.id == id }
+            p.requirements.any { it.id == id } || p.decisions.any { it.id == id } || p.questions.any { it.id == id } || p.review?.blockers.orEmpty().any { it.id == id }
         } == true
     }
 
@@ -387,27 +397,34 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
         return copy(nextId = maxOf(nextId, maxPlanId + 1)).edit(folderId) { it.copy(plan = snapshot.copy(next = mergedNext)) }
     }
 
-    /** Version 4 unless a plan holds something version 5 or 6 brought, so older builds stay compatible while unused. */
+    /** Version 4 unless a plan holds something version 5, 6 or 7 brought, so older builds stay compatible while unused. */
     fun toJson(): String {
         val version = when {
-            all().any { it.plan?.usesVersion6 == true } -> VERSION
+            all().any { it.plan?.usesVersion7 == true } -> VERSION
+            all().any { it.plan?.usesVersion6 == true } -> 6
             all().any { it.plan?.usesVersion5 == true } -> 5
             else -> 4
         }
         return GsonBuilder().setPrettyPrinting()
             .registerTypeAdapter(Plan::class.java, PlanSerializer)
             .registerTypeAdapter(PlanTask::class.java, PlanTaskSerializer)
+            .registerTypeAdapter(Decision::class.java, DecisionSerializer)
             .create()
             .toJson(linkedMapOf("version" to version, "nextId" to nextId, "folders" to folders, "unfiled" to unfiled))
     }
 
     /**
-     * Serializes `structure.json` with externalized plans (`"plan": true` marker, version 6 when any plan exists, else
-     * version 4), while actual plan contents live in `~/.my-air/plans/<folderId>.json`.
+     * Serializes `structure.json` with externalized plans (`"plan": true` marker; version 7 when any plan uses version 7
+     * features, else version 6 when any plan exists, else version 4), while actual plan contents live in
+     * `~/.my-air/plans/<folderId>.json`.
      */
     fun toExternalJson(): String {
         val hasPlans = all().any { it.plan != null }
-        val version = if (hasPlans) VERSION else 4
+        val version = when {
+            all().any { it.plan?.usesVersion7 == true } -> VERSION
+            hasPlans -> 6
+            else -> 4
+        }
         return GsonBuilder().setPrettyPrinting()
             .registerTypeAdapter(Plan::class.java, JsonSerializer<Plan> { _, _, _ -> com.google.gson.JsonPrimitive(true) })
             .create()
@@ -430,19 +447,20 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
         /**
          * Version 2 added a folder's bound `project`; version 3 made it a list, [Folder.dirs], and added [Folder.plan] and
          * [nextId]; version 4 added [unfiled] and later an optional [Folder.workdir], written only when set; version 5 added
-         * a plan's constraints, decisions, requirements, review and next, and is written only while a plan holds one of them.
-         * Older files read as the same structure without what came later.
+         * a plan's constraints, decisions, requirements, review and next; version 6 externalized plans and added task
+         * dependencies/refs; version 7 added a plan's questions and a decision's status, each written only while a plan holds
+         * one of them. Older files read as the same structure without what came later.
          */
-        private const val VERSION = 6
+        private const val VERSION = 7
         private val FOLDER_FIELDS = mapOf(1 to setOf("id", "name", "folders", "items"), 2 to setOf("id", "name", "folders", "items", "project"), 3 to setOf("id", "name", "folders", "items", "dirs", "plan"), 4 to setOf("id", "name", "folders", "items", "dirs", "plan", "workdir"))
-            .let { it + (5 to it.getValue(4)) + (6 to it.getValue(4)) }
+            .let { it + (5 to it.getValue(4)) + (6 to it.getValue(4)) + (7 to it.getValue(4)) }
 
         /** Reads `structure.json`, throwing on anything it does not know rather than skipping it. */
         fun parse(text: String, loadPlan: ((String) -> Plan)? = null): SessionFolders {
             val root = JsonParser.parseString(text).asJsonObject
             val version = root.field("version").asInt
             require(version in 1..VERSION) { "unsupported structure version $version" }
-            root.only(when (version) { 4, 5, 6 -> setOf("version", "nextId", "folders", "unfiled"); 3 -> setOf("version", "nextId", "folders"); else -> setOf("version", "folders") })
+            root.only(when (version) { 4, 5, 6, 7 -> setOf("version", "nextId", "folders", "unfiled"); 3 -> setOf("version", "nextId", "folders"); else -> setOf("version", "folders") })
             return SessionFolders(
                 root.field("folders").asJsonArray.map { folder(it.asJsonObject, version, loadPlan) },
                 if (version >= 3) root.field("nextId").asInt else 1,
@@ -480,7 +498,7 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
                 json.field("items").asJsonArray.map { it.asJsonObject.let { item -> Item(item.field("type").asString, item.field("id").asString) } },
                 // Gson leaves out nulls: version 2 wrote `project` only on bound folders, version 3 `plan` only on plan folders.
                 when (version) {
-                    3, 4, 5, 6 -> json.field("dirs").asJsonArray.map { it.asString }
+                    3, 4, 5, 6, 7 -> json.field("dirs").asJsonArray.map { it.asString }
                     else -> listOfNotNull(json.get("project")?.asString)
                 },
                 plan,
@@ -490,12 +508,17 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
 
         // Descriptions, like a task's `next`, are written only when set, so a file without any stays readable by builds before them.
         internal fun plan(json: JsonObject, version: Int): Plan {
-            json.only(if (version >= 5) setOf("description", "milestones", "constraints", "decisions", "requirements", "review", "next") else setOf("description", "milestones"))
+            json.only(when {
+                version >= 7 -> setOf("description", "milestones", "constraints", "decisions", "questions", "requirements", "review", "next")
+                version >= 5 -> setOf("description", "milestones", "constraints", "decisions", "requirements", "review", "next")
+                else -> setOf("description", "milestones")
+            })
             return Plan(
                 json.get("description")?.asString, json.field("milestones").asJsonArray.map { milestone(it.asJsonObject, version) },
-                json.get("constraints")?.asString, json.get("decisions")?.asJsonArray?.map { decision(it.asJsonObject) }.orEmpty(),
+                json.get("constraints")?.asString, json.get("decisions")?.asJsonArray?.map { decision(it.asJsonObject, version) }.orEmpty(),
                 json.get("requirements")?.asJsonArray?.map { requirement(it.asJsonObject) }.orEmpty(), json.get("review")?.asJsonObject?.let(::review),
                 json.get("next")?.asJsonObject?.entrySet()?.associate { it.key to it.value.asInt }.orEmpty(),
+                json.get("questions")?.asJsonArray?.map { question(it.asJsonObject) }.orEmpty(),
             )
         }
 
@@ -506,8 +529,15 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
             )
         }
 
-        private fun decision(json: JsonObject) = json.only(setOf("id", "date", "text", "session")).let {
-            Decision(json.field("id").asString, json.field("date").asString, json.field("text").asString, json.get("session")?.asString)
+        private fun decision(json: JsonObject, version: Int) = json.only(if (version >= 7) setOf("id", "date", "text", "session", "status") else setOf("id", "date", "text", "session")).let {
+            Decision(
+                json.field("id").asString, json.field("date").asString, json.field("text").asString,
+                json.get("session")?.asString, json.get("status")?.asString?.let(DecisionStatus::of) ?: DecisionStatus.ACTIVE,
+            )
+        }
+
+        private fun question(json: JsonObject) = json.only(setOf("id", "date", "text", "session", "resolved")).let {
+            PlanQuestion(json.field("id").asString, json.field("date").asString, json.field("text").asString, json.get("session")?.asString, json.field("resolved").asBoolean)
         }
 
         private fun review(json: JsonObject) = json.only(setOf("status", "commit", "date", "blockers")).let {
@@ -553,20 +583,32 @@ internal object PlanTaskSerializer : JsonSerializer<PlanTask> {
     }
 }
 
-/** A plan as Gson writes it, leaving out the lists and map of version 5 while empty, as it leaves out nulls. */
+/** A plan as Gson writes it, leaving out the lists and map of versions 5–7 while empty, as it leaves out nulls. */
 internal object PlanSerializer : JsonSerializer<Plan> {
     override fun serialize(plan: Plan, type: Type, context: JsonSerializationContext) = JsonObject().apply {
         plan.description?.let { addProperty("description", it) }
         add("milestones", context.serialize(plan.milestones))
         plan.constraints?.let { addProperty("constraints", it) }
         if (plan.decisions.isNotEmpty()) add("decisions", context.serialize(plan.decisions))
+        if (plan.questions.isNotEmpty()) add("questions", context.serialize(plan.questions))
         if (plan.requirements.isNotEmpty()) add("requirements", context.serialize(plan.requirements))
         plan.review?.let { add("review", context.serialize(it)) }
         if (plan.next.isNotEmpty()) add("next", context.serialize(plan.next))
     }
 }
 
-/** A new id of entry kind [prefix] (`R`, `D`, `B`), with the plan numbering the next one after it. */
+/** A decision as Gson writes it, leaving out `status` while active so version 5/6 files stay readable by builds before 7. */
+internal object DecisionSerializer : JsonSerializer<Decision> {
+    override fun serialize(decision: Decision, type: Type, context: JsonSerializationContext) = JsonObject().apply {
+        addProperty("id", decision.id)
+        addProperty("date", decision.date)
+        addProperty("text", decision.text)
+        decision.session?.let { addProperty("session", it) }
+        if (decision.status != DecisionStatus.ACTIVE) addProperty("status", decision.status.label)
+    }
+}
+
+/** A new id of entry kind [prefix] (`R`, `D`, `B`, `Q`), with the plan numbering the next one after it. */
 private fun Plan.allocate(prefix: Char): Pair<String, Plan> {
     val n = next[prefix.toString()] ?: 1
     return "$prefix$n" to copy(next = next + (prefix.toString() to n + 1))

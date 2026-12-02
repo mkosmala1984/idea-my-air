@@ -13,19 +13,19 @@ The user's folder tree of Folders mode and the plans of plan folders, as one imm
   - `data class SessionFolders(folders, nextId, unfiled)`:
     - Queries: `all`, `find`, `folderOf`, `projectFolder(cwd)`, `startFolder(id)`, `ancestry`, `planFolderAt`, `planFoldersOf(dir)`, `planParentFor(dir)` (where a new plan for `dir` goes), `findTask`, `findMilestone`, `taskOf(session)`, `placeOf(session)`, `findByPath`, `pathOf`, `children`, `nameTaken`, `canAddPlan`, `canHold`, `sessionCount`.
     - Folder edits: `createFolder`, `rename`, `delete`, `moveFolder`, `assign`, `unfile`, `carryOver(from, to, scanned)`, `bind`, `unbind`, `setWorkdir`, `briefFolder(path, newId)`.
-    - Plan edits: `addPlan`, `removePlan`, `setDescription`, `addMilestone`, `addTask`, `editMilestone`, `editTask`, `moveMilestone`, `moveTask`, `deletePlanItem`, `setConstraints`, `addDecision`, `editDecision`, `addRequirement`, `editRequirement`, `setReview`, `addBlocker`, `editBlocker`, `deleteEntry`.
+    - Plan edits: `addPlan`, `removePlan`, `setDescription`, `addMilestone`, `addTask`, `editMilestone`, `editTask`, `moveMilestone`, `moveTask`, `deletePlanItem`, `setConstraints`, `addDecision`, `editDecision`, `addQuestion`, `editQuestion`, `addRequirement`, `editRequirement`, `setReview`, `addBlocker`, `editBlocker`, `deleteEntry`.
     - Storage: `restore(snapshot)`, `restorePlan(folderId, snapshot)`, `toJson()`, `toExternalJson()`, `SessionFolders.parse(text, loadPlan)`.
 - `Plan.kt`
   - `enum PlanStatus`: `PENDING`, `IN_PROGRESS`, `WAITING`, `BLOCKED`, `DONE`, `CANCELED`, serialized as lowercase `label`. It also has `closed` and `PlanStatus.of(label)`.
-  - `data class PlanTask` (`id`, `title`, `status`, `next`, `description`, `dependsOn`, `refs`), `data class Milestone` and `data class Plan` (description, milestones, `constraints`, `decisions`, `requirements`, `review`, `next`), with `tasks()`, `openDependenciesOf(taskId)`, `usesVersion5` and `usesVersion6`.
-  - `Requirement` (`status` derived from its evidence: `RequirementStatus` `UNPROVEN`/`NOT_DONE`/`PROVEN`), `EvalKind`, `Decision`, `Review` with `ReviewStatus`, `Blocker`, `requireEvidence(item)` and `Plan.ENTRY_PREFIXES` (`R`, `D`, `B`).
+  - `data class PlanTask` (`id`, `title`, `status`, `next`, `description`, `dependsOn`, `refs`), `data class Milestone` and `data class Plan` (description, milestones, `constraints`, `decisions`, `questions`, `requirements`, `review`, `next`), with `tasks()`, `openDependenciesOf(taskId)`, `usesVersion5`, `usesVersion6` and `usesVersion7`.
+  - `Requirement` (`status` derived from its evidence: `RequirementStatus` `UNPROVEN`/`NOT_DONE`/`PROVEN`), `EvalKind`, `Decision` with `DecisionStatus` (`ACTIVE`/`REVOKED`), `PlanQuestion`, `Review` with `ReviewStatus`, `Blocker`, `requireEvidence(item)` and `Plan.ENTRY_PREFIXES` (`R`, `D`, `B`, `Q`).
   - `fun progress(tasks)`: `"done/not canceled"`.
 - `FolderChanges.kt`
   - `object FolderChanges`, with `apply(structure, changes, scanned, projects, reviews, canvases, newId)` returning `Applied(folders, canvases)`: the folders and the ids of the folders the list made canvas folders (still in the structure); it runs `refuseKindPlacement` with those counted. Writing their `canvas.json` is the caller's.
   - Ops: `create` (`plan`, `canvas` optional), `add_plan`, `add_canvas`, `bind`, `unbind`, `set_workdir`, `rename`, `move`, `delete`, `assign`.
 - `PlanChanges.kt`
   - `object PlanChanges`, with `apply(structure, folderId, changes, today)` and `applyWithReport(structure, folderId, changes, today)` returning `Report(folders, created, updated, deleted)`.
-  - Ops: `set_description`, `add_milestone`, `add_task` (with optional `dependsOn`, `refs`), `set_constraints`, `add_decision`, `add_requirement`, `add_evidence`, `set_review`, `add_blocker`, `update`, `move`, `delete`.
+  - Ops: `set_description`, `add_milestone`, `add_task` (with optional `dependsOn`, `refs`), `set_constraints`, `add_decision`, `add_question`, `add_requirement`, `add_evidence`, `set_review`, `add_blocker`, `update`, `move`, `delete`.
 - `KindPlacement.kt`: `placementProblem(before, after, reviews, canvases, added)`, `refuseKindPlacement(before, after, reviews, canvases, added)` (`added`: canvas folders the write makes, counted in `after` only) and `inReviewOrCanvas(structure, reviews, canvases, id)` (what the tree's menus disable plan items with), the rules for review and canvas folders, whose ids `SessionFolders` does not know (see Invariants).
 - `StructureStore.kt`
   - `enum ChangeSource`: `UI`, `AUTO`, `MCP`, `BRIEF`, `RESTORE`, written as a lowercase `label`.
@@ -52,14 +52,14 @@ These checks throw rather than repair:
 - No plan folder holds another plan folder.
 - Milestone and task ids are unique across the file. They have the form `M<n>` and `T<n>` with `n < nextId`.
 - Titles are non-blank, and a task's `next` is never blank.
-- Plan entries (`Plan.init`): `next` keys are `R`, `D` or `B` with values above 1; requirement, decision and blocker ids are unique within the plan and below their prefix's `next`; texts are non-blank, and a requirement's or blocker's on one line; `constraints` and a decision's `session` are non-blank when set; a requirement's tasks are tasks of its plan, each named once, and its evidence items match `requireEvidence`; dates are ISO local dates; a review commit is not blank.
+- Plan entries (`Plan.init`): `next` keys are `R`, `D`, `B` or `Q` with values above 1; requirement, decision, question and blocker ids are unique within the plan and below their prefix's `next`; texts are non-blank, and a requirement's or blocker's on one line; `constraints`, a decision's `session` and a question's `session` are non-blank when set; a requirement's tasks are tasks of its plan, each named once, and its evidence items match `requireEvidence`; dates are ISO local dates; a review commit is not blank.
 
 ### Edits
 
 - Every `SessionFolders` operation that names a folder, milestone or task that is gone returns `this` unchanged, since another IDE may have deleted it. Every other broken rule throws.
 - `addMilestone` and `addTask` take their id from `nextId` and increment it, so an id is never reused. `restore` keeps the higher `nextId` of the two structures.
-- `addRequirement`, `addDecision` and `addBlocker` take their id from the plan's `next` (`R`/`D`/`B` per plan), so it is never reused within the plan, even after a delete.
-- `deletePlanItem` deletes a milestone only when all its tasks are `closed`, and takes the deleted tasks out of every requirement's `tasks`. `removePlan` removes only a `removable` plan: no milestones, constraints, decisions, requirements or review. `moveTask` stays within one plan.
+- `addRequirement`, `addDecision`, `addQuestion` and `addBlocker` take their id from the plan's `next` (`R`/`D`/`Q`/`B` per plan), so it is never reused within the plan, even after a delete.
+- `deletePlanItem` deletes a milestone only when all its tasks are `closed`, and takes the deleted tasks out of every requirement's `tasks`. `removePlan` removes only a `removable` plan: no milestones, constraints, decisions, questions, requirements or review. `moveTask` stays within one plan.
 - `SessionFolders.moveFolder` counts `index` before the move. `FolderChanges` `move` takes the final position and converts it.
 
 ### Placing sessions
@@ -79,9 +79,9 @@ These checks throw rather than repair:
   - An unknown op, an unknown field (the `FIELDS` whitelist), path, session, directory or id throws an `IllegalArgumentException` that names the change.
   - Nothing is written until the whole list has been applied, so a list lands entirely or not at all.
   - `PlanChanges` addresses only milestones and tasks of the plan of `folderId`.
-- `PlanChanges` `update` accepts the fields of its id's prefix only (`M`/`T`: title, description, status, next; `R`: text, eval, tasks, evidence; `D`: text; `B`: text, resolved); `add_evidence` appends one item; a milestone's status is `open` or `done`.
-- `SessionFolders.parse` reads versions 1 to 5 and throws on an unknown version or field.
-- `toJson` writes version 5 while a plan holds a new field (`Plan.usesVersion5`: constraints, decisions, requirements, review or a non-empty `next`), else version 4. `description`, `next` and `workdir` appear in the file only when set.
+- `PlanChanges` `update` accepts the fields of its id's prefix only (`M`/`T`: title, description, status, next; `R`: text, eval, tasks, evidence; `D`: text, status; `Q`: text, resolved; `B`: text, resolved); `add_evidence` appends one item; a milestone's status is `open` or `done`.
+- `SessionFolders.parse` reads versions 1 to 7 and throws on an unknown version or field.
+- `toJson` writes version 7 while a plan holds questions, a revoked decision or a `Q` counter (`Plan.usesVersion7`), else version 6 while a plan holds `dependsOn`/`refs` (`Plan.usesVersion6`), else version 5 while a plan holds a version 5 field (`Plan.usesVersion5`), else version 4. `description`, `next`, `workdir` and active decision `status` appear in the file only when set.
 
 ## Side Effects
 

@@ -11,9 +11,11 @@ import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
 import dev.myair.folders.Blocker
 import dev.myair.folders.Decision
+import dev.myair.folders.DecisionStatus
 import dev.myair.folders.EvalKind
 import dev.myair.folders.Milestone
 import dev.myair.folders.Plan
+import dev.myair.folders.PlanQuestion
 import dev.myair.folders.PlanTask
 import dev.myair.folders.Requirement
 import dev.myair.folders.Review
@@ -204,20 +206,23 @@ class FolderQueriesTest {
         val plan = Plan(
             milestones = listOf(Milestone("M1", "m", tasks = listOf(PlanTask("T2", "t")))),
             constraints = "no fallbacks",
-            decisions = listOf(Decision("D1", "2026-11-18", "use Gson", "s1")),
+            decisions = listOf(Decision("D1", "2026-11-18", "use Gson", "s1", DecisionStatus.REVOKED)),
             requirements = listOf(
                 Requirement("R1", "one", EvalKind.ASSERT, listOf("T2"), listOf("commit abcdef1")),
                 Requirement("R2", "two", EvalKind.JUDGE, evidence = listOf("not done: later")),
                 Requirement("R3", "three", EvalKind.CODE),
             ),
             review = Review(ReviewStatus.IN_PROGRESS, "abcdef1", "2026-11-18", listOf(Blocker("B1", "fix it", true))),
-            next = mapOf("R" to 4, "D" to 2, "B" to 2),
+            next = mapOf("R" to 4, "D" to 2, "B" to 2, "Q" to 2),
+            questions = listOf(PlanQuestion("Q1", "2026-11-18", "SQLite or JSON?", "s1")),
         )
         val planned = structure.copy(nextId = 3).createFolder(null, "p", "plan", dirs = listOf(Path.of("/plan").toString()), plan = plan)
         val json = JsonParser.parseString(planned.planJson(planned.find("p")!!, emptyList(), emptyMap(), PlanManagers(), zone)).asJsonObject
         assertEquals("no fallbacks", json["constraints"].asString)
+        val question = json.getAsJsonArray("questions").single().asJsonObject
+        assertEquals(listOf("Q1", "2026-11-18", "SQLite or JSON?", "s1", false), listOf(question["id"].asString, question["date"].asString, question["text"].asString, question["session"].asString, question["resolved"].asBoolean))
         val decision = json.getAsJsonArray("decisions").single().asJsonObject
-        assertEquals(listOf("D1", "2026-11-18", "use Gson", "s1"), listOf("id", "date", "text", "session").map { decision[it].asString })
+        assertEquals(listOf("D1", "2026-11-18", "use Gson", "s1", "revoked"), listOf("id", "date", "text", "session", "status").map { decision[it].asString })
         val requirements = json.getAsJsonArray("requirements").map { it.asJsonObject }
         assertEquals(listOf("proven", "not_done", "unproven"), requirements.map { it["status"].asString })
         assertEquals(listOf("assert", "judge", "code"), requirements.map { it["eval"].asString })
@@ -233,7 +238,7 @@ class FolderQueriesTest {
     fun `a plan without sections omits empty fields`() {
         val planned = structure.createFolder(null, "p", "plan", dirs = listOf(Path.of("/plan").toString()), plan = Plan())
         val json = JsonParser.parseString(planned.planJson(planned.find("p")!!, emptyList(), emptyMap(), PlanManagers(), zone)).asJsonObject
-        listOf("constraints", "review", "decisions", "requirements", "milestones").forEach { kotlin.test.assertFalse(json.has(it), it) }
+        listOf("constraints", "review", "questions", "decisions", "requirements", "milestones").forEach { kotlin.test.assertFalse(json.has(it), it) }
     }
 
     @Test
@@ -250,7 +255,8 @@ class FolderQueriesTest {
                 ), description = "m1 desc"),
                 Milestone("M4", "Phase 2", tasks = listOf(PlanTask("T5", "Pending one", PlanStatus.PENDING))),
             ),
-            next = mapOf("D" to 2, "R" to 2),
+            next = mapOf("D" to 2, "R" to 2, "Q" to 2),
+            questions = listOf(PlanQuestion("Q1", "2026-12-01", "Which DB?")),
         )
         val planned = structure.copy(nextId = 6).createFolder(null, "p", "plan", plan = plan)
         val folder = planned.find("p")!!
@@ -258,7 +264,9 @@ class FolderQueriesTest {
         val compact = JsonParser.parseString(planned.planJson(folder, emptyList(), emptyMap(), PlanManagers(), zone, compact = true)).asJsonObject
         assertTrue(!compact.has("description"))
         assertTrue(!compact.has("constraints"))
+        assertTrue(!compact.has("questions"))
         assertTrue(!compact.has("decisions"))
+        assertEquals(1, compact["openQuestions"].asInt)
         assertEquals(1, compact["decisionsCount"].asInt)
         assertEquals("1/1 proven", compact["requirementsSummary"].asString)
         assertTrue(!compact.getAsJsonArray("milestones")[0].asJsonObject.has("description"))

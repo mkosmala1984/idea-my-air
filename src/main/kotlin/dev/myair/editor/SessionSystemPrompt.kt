@@ -2,6 +2,7 @@ package dev.myair.editor
 
 import dev.myair.claude.Brief
 import dev.myair.claude.ClaudeSession
+import dev.myair.folders.DecisionStatus
 import dev.myair.folders.Folder
 import dev.myair.folders.Plan
 import dev.myair.folders.PlanTask
@@ -62,15 +63,21 @@ fun sessionPlan(structure: SessionFolders, sessionId: String, session: ClaudeSes
 fun planPrompt(structure: SessionFolders, folder: Folder, task: PlanTask?, briefs: Boolean, manager: Boolean = false): String {
     val plan = checkNotNull(folder.plan) { "folder ${folder.id} has no plan" }
     val path = structure.pathOf(folder.id)
+    val activeDecisions = plan.decisions.filter { it.status == DecisionStatus.ACTIVE }
     return buildString {
         append("# My Air plan: ${folder.name}\n\n")
         append("This session works in the plan \"${folder.name}\" (folder path \"$path\", the plan argument of my_air_plan_apply). ")
-        if (plan.description != null || plan.constraints != null || plan.requirements.isNotEmpty() || task != null) {
+        if (plan.description != null || plan.constraints != null || activeDecisions.isNotEmpty() || plan.requirements.isNotEmpty() || task != null) {
             append("Below are its descriptions as they were when this was written; ")
         }
-        append("read current statuses and next steps with my_air_plan_get.\n")
+        append("read current statuses, open questions and next steps with my_air_plan_get.\n")
         plan.description?.let { append("\n## Ideal state\n\n$it\n") }
         plan.constraints?.let { append("\n## Constraints\n\n$it\n") }
+        if (activeDecisions.isNotEmpty()) {
+            append("\n## Decisions\n\n")
+            append("These active decisions are binding: follow them unless the user changes or revokes them.\n\n")
+            activeDecisions.forEach { append("- **${it.id}** (${it.date}) ${it.text}\n") }
+        }
         val requirements = plan.requirements.filter { manager || (task != null && task.id in it.tasks) }
         if (requirements.isNotEmpty()) {
             append("\n## Requirements\n\n")
@@ -94,10 +101,11 @@ fun planPrompt(structure: SessionFolders, folder: Folder, task: PlanTask?, brief
             append("reorganise the plan. Change the plan with my_air_plan_apply; the view shows each change as it lands. ")
             append("Add and edit milestones and tasks freely, but delete or move them only after the user agreed.\n")
             append("The plan's description is its ideal state; change it with set_description. ")
-            append("Record a decision with add_decision whenever the ideal state, constraints or requirements change. ")
+            append("Put open choices waiting for the user into Questions with add_question; when answered, mark the question resolved and record any binding choice with add_decision. ")
+            append("Active decisions are binding on all sessions in the plan; record one with add_decision whenever the ideal state, constraints or requirements change, and revoke an outdated decision with update (status revoked) rather than leaving it active. ")
             append("Add evidence to a requirement with add_evidence as tasks close, as a test, a commit, a check or a not done reason. ")
             append("After a code review set it with set_review and its blockers with add_blocker. ")
-            append("Delete requirements, decisions or blockers only after the user agreed.\n")
+            append("Delete requirements, decisions, questions or blockers only after the user agreed.\n")
         }
     }
 }
@@ -111,7 +119,7 @@ fun turnIntoPlanMessage(plan: Folder, managerPrompt: String): String {
     check(plan.plan == Plan()) { "folder ${plan.id} holds a plan already filled" }
     return "I turned this session into the My Air plan \"${plan.name}\", which this session now manages. The plan is empty: " +
         "fill it from this conversation with my_air_plan_apply: the ideal state (set_description), constraints, requirements, " +
-        "decisions taken so far, and milestones and tasks, work already finished as done, with next steps for the rest. " +
+        "decisions taken so far, open questions for me to decide (add_question), and milestones and tasks, work already finished as done, with next steps for the rest. " +
         "Put in only what this conversation settled or did; ask me about the rest. Then tell me briefly what the plan holds.\n\n" +
         managerPrompt
 }

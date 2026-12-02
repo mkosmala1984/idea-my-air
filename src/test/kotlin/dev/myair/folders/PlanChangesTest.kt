@@ -94,6 +94,8 @@ class PlanChangesTest {
             """[{"op":"set_constraints","constraints":"no fallbacks"},
                 {"op":"add_requirement","text":"It exports","eval":"code","tasks":["T2"]},
                 {"op":"add_evidence","id":"R1","evidence":"commit 4c91271d91"},
+                {"op":"add_question","text":"JSON or YAML?","session":"s1"},
+                {"op":"update","id":"Q1","resolved":true},
                 {"op":"add_decision","text":"Use JSON","session":"s1"},
                 {"op":"set_review","status":"in_progress","commit":"abc1234"},
                 {"op":"add_blocker","text":"Missing test"},
@@ -104,7 +106,8 @@ class PlanChangesTest {
             decisions = listOf(Decision("D1", "2026-11-18", "Use JSON", "s1")),
             requirements = listOf(Requirement("R1", "It exports", EvalKind.CODE, listOf("T2"), listOf("commit 4c91271d91"))),
             review = Review(ReviewStatus.IN_PROGRESS, "abc1234", "2026-11-18", listOf(Blocker("B1", "Missing test", true))),
-            next = mapOf("R" to 2, "D" to 2, "B" to 2),
+            next = mapOf("R" to 2, "Q" to 2, "D" to 2, "B" to 2),
+            questions = listOf(PlanQuestion("Q1", "2026-11-18", "JSON or YAML?", "s1", resolved = true)),
         )
         assertEquals(expected, plan)
         assertEquals(RequirementStatus.PROVEN, plan.requirements.single().status)
@@ -112,9 +115,10 @@ class PlanChangesTest {
 
     @Test
     fun `update and delete take only the fields of the id's kind`() {
-        val base = apply("""[{"op":"add_decision","text":"d"},{"op":"add_blocker","text":"b"},{"op":"add_requirement","text":"r","eval":"judge"}]""")
+        val base = apply("""[{"op":"add_decision","text":"d"},{"op":"add_question","text":"q?"},{"op":"add_blocker","text":"b"},{"op":"add_requirement","text":"r","eval":"judge"}]""")
         listOf(
             """[{"op":"update","id":"D1","eval":"code"}]""",
+            """[{"op":"update","id":"Q1","status":"revoked"}]""",
             """[{"op":"update","id":"B1","next":"x"}]""",
             """[{"op":"update","id":"R1","resolved":true}]""",
             """[{"op":"update","id":"M1","text":"x"}]""",
@@ -122,12 +126,13 @@ class PlanChangesTest {
             val error = assertThrows<IllegalArgumentException>(changes) { PlanChanges.apply(base, "p", changes, today) }
             assertTrue("unknown fields" in error.message!!, error.message)
         }
-        val edited = PlanChanges.apply(base, "p", """[{"op":"update","id":"D1","text":"e"},{"op":"update","id":"R1","text":"s","eval":"assert","evidence":["checked: x"]},{"op":"delete","id":"B1"}]""", today).plan()
-        assertEquals(listOf("e"), edited.decisions.map { it.text })
+        val edited = PlanChanges.apply(base, "p", """[{"op":"update","id":"D1","text":"e","status":"revoked"},{"op":"update","id":"Q1","text":"q2?","resolved":true},{"op":"update","id":"R1","text":"s","eval":"assert","evidence":["checked: x"]},{"op":"delete","id":"B1"}]""", today).plan()
+        assertEquals(listOf(Decision("D1", "2026-11-18", "e", status = DecisionStatus.REVOKED)), edited.decisions)
+        assertEquals(listOf(PlanQuestion("Q1", "2026-11-18", "q2?", resolved = true)), edited.questions)
         assertEquals(Requirement("R1", "s", EvalKind.ASSERT, evidence = listOf("checked: x")), edited.requirements.single())
         assertEquals(emptyList(), edited.review!!.blockers)
-        val deleted = PlanChanges.apply(base, "p", """[{"op":"delete","id":"D1"},{"op":"delete","id":"R1"}]""", today).plan()
-        assertEquals(emptyList(), deleted.decisions + deleted.requirements)
+        val deleted = PlanChanges.apply(base, "p", """[{"op":"delete","id":"D1"},{"op":"delete","id":"Q1"},{"op":"delete","id":"R1"}]""", today).plan()
+        assertEquals(emptyList(), deleted.decisions + deleted.questions + deleted.requirements)
     }
 
     @Test

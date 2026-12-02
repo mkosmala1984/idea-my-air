@@ -19,12 +19,12 @@ The plan tab. A plan folder opens as an editor tab, with the plan on the left (`
 - `PlanOpener.kt`: `object PlanOpener`, with `open(project, folderId)`, `openHere(project, folderId)` and `editors(folderId)`.
 - `NewPlan.kt`: `fun startAsPlan(project, name, sessionProject, cwd, id, args, profile)`: a new plan folder (`planParentFor`) managed by a new session of `profile`.
 - `PlanPanel.kt`: `class PlanPanel(project, folderId, parent) : CardPage`, with `show(view)`.
-- `PlanView.kt`: `data class TaskView`, `MilestoneView`, `PlanView`, `enum Section`, `enum FilterMode` (`ALL`, `OPEN`, `WAITING`, `IN_PROGRESS`, `READY`), `data class PlanFilter`, `fun filterMilestones(...)`, `Folding`, `fun planViewOf(...)`, `fun statusCounts(tasks)`, `fun openWork(counts)`, `fun requirementsSummary(requirements)`, `fun reviewSummary(review)`, `fun newestFirst(decisions)`, `RequirementStatus.glyph` and `Blocker.glyph`.
+- `PlanView.kt`: `data class TaskView`, `MilestoneView`, `PlanView`, `enum Section` (`IDEAL`, `CONSTRAINTS`, `QUESTIONS`, `DECISIONS`, `REQUIREMENTS`, `REVIEW`), `enum FilterMode` (`ALL`, `OPEN`, `WAITING`, `IN_PROGRESS`, `READY`), `data class PlanFilter`, `fun filterMilestones(...)`, `Folding`, `fun planViewOf(structure, folderId, sessions, managerId)`, `fun statusCounts(tasks)`, `fun openWork(counts)`, `fun requirementsSummary(requirements)`, `fun reviewSummary(review)`, `fun questionsSummary(questions)`, `fun decisionsSummary(decisions)`, `fun newestFirst(decisions)`, `fun openFirst(questions)`, `RequirementStatus.glyph`, `Blocker.glyph` and `PlanQuestion.glyph`.
 - `PlanSections.kt`: `PlanPanel.sectionCard(section, plan)`, the grey card of each section with its rows and `...` menu.
 - `PanelParts.kt`, shared with the review panel: `abstract class CardPage(parent)` (a page of cards that renders again on a pane font or theme change), `HEAD_GAP`, `HEAD_INSET`, `ID_COLUMN`, `PAGE`, `card`, `holder`, `chevron`, `greyCard`, `head`, `group`, `buttons`, `selectable`, `markdownOrArea`, `more`, `action`, `actionUnless`, `Hover` and `SelectableTitle` (all but `CardPage` `internal`).
 - `MarkdownHtml.kt`: `data class MarkdownColors` with `current()`, `fun markdownHtml(markdown, colors)` and `internal fun styledHtml(html, colors)`.
 - `PlanEdit.kt`:
-  - `sealed interface PlanEdit`: `Title`, `Next`, `Description`, `Constraints`, `NewDecision`, `NewRequirement`, `NewBlocker`, `NewTask`, `NewMilestone`.
+  - `sealed interface PlanEdit`: `Title`, `Next`, `Description`, `Constraints`, `NewDecision`, `NewQuestion`, `NewRequirement`, `NewBlocker`, `NewTask`, `NewMilestone`.
   - `fun PlanEdit.apply(folderId, text, today)`.
   - `fun PlanEdit.current(plan)`.
   - `PlanEdit.section`, `PlanEdit.isNew` and `PlanEdit.multiline`.
@@ -48,7 +48,7 @@ The plan tab. A plan folder opens as an editor tab, with the plan on the left (`
 
 ### Editor and panel
 
-- The panel's header shows the name, the task progress and the summaries `R <proven>/<all>` and the review's, not the description, which is the Ideal state section. `Folding.open(section, plan)` is by default true for Requirements, for Code review while a blocker is unresolved and for the other sections while empty.
+- The panel's header shows the name, the task progress and the summaries `questions: <open> open`, `R <proven>/<all>` and the review's, not the description, which is the Ideal state section. `Folding.open(section, plan)` is by default true for Requirements, for Questions while any question is open, for Code review while a blocker is unresolved and for the other sections while empty.
 
 - `ManagerTabEditor` builds nothing until `service.loaded` and while `foldersError` is set. Until then it shows "Loading..." or the error.
   - Before binding a manager it asks `profileToCheck()`: null (a running process, or `default`) binds at once; another profile shows "Checking profile ..." while `managerProfileRefusal` runs off the EDT (`LatestRead`, the latest landing), then binds or shows the refusal with Try Again, dropping the manager's file.
@@ -58,7 +58,7 @@ The plan tab. A plan folder opens as an editor tab, with the plan on the left (`
   - A blank title or new item gives null, and the edit is refused.
   - An empty next step, description or constraints clears it.
   - A new requirement gets eval `CODE`.
-  - `kind` requires an `M`, `T`, `R`, `D` or `B` id prefix: `Title` edits requirements, decisions and blockers too; `Description` takes only a milestone, a task or the plan.
+  - `kind` requires an `M`, `T`, `R`, `D`, `Q` or `B` id prefix: `Title` edits requirements, decisions, questions and blockers too; `Description` takes only a milestone, a task or the plan.
 - `PlanEdit.current` returns null once its item is gone. `PlanPanel` then drops that open edit.
 - `PlanPanel.render` rebuilds only when what it shows changes: the plan, the open edit, session ids, and per session the title, live status, unread mark and short age. It keeps the open edit's text component, so the text, caret and focus survive.
 - `inlineField` and `inlineArea` bind Enter, Ctrl+Enter and Esc through `registerCustomShortcutSet`, so Esc does not reach the editor.
