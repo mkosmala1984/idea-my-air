@@ -30,6 +30,7 @@ import dev.myair.claude.AgentTranscript
 import dev.myair.claude.AnsiText
 import dev.myair.claude.BackgroundTask
 import dev.myair.claude.ClaudeSession
+import dev.myair.claude.resolveBackgroundTaskFile
 import dev.myair.planview.CardPage
 import dev.myair.planview.PAGE
 import dev.myair.planview.chevron
@@ -232,11 +233,12 @@ class BackgroundTaskView(
     private fun isSessionLive(): Boolean = sessionId in service.live
 
     private fun refresh() {
+        val session = currentSession()
         val task = currentTask()
         updateHeader(task)
         updatePolling()
         if (task != null) {
-            reader.request(ReadRequest(task.kind, task.output, force = false))
+            reader.request(ReadRequest(task.kind, resolveBackgroundTaskFile(session, task), force = false))
         }
         renderView(scrollIfFollowing = false)
     }
@@ -246,13 +248,14 @@ class BackgroundTaskView(
             pollTimer.stop()
             return
         }
+        val session = currentSession()
         val task = currentTask()
         if (task == null || task.end != null || !isSessionLive()) {
             pollTimer.stop()
             return
         }
         updateHeader(task)
-        reader.request(ReadRequest(task.kind, task.output, force = true))
+        reader.request(ReadRequest(task.kind, resolveBackgroundTaskFile(session, task), force = true))
     }
 
     private fun updatePolling() {
@@ -430,11 +433,11 @@ class BackgroundTaskView(
     private fun copyResultAction(): AnAction = object : DumbAwareAction("Copy Result", "Copy final result or latest reply", AllIcons.Actions.Copy) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
         override fun update(e: AnActionEvent) {
-            val text = currentTask()?.end?.result ?: lastTranscript.lastReply
+            val text = effectiveResult(currentTask(), lastTranscript) ?: lastTranscript.lastReply
             e.presentation.isEnabledAndVisible = !text.isNullOrBlank()
         }
         override fun actionPerformed(e: AnActionEvent) {
-            val text = currentTask()?.end?.result ?: lastTranscript.lastReply ?: return
+            val text = effectiveResult(currentTask(), lastTranscript) ?: lastTranscript.lastReply ?: return
             CopyPasteManager.getInstance().setContents(StringSelection(text))
         }
     }
@@ -442,10 +445,12 @@ class BackgroundTaskView(
     private fun openRawAction(): AnAction = object : DumbAwareAction("Open Raw Output File", "Open the underlying output file in a text editor", AllIcons.FileTypes.Text) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
         override fun update(e: AnActionEvent) {
-            e.presentation.isEnabledAndVisible = currentTask()?.output != null
+            val t = currentTask()
+            e.presentation.isEnabledAndVisible = t != null && resolveBackgroundTaskFile(currentSession(), t) != null
         }
         override fun actionPerformed(e: AnActionEvent) {
-            currentTask()?.output?.let { openFile(project, it) }
+            val t = currentTask() ?: return
+            resolveBackgroundTaskFile(currentSession(), t)?.let { openFile(project, it) }
         }
     }
 
@@ -514,7 +519,7 @@ class BackgroundTaskView(
                     add(commentLabel("Task not found."))
                 } else {
                     t.command?.let { cmd -> add(holder(collapsibleTextCard("Prompt", cmd, promptExpanded) { promptExpanded = !promptExpanded; render(force = true) })) }
-                    t.end?.result?.let { res -> add(holder(resultCard(res))) }
+                    effectiveResult(t, transcript)?.let { res -> add(holder(resultCard(res))) }
                     if (transcript.touchedFiles.isNotEmpty()) {
                         add(holder(touchedFilesCard(session?.cwd, transcript.touchedFiles)))
                     }
@@ -730,6 +735,12 @@ class BackgroundTaskView(
         private const val CARD_ARC = 10
         private const val MAX_LOG_BYTES = 512 * 1024
         private val CLOCK_SEC = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+        /** Prefers the agent's full `SubagentHandback` report when `<result>` is only the handback notice. */
+        private fun effectiveResult(task: BackgroundTask?, transcript: AgentTranscript): String? {
+            transcript.handbackReport?.takeIf(String::isNotBlank)?.let { return it }
+            return task?.end?.result?.takeIf(String::isNotBlank)
+        }
 
         private fun ansiColor(code: Int?, dim: Boolean): Color? {
             if (dim && code == null) return JBColor.GRAY

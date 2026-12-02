@@ -14,6 +14,7 @@ import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
 import dev.myair.claude.BackgroundLiveTelemetry
+import dev.myair.claude.resolveBackgroundTaskFile
 import dev.myair.editor.BackgroundTaskOpener
 import dev.myair.editor.backgroundTaskIcon
 import dev.myair.editor.SessionPaneHost
@@ -145,12 +146,12 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
     /** Live telemetry read off the EDT for running and inline-expanded background tasks, by task id. */
     private val bgTelemetry = HashMap<String, BackgroundLiveTelemetry?>()
     private var telemetryTick = 0
-    private val telemetryReads = LatestRead.onPool<Triple<String, List<BackgroundTask>, Int>, Map<String, BackgroundLiveTelemetry?>>(
+    private val telemetryReads = LatestRead.onPool<Triple<ClaudeSession, List<BackgroundTask>, Int>, Map<String, BackgroundLiveTelemetry?>>(
         AppExecutorUtil.createBoundedApplicationPoolExecutor("Session context telemetry", 1),
         { ModalityState.any() },
-        { (_, tasks, _) -> tasks.associate { it.id to BackgroundLiveTelemetry.read(it) } },
-    ) { (sid, _, _), read ->
-        if (sid != shownId) return@onPool
+        { (session, tasks, _) -> tasks.associate { it.id to BackgroundLiveTelemetry.read(it, session) } },
+    ) { (session, _, _), read ->
+        if (session.id != shownId) return@onPool
         bgTelemetry.clear()
         bgTelemetry.putAll(read.getOrThrow())
         render()
@@ -217,7 +218,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         if (!isShowing) return
         val interesting = session.background.filter { (live && it.end == null) || it.id in expandedTasks }
         if (interesting.isEmpty()) return
-        val req = Triple(session.id, interesting, telemetryTick)
+        val req = Triple(session, interesting, telemetryTick)
         if (req != telemetryReads.asked) telemetryReads.request(req)
     }
 
@@ -439,6 +440,8 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                     val expanded = task.id in expandedTasks
                     val statusIcon = backgroundTaskIcon(task, context.live)
                     val telemetry = bgTelemetry[task.id]
+                    val resolvedFile = resolveBackgroundTaskFile(session, task)
+                    // Row 1: chevron + status icon + full-width title + actions menu, so long metadata never crushes the title.
                     row {
                         cell(JBLabel(if (expanded) AllIcons.General.ArrowDown else AllIcons.General.ArrowRight).apply {
                             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -453,17 +456,21 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                         })
                         icon(statusIcon)
                         link(task.description) { BackgroundTaskOpener.open(project, session, task) }
-                            .applyToComponent { toolTipText = task.output?.toString() ?: "Open background task viewer" }
+                            .applyToComponent { toolTipText = task.description }
                             .shrinkable()
-                        val state = backgroundState(task, context.live, ZoneId.systemDefault())
-                        val liveStats = backgroundLiveStats(task, context.live, telemetry, now)
-                        val combinedState = if (liveStats != null) "$state · $liveStats" else state
-                        comment(combinedState).applyToComponent { toolTipText = task.end?.summary }
                         cell(InplaceButton("Task actions", AllIcons.Actions.More) {
                             showBackgroundTaskMenu(session, task, (it.source as MouseEvent).component as JComponent)
                         })
                     }
-                    // Second line: live activity while running, final result/summary once ended, or script/prompt.
+                    // Row 2: model, status, duration, usage and live counters on their own line.
+                    row {
+                        icon(EmptyIcon.create(statusIcon))
+                        val state = backgroundState(task, context.live, ZoneId.systemDefault())
+                        val liveStats = backgroundLiveStats(task, context.live, telemetry, now)
+                        val combinedState = if (liveStats != null) "$state · $liveStats" else state
+                        comment(combinedState).applyToComponent { toolTipText = task.end?.summary }.shrinkable()
+                    }
+                    // Row 3: live activity while running, meaningful result once ended, or script/prompt.
                     row {
                         icon(EmptyIcon.create(statusIcon))
                         val script = task.script
@@ -491,13 +498,9 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                                 row { comment("$clock  ${ev.text}").shrinkable() }
                             }
                         } else {
-                            task.end?.result?.let { res ->
-                                val snippet = res.lineSequence().map(String::trim).filter(String::isNotEmpty).take(3).joinToString("  ")
-                                if (snippet.isNotEmpty()) row { text(snippet.take(260), MAX_LINE_LENGTH_WORD_WRAP) }
-                            }
                             val steps = telemetry?.recentSteps.orEmpty()
-                            if (steps.isEmpty() && task.end?.result == null) {
-                                row { comment(if (task.output == null) "No output file recorded" else "Reading output…") }
+                            if (steps.isEmpty()) {
+                                row { comment(if (resolvedFile == null) "No output file recorded" else "Reading output…") }
                             } else {
                                 for (step in steps) row { comment(step).shrinkable() }
                             }
@@ -523,7 +526,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                                     })
                                 }
                                 task.script?.let { sc -> add(ActionLink("Script") { openFile(project, sc) }) }
-                                task.output?.let { out -> add(ActionLink("Raw file") { openFile(project, out) }) }
+                                resolvedFile?.let { out -> add(ActionLink("Raw file") { openFile(project, out) }) }
                             }
                             cell(WrapLine(quickLinks)).align(AlignX.FILL)
                         }
@@ -809,7 +812,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         val group = DefaultActionGroup(listOfNotNull(
             DumbAwareAction.create("Open Viewer") { BackgroundTaskOpener.open(project, session, task) },
             pane?.let { targetPane -> DumbAwareAction.create("Show Beside Terminal") { targetPane.showBackgroundTask(session, task) } },
-            task.output?.let { out -> DumbAwareAction.create("Open Raw Output File") { openFile(project, out) } },
+            resolveBackgroundTaskFile(session, task)?.let { out -> DumbAwareAction.create("Open Raw Output File") { openFile(project, out) } },
             task.script?.let { sc -> DumbAwareAction.create("Open Workflow Script") { openFile(project, sc) } },
             task.command?.let { cmd -> DumbAwareAction.create("Show Full $promptLabel") { CommandDialog(project, task.description, cmd).show() } },
             task.command?.let { cmd ->

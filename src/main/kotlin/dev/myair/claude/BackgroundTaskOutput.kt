@@ -9,6 +9,27 @@ import java.time.Instant
 import kotlin.io.path.exists
 import kotlin.io.path.getLastModifiedTime
 
+/**
+ * Resolves the readable output file for [task]. On Windows, Claude Code's temp `tasks/<agentId>.output` is often a
+ * 0-byte placeholder while the real subagent transcript lives at `<transcriptDir>/<sessionId>/subagents/agent-<id>.jsonl`.
+ */
+fun resolveBackgroundTaskFile(session: ClaudeSession?, task: BackgroundTask): Path? {
+    val subagent = if (task.kind == BackgroundTask.Kind.AGENT) {
+        session?.transcript?.parent
+            ?.resolve(session.id)
+            ?.resolve("subagents")
+            ?.resolve("agent-${task.id}.jsonl")
+    } else null
+    if (subagent != null && subagent.exists() && (runCatching { Files.size(subagent) }.getOrNull() ?: 0L) > 0L) {
+        return subagent
+    }
+    val output = task.output
+    if (output != null && output.exists() && (runCatching { Files.size(output) }.getOrNull() ?: 0L) > 0L) {
+        return output
+    }
+    return subagent?.takeIf { it.exists() } ?: output?.takeIf { it.exists() } ?: output
+}
+
 /** One item in a background agent's transcript timeline. */
 sealed interface AgentEntry {
     val timestamp: Instant?
@@ -41,6 +62,7 @@ data class AgentTranscript(
     val toolUses: Int,
     val lastActivity: Instant?,
     val isJsonl: Boolean = true,
+    val handbackReport: String? = null,
 ) {
     /** The most recent tool call, if any. */
     val lastTool: AgentEntry.ToolCall?
@@ -92,6 +114,7 @@ data class AgentTranscript(
             var toolUses = base.toolUses
             var lastActivity = base.lastActivity
             var isJsonl = base.isJsonl
+            var handbackReport = base.handbackReport
             var sawAnyLine = base.offset > 0
 
             val end = ClaudeSessionScanner.forEachCompleteLine(file, base.offset) { raw ->
@@ -106,12 +129,14 @@ data class AgentTranscript(
                 val o = parsed.asJsonObject
                 val ts = o["timestamp"]?.asString?.let { runCatching { Instant.parse(it) }.getOrNull() }
                 if (ts != null) lastActivity = ts
+                val isMeta = o["isMeta"]?.asBoolean == true
 
                 when (o["type"]?.asString) {
                     "user" -> {
                         val message = o.getAsJsonObject("message") ?: return@forEachCompleteLine
                         val content = message["content"] ?: return@forEachCompleteLine
                         if (content.isJsonPrimitive) {
+                            if (isMeta) return@forEachCompleteLine
                             val text = content.asString.trim()
                             if (text.isNotEmpty() && !text.startsWith("<")) {
                                 entries.add(AgentEntry.UserPrompt(ts, text))
@@ -130,6 +155,7 @@ data class AgentTranscript(
                                         entries[idx] = call.copy(result = resultText, isError = isError, endedAt = ts)
                                     }
                                     "text" -> {
+                                        if (isMeta) continue
                                         val text = item["text"]?.asString?.trim().orEmpty()
                                         if (text.isNotEmpty() && !text.startsWith("<")) {
                                             entries.add(AgentEntry.UserPrompt(ts, text))
@@ -166,6 +192,11 @@ data class AgentTranscript(
                                     val id = item["id"]?.asString ?: continue
                                     val name = item["name"]?.asString ?: continue
                                     val input = item.getAsJsonObject("input") ?: JsonObject()
+                                    if (name == "SubagentHandback") {
+                                        input["message"]?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf(String::isNotEmpty)?.let {
+                                            handbackReport = it
+                                        }
+                                    }
                                     if (name in FILE_WRITE_TOOLS) {
                                         val filePath = input["file_path"]?.asString ?: input["notebook_path"]?.asString
                                         if (filePath != null) runCatching { Path.of(filePath) }.getOrNull()?.let(touched::add)
@@ -186,7 +217,7 @@ data class AgentTranscript(
                     }
                 }
             }
-            return AgentTranscript(file, end, entries, touched.toList(), tokens, toolUses, lastActivity, isJsonl)
+            return AgentTranscript(file, end, entries, touched.toList(), tokens, toolUses, lastActivity, isJsonl, handbackReport)
         }
 
         private fun extractToolResultText(content: JsonElement?): String {
@@ -237,9 +268,9 @@ data class BackgroundLiveTelemetry(
     companion object {
         private const val TAIL_BYTES = 8192L
 
-        /** Reads live telemetry for [task] from its [BackgroundTask.output] file, or null when no output file exists. */
-        fun read(task: BackgroundTask): BackgroundLiveTelemetry? {
-            val file = task.output ?: return null
+        /** Reads live telemetry for [task] from its resolved output file, or null when no output file exists. */
+        fun read(task: BackgroundTask, session: ClaudeSession? = null): BackgroundLiveTelemetry? {
+            val file = resolveBackgroundTaskFile(session, task) ?: return null
             if (!file.exists()) return null
             return if (task.kind == BackgroundTask.Kind.AGENT) {
                 val transcript = AgentTranscript.read(file)
