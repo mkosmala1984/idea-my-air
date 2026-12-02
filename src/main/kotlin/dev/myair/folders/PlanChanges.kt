@@ -12,10 +12,13 @@ import java.time.LocalDate
  * plan; anything unknown throws [IllegalArgumentException] naming the change.
  */
 object PlanChanges {
+    /** What [applyWithReport] changed in one plan: the updated structure and the ids created, updated or deleted. */
+    data class Report(val folders: SessionFolders, val created: List<String>, val updated: List<String>, val deleted: List<String>)
+
     /** The fields `update` takes per kind of id (`M`, `T`, `R`, `D`, `B`). */
     private val UPDATE_FIELDS = mapOf(
         "M" to setOf("id", "title", "description", "status", "next"),
-        "T" to setOf("id", "title", "description", "status", "next"),
+        "T" to setOf("id", "title", "description", "status", "next", "dependsOn", "refs"),
         "R" to setOf("id", "text", "eval", "tasks", "evidence"),
         "D" to setOf("id", "text"),
         "B" to setOf("id", "text", "resolved"),
@@ -23,7 +26,7 @@ object PlanChanges {
     private val FIELDS = mapOf(
         "set_description" to setOf("description"),
         "add_milestone" to setOf("title", "description", "index"),
-        "add_task" to setOf("milestone", "title", "description", "index"),
+        "add_task" to setOf("milestone", "title", "description", "index", "dependsOn", "refs"),
         "set_constraints" to setOf("constraints"),
         "add_decision" to setOf("text", "session"),
         "add_requirement" to setOf("text", "eval", "tasks", "index"),
@@ -36,23 +39,33 @@ object PlanChanges {
     )
     private val COMMIT = Regex("[0-9a-f]{7,40}")
 
-    fun apply(structure: SessionFolders, folderId: String, changes: String, today: LocalDate): SessionFolders {
+    fun apply(structure: SessionFolders, folderId: String, changes: String, today: LocalDate): SessionFolders =
+        applyWithReport(structure, folderId, changes, today).folders
+
+    fun applyWithReport(structure: SessionFolders, folderId: String, changes: String, today: LocalDate): Report {
         val list = try {
             JsonParser.parseString(changes)
         } catch (e: JsonParseException) {
             throw IllegalArgumentException("changes are not JSON: ${e.message}", e)
         }
         require(list.isJsonArray) { "changes must be a JSON array, got $list" }
-        return list.asJsonArray.withIndex().fold(structure) { folders, (i, change) ->
+        val created = mutableListOf<String>()
+        val updated = mutableListOf<String>()
+        val deleted = mutableListOf<String>()
+        val result = list.asJsonArray.withIndex().fold(structure) { folders, (i, change) ->
             try {
-                applyOne(folders, folderId, change, today)
+                applyOne(folders, folderId, change, today, created, updated, deleted)
             } catch (e: IllegalArgumentException) {
                 throw IllegalArgumentException("change ${i + 1} $change: ${e.message}", e)
             }
         }
+        return Report(result, created, updated.distinct(), deleted)
     }
 
-    private fun applyOne(folders: SessionFolders, folderId: String, element: JsonElement, today: LocalDate): SessionFolders {
+    private fun applyOne(
+        folders: SessionFolders, folderId: String, element: JsonElement, today: LocalDate,
+        created: MutableList<String>, updated: MutableList<String>, deleted: MutableList<String>,
+    ): SessionFolders {
         require(element.isJsonObject) { "not an object" }
         val change = element.asJsonObject
         val op = change.string("op")
@@ -79,22 +92,37 @@ object PlanChanges {
             require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber) { "'index' must be a number" }
             it.asInt
         }
+        fun stringList(name: String): List<String> {
+            val el = change.get(name)
+            if (el == null || el.isJsonNull) return emptyList()
+            require(el.isJsonArray && el.asJsonArray.all { it.isJsonPrimitive && it.asJsonPrimitive.isString }) { "'$name' must be an array of strings" }
+            return el.asJsonArray.map { it.asString }
+        }
         return when (op) {
-            "set_description" -> folders.setDescription(folderId, change.description())
+            "set_description" -> folders.setDescription(folderId, change.description()).also { updated += "description" }
             "add_milestone" -> folders.addMilestone(folderId, change.title(), index, change.takeIf { it.has("description") }?.description())
-            "add_task" -> folders.addTask(milestone(change.string("milestone")).id, change.title(), index, change.takeIf { it.has("description") }?.description())
+                .also { created += "M${folders.nextId}" }
+            "add_task" -> folders.addTask(
+                milestone(change.string("milestone")).id, change.title(), index, change.takeIf { it.has("description") }?.description(),
+                dependsOn = if (change.has("dependsOn")) stringList("dependsOn") else emptyList(),
+                refs = if (change.has("refs")) stringList("refs") else emptyList(),
+            ).also { created += "T${folders.nextId}" }
             "set_constraints" -> folders.setConstraints(folderId, change.nullableString("constraints")?.also { require(it.isNotBlank()) { "blank constraints" } })
+                .also { updated += "constraints" }
             "add_decision" -> folders.addDecision(folderId, change.text(), today, change.get("session")?.let { change.string("session") })
+                .also { created += "D${plan.next["D"] ?: 1}" }
             "add_requirement" -> folders.addRequirement(folderId, change.text(), EvalKind.of(change.string("eval")), if (change.has("tasks")) taskIds() else emptyList(), index)
+                .also { created += "R${plan.next["R"] ?: 1}" }
             "add_evidence" -> {
                 val item = evidence(requireNotNull(change.get("evidence")) { "'evidence' is missing" })
-                folders.editRequirement(folderId, requirement(change.string("id")).id) { it.copy(evidence = it.evidence + item) }
+                val id = requirement(change.string("id")).id
+                folders.editRequirement(folderId, id) { it.copy(evidence = it.evidence + item) }.also { updated += id }
             }
             "set_review" -> {
                 val commit = if (change.has("commit")) change.nullableString("commit")?.also { require(COMMIT.matches(it)) { "bad commit '$it', expected 7-40 lowercase hex" } } else plan.review?.commit
-                folders.setReview(folderId, ReviewStatus.of(change.string("status")), commit, today)
+                folders.setReview(folderId, ReviewStatus.of(change.string("status")), commit, today).also { updated += "review" }
             }
-            "add_blocker" -> folders.addBlocker(folderId, change.text(), today)
+            "add_blocker" -> folders.addBlocker(folderId, change.text(), today).also { created += "B${plan.next["B"] ?: 1}" }
             "update" -> {
                 val id = change.string("id")
                 when (id.take(1)) {
@@ -108,15 +136,15 @@ object PlanChanges {
                                 e.asJsonArray.map(::evidence)
                             } ?: r.evidence,
                         )
-                    }
-                    "D" -> return folders.editDecision(folderId, decision(id).id) { it.copy(text = if (change.has("text")) change.text() else it.text) }
+                    }.also { updated += id }
+                    "D" -> return folders.editDecision(folderId, decision(id).id) { it.copy(text = if (change.has("text")) change.text() else it.text) }.also { updated += id }
                     "B" -> return folders.editBlocker(folderId, blocker(id).id) { b ->
                         val resolved = change.get("resolved")?.let {
                             require(it.isJsonPrimitive && it.asJsonPrimitive.isBoolean) { "'resolved' must be true or false" }
                             it.asBoolean
                         }
                         b.copy(text = if (change.has("text")) change.text() else b.text, resolved = resolved ?: b.resolved)
-                    }
+                    }.also { updated += id }
                 }
                 val title = change.get("title")?.let { change.title() }
                 val description = if (change.has("description")) change.description() else null
@@ -129,11 +157,16 @@ object PlanChanges {
                             else -> throw IllegalArgumentException("unknown milestone status '$status', expected open or done")
                         }
                     }
-                    folders.editMilestone(milestone(id).id) { it.copy(title = title ?: it.title, done = done ?: it.done, description = if (change.has("description")) description else it.description) }
+                    folders.editMilestone(milestone(id).id) { it.copy(title = title ?: it.title, done = done ?: it.done, description = if (change.has("description")) description else it.description) }.also { updated += id }
                 } else {
+                    val existing = task(id)
                     val status = change.get("status")?.let { PlanStatus.of(change.string("status")) }
-                    val next = if (change.has("next")) change.nullableString("next")?.also { require(it.isNotBlank()) { "blank next step" } } else task(id).next
-                    folders.editTask(task(id).id) { it.copy(title = title ?: it.title, status = status ?: it.status, next = next, description = if (change.has("description")) description else it.description) }
+                    val next = if (change.has("next")) change.nullableString("next")?.also { require(it.isNotBlank()) { "blank next step" } } else existing.next
+                    val dependsOn = if (change.has("dependsOn")) stringList("dependsOn") else existing.dependsOn
+                    val refs = if (change.has("refs")) stringList("refs") else existing.refs
+                    folders.editTask(existing.id) {
+                        it.copy(title = title ?: it.title, status = status ?: it.status, next = next, description = if (change.has("description")) description else it.description, dependsOn = dependsOn, refs = refs)
+                    }.also { updated += id }
                 }
             }
             "move" -> {
@@ -141,13 +174,13 @@ object PlanChanges {
                 val at = requireNotNull(index) { "'index' is missing" }
                 if (isMilestone(id)) {
                     require(!change.has("milestone")) { "a milestone moves within its plan only" }
-                    folders.moveMilestone(id, at.also { require(it in 0 until folders.find(folderId)!!.plan!!.milestones.size) { "index $it outside the milestones" } })
+                    folders.moveMilestone(id, at.also { require(it in 0 until folders.find(folderId)!!.plan!!.milestones.size) { "index $it outside the milestones" } }).also { updated += id }
                 } else {
                     val from = folders.find(folderId)!!.plan!!.milestones.first { m -> m.tasks.any { it.id == task(id).id } }
                     val to = change.get("milestone")?.let { milestone(change.string("milestone")) } ?: from
                     val size = to.tasks.size - if (to.id == from.id) 1 else 0
                     require(at in 0..size) { "index $at outside 0..$size" }
-                    folders.moveTask(id, to.id, at)
+                    folders.moveTask(id, to.id, at).also { updated += id }
                 }
             }
             else -> {
@@ -158,7 +191,7 @@ object PlanChanges {
                     "B" -> blocker(id)
                     else -> if (!isMilestone(id)) task(id)
                 }
-                if (id.take(1) in Plan.ENTRY_PREFIXES) folders.deleteEntry(folderId, id) else folders.deletePlanItem(id)
+                (if (id.take(1) in Plan.ENTRY_PREFIXES) folders.deleteEntry(folderId, id) else folders.deletePlanItem(id)).also { deleted += id }
             }
         }
     }

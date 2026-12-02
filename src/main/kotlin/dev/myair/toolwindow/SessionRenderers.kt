@@ -44,15 +44,8 @@ private val TaskStatus.mark get() = when (this) {
 
 fun BriefTask.line() = "${status.mark} $content"
 
-/** A plan task's status as its tree row and the context pane show it. */
-val PlanStatus.icon: Icon get() = when (this) {
-    PlanStatus.PENDING -> AllIcons.RunConfigurations.TestNotRan
-    PlanStatus.IN_PROGRESS -> AllIcons.Actions.Execute
-    PlanStatus.WAITING -> AllIcons.General.User
-    PlanStatus.BLOCKED -> AllIcons.Actions.Suspend
-    PlanStatus.DONE -> AllIcons.RunConfigurations.TestPassed
-    PlanStatus.CANCELED -> AllIcons.RunConfigurations.TestIgnored
-}
+/** A plan task's status as its tree row, the plan tab and the context pane show it. */
+val PlanStatus.icon: Icon get() = planStatusIcon(this)
 
 /** What a session is doing, as its tooltip and the context pane say it; null without a process. */
 fun statusText(live: LiveSession?, unread: Boolean): String? = when (live?.status) {

@@ -158,4 +158,26 @@ class PlanViewTest {
         assertEquals(listOf("○", "✗", "✓"), listOf(RequirementStatus.UNPROVEN, RequirementStatus.NOT_DONE, RequirementStatus.PROVEN).map { it.glyph })
         assertEquals(listOf("✗", "✓"), listOf(Blocker("B1", "a"), Blocker("B2", "b", resolved = true)).map { it.glyph })
     }
+
+    @Test
+    fun `filterMilestones narrows by status mode, readiness and text query across title, next and refs`() {
+        val edited = PlanChanges.apply(
+            structure, "f",
+            """[{"op":"update","id":"T2","status":"done"},
+                {"op":"update","id":"T3","status":"waiting","next":"review PR #7708","refs":["TR-10904","PR #7708"]},
+                {"op":"update","id":"T5","status":"pending","dependsOn":["T3"]}]""",
+            LocalDate.of(2026, 12, 1),
+        )
+        val view = planViewOf(edited, "f", emptyList(), null)!!
+        assertEquals(listOf("T3", "T5"), filterMilestones(view.milestones, view.plan, PlanFilter(FilterMode.OPEN)).flatMap { m -> m.tasks.map { it.task.id } })
+        assertEquals(listOf("T3"), filterMilestones(view.milestones, view.plan, PlanFilter(FilterMode.WAITING)).flatMap { m -> m.tasks.map { it.task.id } })
+        // T5 depends on T3 (waiting), so only T3 is READY
+        assertEquals(listOf("T3"), filterMilestones(view.milestones, view.plan, PlanFilter(FilterMode.READY)).flatMap { m -> m.tasks.map { it.task.id } })
+        // Query matches ref and hides empty milestone M4
+        val byRef = filterMilestones(view.milestones, view.plan, PlanFilter(FilterMode.ALL, "tr-10904"))
+        assertEquals(listOf("M1"), byRef.map { it.milestone.id })
+        assertEquals(listOf("T3"), byRef.single().tasks.map { it.task.id })
+        // Currently edited task is kept even when it doesn't match the filter
+        assertEquals(listOf("T2", "T3"), filterMilestones(view.milestones, view.plan, PlanFilter(FilterMode.WAITING), openEditItemId = "T2").flatMap { m -> m.tasks.map { it.task.id } })
+    }
 }

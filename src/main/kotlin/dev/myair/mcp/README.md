@@ -7,46 +7,46 @@ The My Air tools offered to agents through the IDE's MCP server. They cover find
 ## Interface
 
 - `FoldersMcpToolset.kt`, `class FoldersMcpToolset : McpToolset`:
-  - `my_air_sessions_find(since, until, query, folder, unfiled, offset, limit)`
+  - `my_air_sessions_find(since, until, query, folder, unfiled, offset, limit, include_prompts)`
+  - `my_air_session_tail(session, limit)`
   - `my_air_session_start(prompt, dir, model, effort, add_dirs, worktree, base, branch, plan_task, preset, folder, profile)`
-  - `my_air_folders_get()`
-  - `my_air_folders_apply(changes)`
-  - `my_air_plan_get(dir)`
-  - `my_air_plan_apply(plan, changes)`
+  - `my_air_folders_get(include_sessions)`
+  - `my_air_folders_apply(changes, full)`
+  - `my_air_plan_get(dir, plan, compact, status, milestone, task)`
+  - `my_air_plan_apply(plan, changes, full)`
   - `my_air_plan_set_manager(plan, session)`
   - `my_air_canvas_set_manager(folder, session)`
-  - `my_air_history_list()`
-  - `my_air_history_restore(name)`
+  - `my_air_history_list(plan)`
+  - `my_air_history_restore(name, plan)`
 - `BriefMcpToolset.kt`, `class BriefMcpToolset : McpToolset`:
   - `my_air_set_brief(goal, tasks, plan_task, folder, title)`
-- `ReviewMcpToolset.kt`, `class ReviewMcpToolset : McpToolset`, each tool naming the review folder by its id, else its path; get and apply read git on each call, off the EDT:
+- `ReviewMcpToolset.kt`, `class ReviewMcpToolset : McpToolset`, each tool naming the review folder by its id, else its path; get reads git off the EDT, apply returns a compact summary unless `full` is true:
   - `my_air_review_get(folder)`
-  - `my_air_review_apply(folder, changes)`
+  - `my_air_review_apply(folder, changes, full)`
   - `my_air_review_report(folder, run, commit, findings, questions)`
 - `CanvasMcpToolset.kt`, `class CanvasMcpToolset : McpToolset`, each tool but the last naming the canvas folder by its id, else its path (`withCanvas`):
   - `my_air_canvas_show(folder, openui, title, snapshot)`
   - `my_air_canvas_patch(folder, frame, patch, expect, snapshot)`
   - `my_air_canvas_get(folder, frame)`
-  - `my_air_canvas_apply(folder, changes)`
+  - `my_air_canvas_apply(folder, changes, full)`
   - `my_air_canvas_language(components?)`
-- `CanvasJson.kt`: `resolveCanvasFolder(structure, canvases, folder)`, `data class CanvasCheck(validated, ok, errors, unresolved, orphaned, note, boards)` with `CanvasCheck.of(validated)`, `CanvasCheck.unchecked(note)` and the notes `NO_PAGE`, `TIMEOUT`, `CLOSED`, `INVALID`, `WARNINGS`; `data class CanvasSnapshot(file, note)` with the notes `NOT_SHOWN`, `HIDDEN`, `NOT_RENDERED`, `FAILED`; `canvasShowJson(folderId, path, frame, check, merge, snapshot)`, `canvasGetJson(folderId, path, canvas, frameId)`.
+- `CanvasJson.kt`: `resolveCanvasFolder(structure, canvases, folder)`, `data class CanvasCheck(...)`, `data class CanvasSnapshot(file, note)`, `canvasShowJson(...)`, `canvasGetJson(...)`, `canvasApplyJson(...)`.
 - `SessionSearch.kt`:
   - `data class SessionPage(total, offset, sessions, snippets)`
-  - `fun findSessions(...)`: a `query` also matches a session found in `content`, the conversation index's answer for it (`SessionIndex.search`, run by the tool off the EDT); `snippets` (and `match` in the JSON) give the text around the hit of each session on the page
+  - `fun findSessions(...)`
   - `fun timeBound(text, now, end)`
-  - Constants `DEFAULT_LIMIT = 50`, `MAX_LIMIT = 100` and `PROMPT_CHARS = 300`.
+  - Constants `DEFAULT_LIMIT = 20`, `MAX_LIMIT = 100` and `PROMPT_CHARS = 300`.
 - `SessionStart.kt`:
   - `fun sessionStartPreset(saved, preset, dir, model, effort, addDirs, worktree, base, profile): Preset`
-  - `fun firstMessage(start, prompt): String`: the configuration's prompt, then the agent's after a space, or either alone; neither throws
+  - `fun firstMessage(start, prompt): String`
   - `fun SessionFolders.requireTask(id): Pair<Folder, PlanTask>`
-- `McpJson.kt`, the shapes of the tool results:
-  - `startedJson`
-  - `SessionPage.toJson`, adding `profile` for a session of another profile than `default`
-  - `SessionFolders.treeJson(reviews, canvases)`: `kind` `review` or `canvas` on those folders only
-  - `StructureHistory.toJson`
+- `McpJson.kt`, compact JSON (no pretty-print, nulls/empty lists omitted) shapes of the tool results:
+  - `startedJson`, `sessionTailJson`
+  - `SessionPage.toJson` (with `liveStatus`, optional `prompts`)
+  - `SessionFolders.treeJson(reviews, canvases, includeSessions)` and `foldersApplyJson`
+  - `StructureHistory.toJson`, `PlanFilesStore.historyJson`
   - `managerSetJson`, `canvasManagerSetJson`
-  - `SessionFolders.planJson`
-  - `SessionFolders.plansJson`
+  - `SessionFolders.planJson`, `SessionFolders.plansJson`, `SessionFolders.planApplyJson`
 
 ## Invariants
 

@@ -1,5 +1,6 @@
 package dev.myair.mcp
 
+import com.google.gson.JsonParser
 import com.intellij.mcpserver.McpExpectedError
 import com.intellij.mcpserver.McpToolset
 import com.intellij.mcpserver.annotations.McpDescription
@@ -11,6 +12,7 @@ import dev.myair.actions.GitFailure
 import dev.myair.actions.createWorktree
 import dev.myair.actions.rememberBase
 import dev.myair.actions.runningDirs
+import dev.myair.claude.TranscriptReplies
 import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.ClaudeSessionVirtualFile
 import dev.myair.editor.SessionTerminals
@@ -67,16 +69,16 @@ class FoldersMcpToolset : McpToolset {
     @McpTool
     @McpDescription(
         "Finds Claude Code sessions of the user, newest first, one page at a time. All filters are optional and combine. " +
-        "Each session has id, title, project (the directory claude ran in), lastMessage (when its latest message was written), folder (its path in the user's " +
-        "folders: the plan folder of the task its brief names, else where the user filed it, else null when the user kept it in sessions, else the folder its brief names, else the folder its project is bound to; null when unfiled), its first human prompts (cut short), the number of files it changed and, when query was found in a message of the conversation, match: the text around it. The result " +
-        "has total, the number of all matches: fetch the next page with offset until it is covered.",
+        "Each session has id, title, project (directory claude ran in), lastMessage, folder (path in user's folders; omitted when unfiled), " +
+        "changedFiles count, liveStatus (when running) and match (snippet around query). Pass include_prompts true to also return truncated human prompts. " +
+        "Result has total: fetch the next page with offset until covered.",
     )
     suspend fun my_air_sessions_find(
         @McpDescription("Earliest last message, inclusive: <n>d or <n>h before now (7d, 12h), a date (2026-10-17) or a local date-time (2026-10-24T09:00).")
         since: String? = null,
         @McpDescription("Latest last message, inclusive, in the same forms; a date covers the whole day.")
         until: String? = null,
-        @McpDescription("Words that must each occur, ignoring case, in the title, the project path, the branch the session started on or the branch checked out where it works now; or all together in one message of the conversation (what the user and the agent said, not tool calls or their results), where a word may be any fragment of at least 3 characters and accents are ignored, but not ł.")
+        @McpDescription("Words that must each occur, ignoring case, in the title, project path, branch, or together in one conversation message (min 3 chars, accents ignored except ł).")
         query: String? = null,
         @McpDescription("Folder path such as rtm/fixes: sessions filed in it or any folder below it.")
         folder: String? = null,
@@ -86,14 +88,37 @@ class FoldersMcpToolset : McpToolset {
         offset: Int? = null,
         @McpDescription("Page size, default $DEFAULT_LIMIT, at most $MAX_LIMIT.")
         limit: Int? = null,
+        @McpDescription("true: include truncated first human prompts; default false.")
+        include_prompts: Boolean? = null,
     ): String {
         // Off the EDT: the index is a database file.
         val content = query?.takeIf { it.isNotBlank() }
             ?.let { withContext(Dispatchers.IO) { ClaudeSessionsService.getInstance().searchContent(it) } }.orEmpty()
         return withFolders { service, folders ->
             val now = ZonedDateTime.now()
-            findSessions(service.sessions, folders, now, since, until, query, folder, unfiled, offset, limit, content, service::branchOf).toJson(folders, now.zone)
+            findSessions(service.sessions, folders, now, since, until, query, folder, unfiled, offset, limit, content, service::branchOf)
+                .toJson(folders, now.zone, service.live, include_prompts == true)
         }
+    }
+
+    @McpTool
+    @McpDescription(
+        "Reads a session's live status, changed files and the last N assistant reply turns from its transcript, without reading the raw JSONL file.",
+    )
+    suspend fun my_air_session_tail(
+        @McpDescription("Session id, as returned by my_air_sessions_find, my_air_session_start or my_air_plan_get.")
+        session: String,
+        @McpDescription("Number of newest reply turns to return (1..20, default 3).")
+        limit: Int? = null,
+    ): String {
+        val count = limit ?: 3
+        expected { require(count in 1..20) { "limit $count outside 1..20" } }
+        val (found, live) = onEdt { service ->
+            val s = requireNotNull(service.sessions.firstOrNull { it.id == session }) { "no session '$session'" }
+            s to service.live[s.id]
+        }
+        val turns = found.transcript?.let { file -> withContext(Dispatchers.IO) { TranscriptReplies.read(file).turns } }.orEmpty()
+        return sessionTailJson(found, live, turns, count, ZoneId.systemDefault())
     }
 
     @McpTool
@@ -173,112 +198,108 @@ class FoldersMcpToolset : McpToolset {
 
     @McpTool
     @McpDescription(
-        "The user's folder tree in their order:each folder's path, kind (review on a review folder, read it with " +
-            "my_air_review_get; canvas on a canvas folder, whose tab shows the frames my_air_canvas_show adds, read " +
-            "my_air_canvas_language before showing one; absent on other folders), the directories bound to it (empty for most), plan (for a " +
-            "plan folder how many of its tasks are done, else null; read it with my_air_plan_get), workdir (where new sessions " +
-            "started from it or a subfolder run, unless a nearer folder has one or a bound directory; it holds no sessions; " +
-            "else null), the ids of sessions the user filed " +
-            "directly in it (sessions whose brief names it show there too but are not listed), and its subfolders. A bound folder also holds every session run in a bound directory or a directory " +
-            "below it (worktrees included) not filed in another folder; the most specific binding wins.",
+        "The user's folder tree in their order: path, kind (review or canvas when applicable), dirs, workdir, plan progress, " +
+            "sessionCount (or sessions ids when include_sessions is true), and subfolders.",
     )
-    suspend fun my_air_folders_get(): String = withFolders { _, folders -> treeJson(folders) }
+    suspend fun my_air_folders_get(
+        @McpDescription("true: return full session id arrays instead of sessionCount; default false.")
+        include_sessions: Boolean? = null,
+    ): String = withFolders { _, folders -> treeJson(folders, include_sessions == true) }
 
     @McpTool
     @McpDescription(
         "Applies changes to the user's folders, all or none, in one write that leaves a snapshot for undo. " +
-        "Only apply what the user approved: first show them a table (session title | project | current folder | " +
-        "proposed folder, new folders marked) and wait for their ok. Ask about every delete separately, saying how many " +
-        "sessions filed there go to their brief's folder, their project's folder or the unfiled list. Folders are addressed by path, names joined by /, matched ignoring case. " +
-        "changes is a JSON array applied in order, each change seeing the result of the previous ones: " +
-        "{\"op\":\"create\",\"path\":\"rtm/fixes\"} (the parent must exist), " +
-        "{\"op\":\"create\",\"path\":\"rtm/my-air\",\"dirs\":[\"E:\\\\dev\\\\my-air\"],\"plan\":true} (dirs optional: directories as " +
-        "my_air_sessions_find spells a project; the folder holds their sessions filed in no other folder, new ones too; a directory " +
-        "binds to one folder; deleting the folder unbinds them. plan optional: a plan folder, holding milestones and tasks, see " +
-        "my_air_plan_get; no plan folder lies in another, so a project with several plans has them as plan folders inside " +
-        "its bound folder), " +
-        "{\"op\":\"add_plan\",\"path\":\"rtm/my-air\"} (makes an existing folder a plan folder), " +
-        "{\"op\":\"create\",\"path\":\"rtm/Canvas: flaky tests\",\"canvas\":true} (canvas optional: a canvas folder, whose tab " +
-        "shows the frames my_air_canvas_show adds beside its manager's terminal; the folder's name does not make it one. It may lie in a " +
-        "plan folder, never in a review or canvas folder, and holds no plan, review or canvas folder), " +
-        "{\"op\":\"add_canvas\",\"path\":\"rtm/fixes\"} (makes an existing folder a canvas folder, under the same rules). " +
-        "A new canvas has no manager and no tab open: start its manager with my_air_session_start (folder: its path), which opens " +
-        "the tab, or make a running session its manager with my_air_canvas_set_manager; the user opening it from the tree starts one too. " +
-        "The snapshot does not cover canvas.json: my_air_history_restore removes a created canvas folder, but cannot make a folder " +
-        "turned into a canvas plain again. " +
-        "{\"op\":\"bind\",\"path\":\"rtm/my-air\",\"dir\":\"E:\\\\dev\\\\my-air-web\"}, {\"op\":\"unbind\",\"dir\":\"E:\\\\dev\\\\my-air-web\"}, " +
-        "{\"op\":\"set_workdir\",\"path\":\"rtm/fixes\",\"dir\":\"E:\\\\dev\\\\rtm\"} (an existing directory new sessions started from " +
-        "the folder or below run in, holding no sessions; any number of folders may share one; dir null clears it), " +
-        "{\"op\":\"rename\",\"path\":\"rtm/fixes\",\"name\":\"bugs\"}, " +
-        "{\"op\":\"move\",\"path\":\"rtm/fixes\",\"to\":\"testflo\",\"index\":0} (to null is the top level; index optional, default last), " +
-        "{\"op\":\"delete\",\"path\":\"rtm/fixes\"} (its sessions go to their brief's or project's folder, else become unfiled; a plan in it is deleted too), " +
-        "{\"op\":\"assign\",\"session\":\"<id>\",\"path\":\"rtm/fixes\"} (path null takes it out of its folder; a session of a bound project then shows in that project's folder). " +
-        "Returns the folder tree after the change.",
+        "Only apply what the user approved: first show a table of proposed changes and wait for ok; ask about every delete separately. " +
+        "Folders are addressed by path (names joined by /, case-insensitive). changes is a JSON array applied in order: " +
+        "{\"op\":\"create\",\"path\":\"rtm/fixes\",\"dirs\":[...],\"plan\":true,\"canvas\":true} (dirs, plan, canvas optional; parent must exist; no nested plans), " +
+        "{\"op\":\"add_plan\",\"path\":\"...\"}, {\"op\":\"add_canvas\",\"path\":\"...\"}, " +
+        "{\"op\":\"bind\",\"path\":\"...\",\"dir\":\"...\"}, {\"op\":\"unbind\",\"dir\":\"...\"}, " +
+        "{\"op\":\"set_workdir\",\"path\":\"...\",\"dir\":\"...\"} (null clears), " +
+        "{\"op\":\"rename\",\"path\":\"...\",\"name\":\"...\"}, {\"op\":\"move\",\"path\":\"...\",\"to\":\"...\",\"index\":0} (to null is top level), " +
+        "{\"op\":\"delete\",\"path\":\"...\"}, {\"op\":\"assign\",\"session\":\"<id>\",\"path\":\"...\"} (path null unfiles). " +
+        "Returns a compact summary by default; pass full true for the full folder tree.",
     )
-    suspend fun my_air_folders_apply(@McpDescription("The JSON array of changes.") changes: String): String = withFolders { service, _ ->
+    suspend fun my_air_folders_apply(
+        @McpDescription("The JSON array of changes.") changes: String,
+        @McpDescription("true: return the full folder tree instead of a compact summary; default false.") full: Boolean? = null,
+    ): String = withFolders { service, _ ->
         val scanned = service.sessions.map { it.id }.toSet()
         val projects = service.sessions.map { it.cwd.toString() }.toSet()
         val canvases = CanvasService.getInstance()
         lateinit var applied: FolderChanges.Applied
+        val count = try {
+            JsonParser.parseString(changes).takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0
+        } catch (_: Exception) { 0 }
         service.updateFolders(ChangeSource.MCP) {
             FolderChanges.apply(it, changes, scanned, projects, ReviewService.getInstance().onDiskIds, canvases.onDiskIds).also { a -> applied = a }.folders
         }
         // After the structure, unlike New Canvas: a refused change list then leaves no canvas.json that add_canvas made for an existing folder.
         applied.canvases.forEach { canvases.create(it, Canvas(null, 1, emptyList())) }
-        treeJson(service.folders)
+        if (full == true) treeJson(service.folders) else foldersApplyJson(count, applied.canvases, service.folders)
     }
 
     @McpTool
     @McpDescription(
-        "The plans of the project a directory belongs to, as a JSON array: the plan folder that the folder bound to the " +
-            "directory (or to one above it) is or lies in, else every plan folder below that bound folder; then every plan folder whose workdir is " +
-            "the directory or one above it. Each plan has folder " +
-            "(its path, the plan's name, which my_air_plan_apply takes), its directories, manager (the id of the session the plan's tab shows beside it, null before the tab first opened), description (the plan's ideal state, Markdown, as for " +
-            "milestones and tasks), constraints (Markdown the work in the plan follows, or null), decisions (id D<n>, date, text, session: " +
-            "the id of the session that took it or null; in the order added), requirements (id R<n>, text, eval: assert, code, questions or judge, " +
-            "tasks: ids of the plan's tasks delivering it, evidence: the items proving it, status derived from the evidence: unproven when it " +
-            "is empty, not_done when any item starts with 'not done: ', else proven), review (status not_done, in_progress or done, commit, date, " +
-            "blockers with id B<n>, text and resolved; null before a review), and milestones (id, title, description, status open or done) with their tasks (id, title, description, status: pending, in_progress, waiting for the user, blocked by someone else, done or " +
-            "canceled; next: the next step), each task with the sessions whose brief names it. Fails when the directory has no plan.",
+        "Reads one plan (by plan path) or the plans of a directory (by dir) as JSON. At least one of plan or dir must be given. " +
+            "Use compact true for an overview without descriptions/decisions/evidence; filter with status (open, pending, in_progress, waiting, blocked, done, canceled), " +
+            "milestone (M<n>) or task (T<n>, returns that task alone with its description and sessions).",
     )
-    suspend fun my_air_plan_get(@McpDescription("A directory of the project, normally the session's working directory.") dir: String): String =
-        withFolders { service, folders -> folders.plansJson(planFolders(folders, dir), service.sessions, service.live, PlanFiles.getInstance().store.read(), ZoneId.systemDefault()) }
+    suspend fun my_air_plan_get(
+        @McpDescription("A directory of the project, normally the session's working directory; optional when plan is given.") dir: String? = null,
+        @McpDescription("Exact plan folder path, e.g. rtm-cloud/mcp-orchestrator; skips scanning other plans in dir.") plan: String? = null,
+        @McpDescription("true: omit descriptions, constraints, decisions and evidence (returns counts/summaries); default false.") compact: Boolean? = null,
+        @McpDescription("Filter tasks by status: open (not done/canceled) or a status label (pending, in_progress, waiting, blocked, done, canceled).") status: String? = null,
+        @McpDescription("Filter to one milestone id, e.g. M371.") milestone: String? = null,
+        @McpDescription("Return only this task id (e.g. T385) with its milestone, description and sessions; requires plan or a single matching plan.") task: String? = null,
+    ): String = withFolders { service, folders ->
+        require(plan != null || dir != null) { "give at least one of 'plan' or 'dir'" }
+        val zone = ZoneId.systemDefault()
+        val managers = PlanFiles.getInstance().store.read()
+        val isCompact = compact == true
+        if (plan != null) {
+            val folder = requireNotNull(folders.findByPath(plan)?.takeIf { it.plan != null }) { "no plan folder at '$plan'" }
+            folders.planJson(folder, service.sessions, service.live, managers, zone, isCompact, status, milestone, task)
+        } else {
+            val matched = planFolders(folders, dir!!)
+            if (task != null) {
+                val folder = matched.singleOrNull { f -> f.plan?.tasks()?.any { it.id == task } == true }
+                    ?: throw IllegalArgumentException("no plan under '$dir' holds task '$task'")
+                folders.planJson(folder, service.sessions, service.live, managers, zone, isCompact, status, milestone, task)
+            } else {
+                folders.plansJson(matched, service.sessions, service.live, managers, zone, isCompact, status, milestone, null)
+            }
+        }
+    }
 
     @McpTool
     @McpDescription(
-        "Changes one plan my_air_plan_get returned, all or none, in one write that leaves a snapshot for undo. " +
-            "Add tasks and keep their status and next step current freely; delete or move milestones and tasks only after the " +
-            "user agreed. changes is a JSON array applied in order: " +
-            "{\"op\":\"set_description\",\"description\":\"...\"} (sets the plan's ideal state, Markdown; null clears it), " +
-            "{\"op\":\"add_milestone\",\"title\":\"...\",\"description\":\"...\",\"index\":0} (description and index optional, index default last), " +
-            "{\"op\":\"add_task\",\"milestone\":\"M1\",\"title\":\"...\",\"description\":\"...\",\"index\":0}, " +
-            "{\"op\":\"update\",\"id\":\"T4\",\"title\":\"...\",\"description\":\"...\",\"status\":\"waiting\",\"next\":\"...\"} (fields " +
-            "optional; description or next null clears it; a milestone takes title, description and status open or done). " +
-            "Descriptions are Markdown: what the plan, milestone or task is about and how it is to be done, not its progress. " +
-            "{\"op\":\"move\",\"id\":\"T4\",\"milestone\":\"M2\",\"index\":0} (index after the move; milestone optional for a task, its own " +
-            "by default, and not given for a milestone), " +
-            "{\"op\":\"delete\",\"id\":\"T4\"} (a milestone only when all its tasks are done or canceled). " +
-            "Plan sections: {\"op\":\"set_constraints\",\"constraints\":\"...\"} (Markdown rules the work follows; null clears), " +
-            "{\"op\":\"add_decision\",\"text\":\"...\",\"session\":\"<session id>\"} (D<n>, dated today; session optional), " +
-            "{\"op\":\"add_requirement\",\"text\":\"...\",\"eval\":\"code\",\"tasks\":[\"T2\"],\"index\":0} (R<n>, text one sentence on one line; eval says how it is proven: " +
-            "assert, code, questions or judge; tasks and index optional, tasks of this plan, each once), " +
-            "{\"op\":\"add_evidence\",\"id\":\"R1\",\"evidence\":\"commit 4c91271\"} (one item, exactly one of: 'test <Class> › <name>', " +
-            "'commit <7-40 lowercase hex>', 'checked: <what was done>', 'not done: <why>'; a requirement with evidence and no 'not done:' item is proven, " +
-            "with one it is not done), " +
-            "{\"op\":\"set_review\",\"status\":\"in_progress\",\"commit\":\"abc1234\"} (status not_done, in_progress or done, dated today; " +
-            "commit optional: kept when absent, null clears it, else 7-40 lowercase hex), " +
-            "{\"op\":\"add_blocker\",\"text\":\"...\"} (B<n>, a finding of the review, one line). " +
-            "update and delete take R<n>, D<n> and B<n> ids too: update R1 takes text, eval, tasks and evidence (an array replacing the list), " +
-            "D1 takes text, B1 takes text and resolved (true or false). " +
-            "New ids (M<n>, T<n>) are unique across all plans and never reused; R<n>, D<n> and B<n> within the plan. Returns the plan after the change.",
+        "Changes one plan, all or none, in one write that leaves a snapshot for undo. " +
+            "Add tasks and update status/next freely; delete or move milestones/tasks/sections only after the user agreed. " +
+            "changes is a JSON array applied in order: " +
+            "{\"op\":\"set_description\",\"description\":\"...\"} (ideal state, Markdown; null clears), " +
+            "{\"op\":\"add_milestone\",\"title\":\"...\",\"description\":\"...\",\"index\":0}, " +
+            "{\"op\":\"add_task\",\"milestone\":\"M1\",\"title\":\"...\",\"description\":\"...\",\"index\":0,\"dependsOn\":[\"T2\"],\"refs\":[\"PR #7708\"]}, " +
+            "{\"op\":\"update\",\"id\":\"T4\",\"title\":\"...\",\"description\":\"...\",\"status\":\"waiting\",\"next\":\"...\",\"dependsOn\":[...],\"refs\":[...]} (milestone takes title, description, status open|done), " +
+            "{\"op\":\"move\",\"id\":\"T4\",\"milestone\":\"M2\",\"index\":0}, {\"op\":\"delete\",\"id\":\"T4\"}, " +
+            "{\"op\":\"set_constraints\",\"constraints\":\"...\"}, " +
+            "{\"op\":\"add_decision\",\"text\":\"...\",\"session\":\"<id>\"}, " +
+            "{\"op\":\"add_requirement\",\"text\":\"...\",\"eval\":\"assert|code|questions|judge\",\"tasks\":[\"T2\"],\"index\":0}, " +
+            "{\"op\":\"add_evidence\",\"id\":\"R1\",\"evidence\":\"test <Class> › <name>|commit <sha>|checked: ...|not done: ...\"}, " +
+            "{\"op\":\"set_review\",\"status\":\"not_done|in_progress|done\",\"commit\":\"<sha>\"}, " +
+            "{\"op\":\"add_blocker\",\"text\":\"...\"}. " +
+            "update/delete accept R<n>, D<n>, B<n> too. Returns a compact report (progress, created/updated/deleted ids) by default; pass full true for the whole plan.",
     )
     suspend fun my_air_plan_apply(
         @McpDescription("The plan's folder path, as my_air_plan_get gives it.") plan: String,
         @McpDescription("The JSON array of changes.") changes: String,
+        @McpDescription("true: return the full plan JSON instead of a compact report; default false.") full: Boolean? = null,
     ): String = withFolders { service, folders ->
         val id = requireNotNull(folders.findByPath(plan)?.takeIf { it.plan != null }) { "no plan folder at '$plan'" }.id
-        service.updateFolders(ChangeSource.MCP) { PlanChanges.apply(it, id, changes, LocalDate.now()) }
-        service.folders.planJson(checkNotNull(service.folders.find(id)), service.sessions, service.live, PlanFiles.getInstance().store.read(), ZoneId.systemDefault())
+        lateinit var report: PlanChanges.Report
+        service.updateFolders(ChangeSource.MCP) { PlanChanges.applyWithReport(it, id, changes, LocalDate.now()).also { r -> report = r }.folders }
+        val updatedFolder = checkNotNull(service.folders.find(id))
+        if (full == true) service.folders.planJson(updatedFolder, service.sessions, service.live, PlanFiles.getInstance().store.read(), ZoneId.systemDefault())
+        else service.folders.planApplyJson(updatedFolder, report)
     }
 
     @McpTool
@@ -356,34 +377,58 @@ class FoldersMcpToolset : McpToolset {
 
     @McpTool
     @McpDescription(
-        "Snapshots of the folder structure, newest first, each taken just before a change: name, taken, source " +
-        "(ui: the user in the tree; auto: a new session filed, or one continued by /clear; mcp: a change list; brief: a folder a session's brief created; restore: a " +
-        "restore), and its folder and session counts.",
+        "Snapshots newest first, each taken just before a change: name, taken, source (ui, auto, mcp, brief, restore) and counts. " +
+        "Pass plan (a plan folder path) to list per-plan snapshots instead of global folder-structure snapshots.",
     )
-    suspend fun my_air_history_list(): String = onEdt { it.history.toJson() }
+    suspend fun my_air_history_list(
+        @McpDescription("Optional plan folder path, e.g. rtm-cloud/mcp-orchestrator, to list snapshots of that plan alone.")
+        plan: String? = null,
+    ): String = withFolders { service, folders ->
+        if (plan == null) service.history.toJson { id -> service.planFiles.read(id) }
+        else {
+            val id = requireNotNull(folders.findByPath(plan)?.takeIf { it.plan != null }) { "no plan folder at '$plan'" }.id
+            service.planFiles.historyJson(id)
+        }
+    }
 
     @McpTool
     @McpDescription(
-        "Replaces the folder structure, plans included, with a snapshot from my_air_history_list; the replaced version is snapshotted too. " +
-        "To undo the user's last change made by an agent, restore the newest snapshot with source mcp. Restoring replaces " +
-        "everything, so any snapshot newer than the one restored marks a change that will be lost: name those to the user " +
-        "and ask before restoring. Returns the folder tree after the restore.",
+        "Restores a snapshot from my_air_history_list (snapshotting the replaced version first). " +
+        "With plan given, restores ONLY that single plan without touching other plans or folders (keeping higher id counters). " +
+        "Without plan, replaces the whole folder structure. Ask the user before restoring.",
     )
-    suspend fun my_air_history_restore(@McpDescription("The snapshot's name.") name: String): String = withFolders { service, _ ->
-        val restored = try {
-            SessionFolders.parse(service.history.read(name))
-        } catch (e: IllegalArgumentException) {
-            throw e
-        } catch (e: Exception) {
-            throw IllegalArgumentException("snapshot '$name' is not a valid structure: ${e.message}", e)
+    suspend fun my_air_history_restore(
+        @McpDescription("The snapshot's name.") name: String,
+        @McpDescription("Optional plan folder path to restore only that plan from its per-plan history.") plan: String? = null,
+    ): String = withFolders { service, folders ->
+        if (plan != null) {
+            val id = requireNotNull(folders.findByPath(plan)?.takeIf { it.plan != null }) { "no plan folder at '$plan'" }.id
+            val restoredPlan = try {
+                service.planFiles.readHistory(id, name)
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: Exception) {
+                throw IllegalArgumentException("snapshot '$name' is not a valid plan: ${e.message}", e)
+            }
+            service.updateFolders(ChangeSource.RESTORE) { it.restorePlan(id, restoredPlan) }
+            val updated = checkNotNull(service.folders.find(id))
+            service.folders.planApplyJson(updated, PlanChanges.Report(service.folders, emptyList(), listOf("restored:$name"), emptyList()))
+        } else {
+            val restored = try {
+                SessionFolders.parse(service.history.read(name)) { id -> service.planFiles.read(id) }
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: Exception) {
+                throw IllegalArgumentException("snapshot '$name' is not a valid structure: ${e.message}", e)
+            }
+            service.updateFolders(ChangeSource.RESTORE) { it.restore(restored) }
+            treeJson(service.folders)
         }
-        service.updateFolders(ChangeSource.RESTORE) { it.restore(restored) }
-        treeJson(service.folders)
     }
 
     /** The folder tree of [folders] with its review and canvas folders marked; on the EDT, where both services keep their state. */
-    private fun treeJson(folders: SessionFolders) =
-        folders.treeJson(ReviewService.getInstance().reviews.keys, CanvasService.getInstance().canvases.keys)
+    private fun treeJson(folders: SessionFolders, includeSessions: Boolean = false) =
+        folders.treeJson(ReviewService.getInstance().reviews.keys, CanvasService.getInstance().canvases.keys, includeSessions)
 
     /** The plan folders of [dir], or an error telling the agent how one is made. */
     private fun planFolders(folders: SessionFolders, dir: String): List<Folder> = folders.planFoldersOf(Path.of(dir)).ifEmpty {

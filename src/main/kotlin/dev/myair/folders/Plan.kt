@@ -26,9 +26,18 @@ enum class PlanStatus {
 
 /**
  * A task of a plan; its id `T<n>` is unique across `structure.json` and never reused, so a brief names it alone. [title] is
- * its name; [description], like a milestone's and a plan's, is Markdown.
+ * its name; [description], like a milestone's and a plan's, is Markdown; [dependsOn] lists ids of tasks in the same plan
+ * that precede this one; [refs] holds short external references such as `"PR #7708"` or `"TR-10904"`.
  */
-data class PlanTask(val id: String, val title: String, val status: PlanStatus = PlanStatus.PENDING, val next: String? = null, val description: String? = null)
+data class PlanTask(
+    val id: String,
+    val title: String,
+    val status: PlanStatus = PlanStatus.PENDING,
+    val next: String? = null,
+    val description: String? = null,
+    val dependsOn: List<String> = emptyList(),
+    val refs: List<String> = emptyList(),
+)
 
 /** A milestone of a plan, `M<n>` like a task's id; [done] is set by hand, not derived from its tasks. */
 data class Milestone(val id: String, val title: String, val done: Boolean = false, val tasks: List<PlanTask> = emptyList(), val description: String? = null)
@@ -100,7 +109,31 @@ data class Plan(
     init {
         require(next.keys.all { it in ENTRY_PREFIXES } && next.values.all { it > 1 }) { "bad next $next" }
         require(constraints?.isBlank() != true) { "blank constraints" }
-        val tasks = tasks().map { it.id }.toSet()
+        val allTasks = tasks()
+        val tasks = allTasks.map { it.id }.toSet()
+        allTasks.forEach { t ->
+            require(t.id !in t.dependsOn) { "task ${t.id} cannot depend on itself" }
+            require(t.dependsOn.all { it in tasks }) { "task ${t.id} depends on tasks ${t.dependsOn - tasks} not of its plan" }
+            require(t.dependsOn.toSet().size == t.dependsOn.size) { "task ${t.id} names a dependency twice: ${t.dependsOn}" }
+            t.refs.forEach { r ->
+                require(r.isNotBlank()) { "blank ref in task ${t.id}" }
+                requireOneLine(r) { "ref in task ${t.id}" }
+            }
+            require(t.refs.toSet().size == t.refs.size) { "task ${t.id} names a ref twice: ${t.refs}" }
+        }
+        val byId = allTasks.associateBy { it.id }
+        val state = mutableMapOf<String, Int>() // 1 = visiting, 2 = visited
+        fun dfs(id: String, path: List<String>) {
+            state[id] = 1
+            for (dep in byId[id]?.dependsOn.orEmpty()) {
+                when (state[dep]) {
+                    1 -> throw IllegalArgumentException("dependency cycle: ${(path.dropWhile { it != dep } + dep).joinToString(" -> ")}")
+                    null -> dfs(dep, path + dep)
+                }
+            }
+            state[id] = 2
+        }
+        allTasks.forEach { if (it.id !in state) dfs(it.id, listOf(it.id)) }
         val ids = requirements.map { it.id } + decisions.map { it.id } + review?.blockers.orEmpty().map { it.id }
         require(ids.toSet().size == ids.size) { "duplicate plan entry ids $ids" }
         ids.forEach { id -> require(id.drop(1).toIntOrNull()?.let { it in 1 until (next[id.take(1)] ?: 1) } == true) { "bad entry id '$id' with next $next" } }
@@ -124,11 +157,20 @@ data class Plan(
 
     fun tasks() = milestones.flatMap { it.tasks }
 
+    /** Ids of tasks in [taskId]'s `dependsOn` that are not yet closed (`done` or `canceled`). */
+    fun openDependenciesOf(taskId: String): List<String> {
+        val byId = tasks().associateBy { it.id }
+        return byId[taskId]?.dependsOn.orEmpty().filter { dep -> byId[dep]?.status?.closed != true }
+    }
+
     /** Whether removing the plan loses nothing but its description: no milestone, constraints, decision, requirement or review. */
     val removable get() = milestones.isEmpty() && constraints == null && decisions.isEmpty() && requirements.isEmpty() && review == null
 
-    /** Whether the plan holds anything `structure.json` version 5 brought, so the file must be written as version 5. */
+    /** Whether the plan holds anything `structure.json` version 5 brought, so the file must be written as version 5+. */
     val usesVersion5 get() = constraints != null || decisions.isNotEmpty() || requirements.isNotEmpty() || review != null || next.isNotEmpty()
+
+    /** Whether the plan holds anything version 6 brought (`dependsOn` or `refs` on tasks). */
+    val usesVersion6 get() = tasks().any { it.dependsOn.isNotEmpty() || it.refs.isNotEmpty() }
 
     companion object {
         val ENTRY_PREFIXES = setOf("R", "D", "B")

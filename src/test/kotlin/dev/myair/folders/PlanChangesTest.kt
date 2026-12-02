@@ -168,4 +168,29 @@ class PlanChangesTest {
         assertEquals(ReviewStatus.DONE to "abc1234", kept.status to kept.commit)
         assertNull(PlanChanges.apply(first, "p", """[{"op":"set_review","status":"done","commit":null}]""", today).plan().review!!.commit)
     }
+
+    @Test
+    fun `tasks support dependsOn and refs, refuse cycles, round-trip as version 6, and clean up dependsOn on delete`() {
+        val withDeps = apply(
+            """[{"op":"add_task","milestone":"M1","title":"Step 2","dependsOn":["T2"],"refs":["TR-10904","PR #7708"]},
+                {"op":"add_task","milestone":"M1","title":"Step 3","dependsOn":["T5"]}]""",
+        )
+        val plan = withDeps.plan()
+        assertEquals(listOf("T2"), plan.openDependenciesOf("T5"))
+        assertEquals(listOf("TR-10904", "PR #7708"), plan.tasks().first { it.id == "T5" }.refs)
+        // Round-trip via JSON (version 6)
+        val parsed = SessionFolders.parse(withDeps.toJson())
+        assertEquals(withDeps, parsed)
+        // Cycle refused
+        val cycleError = assertThrows<IllegalArgumentException> {
+            PlanChanges.apply(withDeps, "p", """[{"op":"update","id":"T2","dependsOn":["T6"]}]""", today)
+        }
+        assertTrue("dependency cycle" in cycleError.message!!, cycleError.message)
+        // Closing T2 unblocks T5
+        val doneT2 = PlanChanges.apply(withDeps, "p", """[{"op":"update","id":"T2","status":"done"}]""", today)
+        assertEquals(emptyList(), doneT2.plan().openDependenciesOf("T5"))
+        // Deleting T2 cleans T2 out of T5.dependsOn automatically
+        val deletedT2 = PlanChanges.apply(withDeps, "p", """[{"op":"delete","id":"T2"}]""", today)
+        assertEquals(emptyList(), deletedT2.plan().tasks().first { it.id == "T5" }.dependsOn)
+    }
 }

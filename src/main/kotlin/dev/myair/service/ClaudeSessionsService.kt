@@ -100,6 +100,8 @@ class ClaudeSessionsService : Disposable {
 
     val history: StructureHistory get() = structure.history
 
+    val planFiles: dev.myair.folders.PlanFilesStore get() = structure.plans
+
     /** Counts the times the conversation index changed, so a search over it can tell its result is out of date. */
     var indexGeneration = 0
         private set

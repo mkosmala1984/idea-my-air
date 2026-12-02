@@ -1,5 +1,6 @@
 package dev.myair.mcp
 
+import com.google.gson.JsonParser
 import com.intellij.mcpserver.McpExpectedError
 import com.intellij.mcpserver.McpToolset
 import com.intellij.mcpserver.annotations.McpDescription
@@ -9,6 +10,7 @@ import dev.myair.review.ReviewChanges
 import dev.myair.review.ReviewGit
 import dev.myair.review.ReviewService
 import dev.myair.review.readGit
+import dev.myair.review.reviewApplyJson
 import dev.myair.review.reviewJson
 import dev.myair.review.storeBase
 import dev.myair.service.ActiveSession
@@ -67,18 +69,24 @@ class ReviewMcpToolset : McpToolset {
             "needs comment (the pull request comment id); reason, commit and comment are optional otherwise, and one left out or null " +
             "is cleared), " +
             "{\"op\":\"add_question\",\"text\":\"...\",\"reviewer\":\"...\"} (Q<n>, a question for the author; reviewer optional), " +
-            "{\"op\":\"resolve_question\",\"id\":\"Q2\"}. An unknown op or field fails naming the change. Returns the review as my_air_review_get does.",
+            "{\"op\":\"resolve_question\",\"id\":\"Q2\"}. An unknown op or field fails naming the change. Returns a compact summary by default; pass full true for the full review.",
     )
     suspend fun my_air_review_apply(
         @McpDescription("The review folder's id or path, as for my_air_review_get.") folder: String,
         @McpDescription("The JSON array of changes.") changes: String,
+        @McpDescription("true: return the full review with git facts instead of a compact summary; default false.") full: Boolean? = null,
     ): String {
         // A new base is checked against git off the EDT first and stored as the branch's myAirBase (storeBase), so a
         // review is never stored against a base git cannot count from.
         val (before, after) = withReview(folder) { service, id -> service.review(id).let { it to ReviewChanges.apply(it, changes) } }
         val newBase = after.base != before.base
         if (newBase) withContext(Dispatchers.IO) { storeBase(before, after.base) }?.let { throw McpExpectedError("base ${after.base} refused: $it") }
-        return reviewJsonOf(folder) { service, id -> service.update(id) { ReviewChanges.apply(it, changes) }.also { if (newBase) ActiveSession.baseStored() } }
+        val count = try { JsonParser.parseString(changes).takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0 } catch (_: Exception) { 0 }
+        if (full == true) return reviewJsonOf(folder) { service, id -> service.update(id) { ReviewChanges.apply(it, changes) }.also { if (newBase) ActiveSession.baseStored() } }
+        return withReview(folder) { service, id ->
+            val updated = service.update(id) { ReviewChanges.apply(it, changes) }.also { if (newBase) ActiveSession.baseStored() }
+            reviewApplyJson(ClaudeSessionsService.getInstance().folders, id, updated, count)
+        }
     }
 
     @McpTool

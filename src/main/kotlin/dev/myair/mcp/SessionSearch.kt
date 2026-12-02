@@ -15,7 +15,7 @@ import java.time.format.DateTimeParseException
  */
 data class SessionPage(val total: Int, val offset: Int, val sessions: List<ClaudeSession>, val snippets: Map<String, String> = emptyMap())
 
-const val DEFAULT_LIMIT = 50
+const val DEFAULT_LIMIT = 20
 const val MAX_LIMIT = 100
 
 /** Characters of each prompt an agent gets: enough to judge a topic, few enough for a page to fit its output limit. */

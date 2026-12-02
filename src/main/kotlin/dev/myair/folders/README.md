@@ -14,22 +14,23 @@ The user's folder tree of Folders mode and the plans of plan folders, as one imm
     - Queries: `all`, `find`, `folderOf`, `projectFolder(cwd)`, `startFolder(id)`, `ancestry`, `planFolderAt`, `planFoldersOf(dir)`, `planParentFor(dir)` (where a new plan for `dir` goes), `findTask`, `findMilestone`, `taskOf(session)`, `placeOf(session)`, `findByPath`, `pathOf`, `children`, `nameTaken`, `canAddPlan`, `canHold`, `sessionCount`.
     - Folder edits: `createFolder`, `rename`, `delete`, `moveFolder`, `assign`, `unfile`, `carryOver(from, to, scanned)`, `bind`, `unbind`, `setWorkdir`, `briefFolder(path, newId)`.
     - Plan edits: `addPlan`, `removePlan`, `setDescription`, `addMilestone`, `addTask`, `editMilestone`, `editTask`, `moveMilestone`, `moveTask`, `deletePlanItem`, `setConstraints`, `addDecision`, `editDecision`, `addRequirement`, `editRequirement`, `setReview`, `addBlocker`, `editBlocker`, `deleteEntry`.
-    - Storage: `restore(snapshot)`, `toJson()`, `SessionFolders.parse(text)`.
+    - Storage: `restore(snapshot)`, `restorePlan(folderId, snapshot)`, `toJson()`, `toExternalJson()`, `SessionFolders.parse(text, loadPlan)`.
 - `Plan.kt`
   - `enum PlanStatus`: `PENDING`, `IN_PROGRESS`, `WAITING`, `BLOCKED`, `DONE`, `CANCELED`, serialized as lowercase `label`. It also has `closed` and `PlanStatus.of(label)`.
-  - `data class PlanTask`, `data class Milestone` and `data class Plan` (description, milestones, `constraints`, `decisions`, `requirements`, `review`, `next`), with `tasks()` and `usesVersion5`.
+  - `data class PlanTask` (`id`, `title`, `status`, `next`, `description`, `dependsOn`, `refs`), `data class Milestone` and `data class Plan` (description, milestones, `constraints`, `decisions`, `requirements`, `review`, `next`), with `tasks()`, `openDependenciesOf(taskId)`, `usesVersion5` and `usesVersion6`.
   - `Requirement` (`status` derived from its evidence: `RequirementStatus` `UNPROVEN`/`NOT_DONE`/`PROVEN`), `EvalKind`, `Decision`, `Review` with `ReviewStatus`, `Blocker`, `requireEvidence(item)` and `Plan.ENTRY_PREFIXES` (`R`, `D`, `B`).
   - `fun progress(tasks)`: `"done/not canceled"`.
 - `FolderChanges.kt`
   - `object FolderChanges`, with `apply(structure, changes, scanned, projects, reviews, canvases, newId)` returning `Applied(folders, canvases)`: the folders and the ids of the folders the list made canvas folders (still in the structure); it runs `refuseKindPlacement` with those counted. Writing their `canvas.json` is the caller's.
   - Ops: `create` (`plan`, `canvas` optional), `add_plan`, `add_canvas`, `bind`, `unbind`, `set_workdir`, `rename`, `move`, `delete`, `assign`.
 - `PlanChanges.kt`
-  - `object PlanChanges`, with `apply(structure, folderId, changes, today)`.
-  - Ops: `set_description`, `add_milestone`, `add_task`, `set_constraints`, `add_decision`, `add_requirement`, `add_evidence`, `set_review`, `add_blocker`, `update`, `move`, `delete`.
+  - `object PlanChanges`, with `apply(structure, folderId, changes, today)` and `applyWithReport(structure, folderId, changes, today)` returning `Report(folders, created, updated, deleted)`.
+  - Ops: `set_description`, `add_milestone`, `add_task` (with optional `dependsOn`, `refs`), `set_constraints`, `add_decision`, `add_requirement`, `add_evidence`, `set_review`, `add_blocker`, `update`, `move`, `delete`.
 - `KindPlacement.kt`: `placementProblem(before, after, reviews, canvases, added)`, `refuseKindPlacement(before, after, reviews, canvases, added)` (`added`: canvas folders the write makes, counted in `after` only) and `inReviewOrCanvas(structure, reviews, canvases, id)` (what the tree's menus disable plan items with), the rules for review and canvas folders, whose ids `SessionFolders` does not know (see Invariants).
 - `StructureStore.kt`
   - `enum ChangeSource`: `UI`, `AUTO`, `MCP`, `BRIEF`, `RESTORE`, written as a lowercase `label`.
-  - `class StructureStore(file, history)`, with `read()` and `@Synchronized update(source, op)`.
+  - `class StructureStore(file, history, plans)`, with `read()` (migrating legacy inline plans to `plans/<folderId>.json`) and `@Synchronized update(source, op)` (writing only changed plan files and rewriting `structure.json` only when the folder skeleton changed).
+- `PlanFilesStore.kt`: `class PlanFilesStore(dir, historyDir, keep = 20, clock)`, storing `~/.my-air/plans/<folderId>.json` and per-plan snapshots under `plans/history/` (`read`, `write`, `delete`, `listHistory`, `readHistory`).
 - `StructureHistory.kt`: `data class Snapshot(name, taken, source)` and `class StructureHistory(dir, keep = 20, clock)`, with `snapshot`, `list` (newest first) and `read`.
 
 ## Invariants

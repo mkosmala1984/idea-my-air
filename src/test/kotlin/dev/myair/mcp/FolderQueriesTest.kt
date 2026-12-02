@@ -87,14 +87,14 @@ class FolderQueriesTest {
     }
 
     @Test
-    fun `the tree json names each folder's working directory, null when unset`() {
+    fun `the tree json names each folder's working directory, omitting it when unset`() {
         val tree = JsonParser.parseString(structure.setWorkdir("fixes", "/work").treeJson()).asJsonArray[0].asJsonObject
-        assertTrue(tree["workdir"].isJsonNull)
+        assertTrue(!tree.has("workdir"))
         assertEquals("/work", tree.getAsJsonArray("folders").map { it.asJsonObject }.single { it["path"].asString.endsWith("fixes") }["workdir"].asString)
     }
 
     @Test
-    fun `pages count every match, default to 50 and refuse more than 100`() {
+    fun `pages count every match, default to 20 and refuse more than 100`() {
         val page = findSessions(sessions, structure, now, null, null, null, null, null, 1, 2) { null }
         assertEquals(4, page.total)
         assertEquals(listOf("tf", "fix"), page.sessions.map { it.id })
@@ -139,16 +139,19 @@ class FolderQueriesTest {
     }
 
     @Test
-    fun `the json gives each session its folder path or null, and prompts cut short`() {
+    fun `the json omits prompts and null folder by default, includes prompts and liveStatus when present`() {
         val long = "x".repeat(PROMPT_CHARS + 50)
+        val live = mapOf("fix" to LiveSession(1, "cli", SessionStatus.WORKING, null, java.time.Instant.EPOCH, Path.of("/rtm"), java.time.Instant.EPOCH))
         val page = SessionPage(1, 0, listOf(session("fix", "Fix", "/rtm", now, listOf(long, "b"))))
-        val json = JsonParser.parseString(page.toJson(structure, zone)).asJsonObject
-        val entry = json.getAsJsonArray("sessions")[0].asJsonObject
-        assertEquals("rtm/fixes", entry["folder"].asString)
-        assertEquals(PROMPT_CHARS, entry.getAsJsonArray("prompts")[0].asString.length)
-        assertEquals("2026-10-24T12:00+02:00", entry["lastMessage"].asString)
+        val compact = JsonParser.parseString(page.toJson(structure, zone, live)).asJsonObject.getAsJsonArray("sessions")[0].asJsonObject
+        assertEquals("rtm/fixes", compact["folder"].asString)
+        assertEquals("working", compact["liveStatus"].asString)
+        assertTrue(!compact.has("prompts"))
+        val withPrompts = JsonParser.parseString(page.toJson(structure, zone, live, includePrompts = true)).asJsonObject.getAsJsonArray("sessions")[0].asJsonObject
+        assertEquals(PROMPT_CHARS, withPrompts.getAsJsonArray("prompts")[0].asString.length)
+        assertEquals("2026-10-24T12:00+02:00", withPrompts["lastMessage"].asString)
         val unfiled = JsonParser.parseString(SessionPage(1, 0, listOf(session("tf", "T", "/t", now))).toJson(structure, zone)).asJsonObject
-        assertEquals(true, unfiled.getAsJsonArray("sessions")[0].asJsonObject["folder"].isJsonNull)
+        assertTrue(!unfiled.getAsJsonArray("sessions")[0].asJsonObject.has("folder"))
     }
 
     @Test
@@ -162,12 +165,15 @@ class FolderQueriesTest {
     }
 
     @Test
-    fun `the tree json names folders by path with the sessions filed directly in them`() {
-        val tree = JsonParser.parseString(structure.treeJson()).asJsonArray
-        val rtm = tree[0].asJsonObject
-        assertEquals("rtm", rtm["path"].asString)
-        assertEquals(listOf("old"), rtm.getAsJsonArray("sessions").map { it.asString })
-        assertEquals("rtm/fixes", rtm.getAsJsonArray("folders")[0].asJsonObject["path"].asString)
+    fun `the tree json gives sessionCount by default and full session ids when includeSessions is true`() {
+        val compact = JsonParser.parseString(structure.treeJson()).asJsonArray[0].asJsonObject
+        assertEquals("rtm", compact["path"].asString)
+        assertEquals(1, compact["sessionCount"].asInt)
+        assertTrue(!compact.has("sessions"))
+        assertEquals("rtm/fixes", compact.getAsJsonArray("folders")[0].asJsonObject["path"].asString)
+        val full = JsonParser.parseString(structure.treeJson(includeSessions = true)).asJsonArray[0].asJsonObject
+        assertEquals(listOf("old"), full.getAsJsonArray("sessions").map { it.asString })
+        assertTrue(!full.has("sessionCount"))
     }
 
     @Test
@@ -181,7 +187,7 @@ class FolderQueriesTest {
         val json = JsonParser.parseString(planned.planJson(planned.find("p")!!, sessionList, live, managers, zone)).asJsonObject
         assertEquals(json, JsonParser.parseString(planned.plansJson(listOf(planned.find("p")!!), sessionList, live, managers, zone)).asJsonArray.single())
         assertEquals("m", json["manager"].asString)
-        assertEquals(true, JsonParser.parseString(planned.planJson(planned.find("p")!!, sessionList, live, PlanManagers(), zone)).asJsonObject["manager"].isJsonNull)
+        assertTrue(!JsonParser.parseString(planned.planJson(planned.find("p")!!, sessionList, live, PlanManagers(), zone)).asJsonObject.has("manager"))
         assertEquals("plan", json["folder"].asString)
         assertEquals("ship", json["description"].asString)
         val milestone = json.getAsJsonArray("milestones")[0].asJsonObject
@@ -189,7 +195,7 @@ class FolderQueriesTest {
         val task = milestone.getAsJsonArray("tasks")[0].asJsonObject
         assertEquals(listOf("T2", "in_progress", "dates"), listOf("id", "status", "next").map { task[it].asString })
         val sessions = task.getAsJsonArray("sessions").map { it.asJsonObject }
-        assertEquals(listOf("a" to "working", "bb" to null), sessions.map { it["id"].asString to it["status"].takeUnless { s -> s.isJsonNull }?.asString })
+        assertEquals(listOf("a" to "working", "bb" to null), sessions.map { it["id"].asString to it["status"]?.asString })
         assertEquals("0/1 tasks done", JsonParser.parseString(planned.treeJson()).asJsonArray[1].asJsonObject["plan"].asString)
     }
 
@@ -224,13 +230,70 @@ class FolderQueriesTest {
     }
 
     @Test
-    fun `a plan without sections has null constraints and review and empty lists`() {
+    fun `a plan without sections omits empty fields`() {
         val planned = structure.createFolder(null, "p", "plan", dirs = listOf(Path.of("/plan").toString()), plan = Plan())
         val json = JsonParser.parseString(planned.planJson(planned.find("p")!!, emptyList(), emptyMap(), PlanManagers(), zone)).asJsonObject
-        assertEquals(true, json["constraints"].isJsonNull)
-        assertEquals(true, json["review"].isJsonNull)
-        assertEquals(0, json.getAsJsonArray("decisions").size())
-        assertEquals(0, json.getAsJsonArray("requirements").size())
+        listOf("constraints", "review", "decisions", "requirements", "milestones").forEach { kotlin.test.assertFalse(json.has(it), it) }
+    }
+
+    @Test
+    fun `plan json supports compact mode, status filter, milestone filter, single task view and compact apply report`() {
+        val plan = Plan(
+            description = "Long ideal state",
+            constraints = "Long constraints",
+            decisions = listOf(Decision("D1", "2026-12-01", "d")),
+            requirements = listOf(Requirement("R1", "r", EvalKind.CODE, listOf("T2"), listOf("commit abcdef1"))),
+            milestones = listOf(
+                Milestone("M1", "Phase 1", tasks = listOf(
+                    PlanTask("T2", "Done one", PlanStatus.DONE, description = "desc2"),
+                    PlanTask("T3", "Waiting one", PlanStatus.WAITING, next = "review PR", description = "desc3"),
+                ), description = "m1 desc"),
+                Milestone("M4", "Phase 2", tasks = listOf(PlanTask("T5", "Pending one", PlanStatus.PENDING))),
+            ),
+            next = mapOf("D" to 2, "R" to 2),
+        )
+        val planned = structure.copy(nextId = 6).createFolder(null, "p", "plan", plan = plan)
+        val folder = planned.find("p")!!
+
+        val compact = JsonParser.parseString(planned.planJson(folder, emptyList(), emptyMap(), PlanManagers(), zone, compact = true)).asJsonObject
+        assertTrue(!compact.has("description"))
+        assertTrue(!compact.has("constraints"))
+        assertTrue(!compact.has("decisions"))
+        assertEquals(1, compact["decisionsCount"].asInt)
+        assertEquals("1/1 proven", compact["requirementsSummary"].asString)
+        assertTrue(!compact.getAsJsonArray("milestones")[0].asJsonObject.has("description"))
+
+        val waiting = JsonParser.parseString(planned.planJson(folder, emptyList(), emptyMap(), PlanManagers(), zone, statusFilter = "waiting")).asJsonObject
+        assertEquals(1, waiting.getAsJsonArray("milestones").size())
+        assertEquals(listOf("T3"), waiting.getAsJsonArray("milestones")[0].asJsonObject.getAsJsonArray("tasks").map { it.asJsonObject["id"].asString })
+
+        val open = JsonParser.parseString(planned.planJson(folder, emptyList(), emptyMap(), PlanManagers(), zone, statusFilter = "open")).asJsonObject
+        assertEquals(2, open.getAsJsonArray("milestones").size())
+
+        val oneMilestone = JsonParser.parseString(planned.planJson(folder, emptyList(), emptyMap(), PlanManagers(), zone, milestoneFilter = "M4")).asJsonObject
+        assertEquals(listOf("M4"), oneMilestone.getAsJsonArray("milestones").map { it.asJsonObject["id"].asString })
+
+        val oneTask = JsonParser.parseString(planned.planJson(folder, emptyList(), emptyMap(), PlanManagers(), zone, taskFilter = "T3")).asJsonObject
+        assertEquals("M1", oneTask["milestone"].asString)
+        assertEquals("desc3", oneTask.getAsJsonObject("task")["description"].asString)
+
+        val report = dev.myair.folders.PlanChanges.applyWithReport(planned, "p", """[{"op":"add_task","milestone":"M4","title":"New"},{"op":"update","id":"T3","status":"done"}]""", java.time.LocalDate.of(2026, 12, 1))
+        val applyJson = JsonParser.parseString(report.folders.planApplyJson(report.folders.find("p")!!, report)).asJsonObject
+        assertEquals(listOf("T6"), applyJson.getAsJsonArray("created").map { it.asString })
+        assertEquals(listOf("T3"), applyJson.getAsJsonArray("updated").map { it.asString })
+        assertEquals("2/4", applyJson["progress"].asString)
+    }
+
+    @Test
+    fun `session tail json carries live status, changed files and last N turns`() {
+        val s = session("s1", "Worker", "/rtm", now).copy(changedFiles = listOf(Path.of("a.kt"), Path.of("b.kt")))
+        val live = LiveSession(1, "cli", SessionStatus.IDLE, null, java.time.Instant.EPOCH, Path.of("/rtm"), java.time.Instant.EPOCH)
+        val turns = (1..5).map { dev.myair.claude.ReplyTurn(it, "p$it", now.toInstant(), listOf("reply $it")) }
+        val json = JsonParser.parseString(sessionTailJson(s, live, turns, 2, zone)).asJsonObject
+        assertEquals("idle", json["liveStatus"].asString)
+        assertEquals(5, json["totalTurns"].asInt)
+        assertEquals(listOf("a.kt", "b.kt"), json.getAsJsonArray("changedFiles").map { it.asString })
+        assertEquals(listOf(4, 5), json.getAsJsonArray("turns").map { it.asJsonObject["index"].asInt })
     }
 
     @Test
@@ -241,7 +304,7 @@ class FolderQueriesTest {
         val outside = json("/main")
         assertEquals(listOf("plan", "old", "m"), listOf(outside["plan"].asString, outside["previous"].asString, outside.getAsJsonObject("manager")["id"].asString))
         assertTrue("set_workdir of 'plan'" in outside["hint"].asString)
-        assertEquals(true, json("/wt/sub")["hint"].isJsonNull)
-        assertEquals(true, json("/main", folder.copy(workdir = Path.of("/main").toString()))["hint"].isJsonNull)
+        assertTrue(!json("/wt/sub").has("hint"))
+        assertTrue(!json("/main", folder.copy(workdir = Path.of("/main").toString())).has("hint"))
     }
 }

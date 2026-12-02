@@ -155,7 +155,7 @@ class SessionFoldersTest {
         val folder = """{"id":"a","name":"a","folders":[],"items":[]}"""
         listOf(
             """{"folders":[]}""",
-            """{"version":6,"nextId":1,"folders":[],"unfiled":[]}""",
+            """{"version":7,"nextId":1,"folders":[],"unfiled":[]}""",
             """{"version":4,"nextId":1,"folders":[]}""",
             """{"version":1,"folders":[{"id":"a","name":"a","folders":[]}]}""",
             """{"version":1,"folders":[{"id":"a","name":"a","folders":[],"items":[{"type":"jira","id":"PW-1"}]}]}""",

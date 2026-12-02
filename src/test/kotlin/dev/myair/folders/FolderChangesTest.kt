@@ -98,7 +98,7 @@ class FolderChangesTest {
         val board = result.folders.findByPath("rtm/board")!!.id
         assertEquals(setOf(board, "tf"), result.canvases)
         // What my_air_folders_get shows once their canvas.json is written: kind canvas on those two only.
-        val kinds = Regex(""""path": "([^"]+)",\s*"kind": "(\w+)"""").findAll(result.folders.treeJson(canvases = result.canvases)).associate { it.groupValues[1] to it.groupValues[2] }
+        val kinds = Regex(""""path":\s*"([^"]+)",\s*"kind":\s*"(\w+)"""").findAll(result.folders.treeJson(canvases = result.canvases)).associate { it.groupValues[1] to it.groupValues[2] }
         assertEquals(mapOf("rtm/board" to "canvas", "testflo" to "canvas"), kinds)
         assertEquals(emptySet(), applied("""[{"op":"create","path":"x","canvas":false}]""").canvases)
         // A canvas created and deleted in the same list leaves no canvas behind.

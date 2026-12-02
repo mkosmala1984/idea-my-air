@@ -214,4 +214,15 @@ class SessionContextTest {
         assertEquals(listOf("rtm/plan", "M1", "T2", "a"), listOf(plan.path, plan.milestone.id, plan.task.id) + plan.others.map { it.id })
         assertEquals(null, planContextOf(on("x", "T9"), structure, emptyList()))
     }
+
+    @Test
+    fun `context equality follows the shown age rather than the exact lastMessage timestamp`() {
+        val now = Instant.parse("2026-10-24T10:05:00Z")
+        val first = contextOf(session(main).copy(lastMessage = now.minusSeconds(10)), cwdExists = true, live = true, read = null, now = now)
+        val second = contextOf(session(main).copy(lastMessage = now.minusSeconds(2)), cwdExists = true, live = true, read = null, now = now)
+        val older = contextOf(session(main).copy(lastMessage = now.minusSeconds(120)), cwdExists = true, live = true, read = null, now = now)
+        assertEquals("now", first.age)
+        assertEquals(first, second)
+        assertEquals("2m", older.age)
+    }
 }

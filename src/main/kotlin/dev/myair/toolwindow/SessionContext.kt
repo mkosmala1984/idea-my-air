@@ -34,7 +34,7 @@ val OUTPUT_EXTENSIONS = setOf("md", "html")
  * not the one checked out now. [commits]: [git]'s branch since its merge base ([Git.commits]). [gitError]: why git could not read [cwd].
  */
 data class SessionContext(
-    val title: String, val lastMessage: Instant, val model: String?, val effort: String?, val profile: String,
+    val title: String, val age: String, val model: String?, val effort: String?, val profile: String,
     val project: String, val projectPath: Path, val cwd: Path, val worktree: Boolean, val startedIn: Path?, val startBranch: String?,
     val desktop: Boolean,
     val addedDirs: List<AddedDirBranch>, val brief: Brief?, val files: List<Path>, val outputs: List<Path>, val artifacts: List<Artifact>,
@@ -52,11 +52,11 @@ data class AddedDirBranch(val path: Path, val branch: String?, val error: String
 data class GitRead(val state: Result<GitState?>, val commits: List<Commit>, val workTree: Path, val addedBranches: Map<Path, Result<String?>>)
 
 /** [git]: null while not read. [ClaudeSession.changedFiles] keeps the order files were first written, without repeats. */
-fun contextOf(session: ClaudeSession, cwdExists: Boolean, live: Boolean, read: GitRead?): SessionContext {
+fun contextOf(session: ClaudeSession, cwdExists: Boolean, live: Boolean, read: GitRead?, now: Instant = Instant.now()): SessionContext {
     val git = read?.state?.getOrNull()
     val workTree = read?.workTree ?: session.cwd
     return SessionContext(
-        session.title, session.lastMessage, session.model, session.effort, session.profile,
+        session.title, shortAge(session.lastMessage, now), session.model, session.effort, session.profile,
         (session.project.fileName ?: session.project).toString(), session.project, workTree, workTree != session.project,
         session.cwd.takeIf { it != workTree }, session.startBranch?.takeIf { git != null && it != git.branch },
         session.desktop,

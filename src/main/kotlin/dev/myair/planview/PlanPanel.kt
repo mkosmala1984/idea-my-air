@@ -13,8 +13,10 @@ import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.wm.IdeFocusManager
+import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBTextField
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
@@ -38,6 +40,7 @@ import dev.myair.folders.SessionFolders
 import dev.myair.folders.progress
 import dev.myair.prompt.Rounded
 import dev.myair.service.ClaudeSessionsService
+import dev.myair.toolwindow.Chip
 import dev.myair.toolwindow.PaneFont
 import dev.myair.toolwindow.Urgency
 import dev.myair.toolwindow.commentLabel
@@ -59,6 +62,7 @@ import java.time.Instant
 import java.time.LocalDate
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.event.DocumentEvent
 
 /**
  * The plan side of a plan tab, in the composer's look: the plan's name and progress, the grey cards of its sections
@@ -81,6 +85,16 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
     private var hideClosed: Boolean
         get() = PropertiesComponent.getInstance().getBoolean(HIDE_CLOSED_KEY)
         set(value) = PropertiesComponent.getInstance().setValue(HIDE_CLOSED_KEY, value)
+    private var filterMode: FilterMode = if (hideClosed) FilterMode.OPEN else FilterMode.ALL
+    private val filterField = JBTextField(14).apply {
+        emptyText.text = "Filter tasks..."
+        document.addDocumentListener(object : DocumentAdapter() {
+            override fun textChanged(e: DocumentEvent) {
+                render(force = true)
+            }
+        })
+    }
+    private val currentFilter get() = PlanFilter(filterMode, filterField.text)
     /**
      * The panel holding each section's and milestone's card, by section or milestone id, so a fold swaps that card alone.
      * A holder stays put: [VerticalLayout] keeps its own order and puts a component added again last, whatever its index.
@@ -98,18 +112,21 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
         open = open?.takeIf { it.edit.current(view.plan) != null }
         val sessions = view.milestones.flatMap { m -> m.tasks.flatMap { it.sessions } }
         val now = Instant.now()
+        val filter = currentFilter
         // What the panel shows, not whole sessions: a working session's transcript changes them on every refresh.
-        val shown = listOf(view.plan, view.folder.name, open?.edit, view.milestones.map { m -> m.tasks.map { t -> t.sessions.map { it.id } } },
+        val shown = listOf(view.plan, view.folder.name, open?.edit, filter, view.milestones.map { m -> m.tasks.map { t -> t.sessions.map { it.id } } },
             sessions.map { listOf(it.title, service.live[it.id]?.status, it.id in service.unread, shortAge(it.lastMessage, now)) })
         if (!force && shown == rendered && !focusOpen) return
         rendered = shown
         val focused = open?.component?.isFocusOwner == true
+        val filterFocused = filterField.isFocusOwner
+        val filteredMilestones = filterMilestones(view.milestones, view.plan, filter, open?.edit?.itemId)
         val content = JPanel(VerticalLayout(JBUI.scale(GAP))).apply {
             isOpaque = false
             add(card { header(view) })
             cards.clear()
             Section.entries.forEach { s -> add(holder(sectionCard(s, view.plan)).also { cards[s.id] = it }) }
-            view.milestones.forEach { m -> add(holder(milestoneCard(m)).also { cards[m.milestone.id] = it }) }
+            filteredMilestones.forEach { m -> add(holder(milestoneCard(m)).also { cards[m.milestone.id] = it }) }
             add(card { addRow(PlanEdit.NewMilestone, "+ Add milestone") })
         }
         PaneFont.growAll(content)
@@ -117,7 +134,10 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
         add(content, BorderLayout.NORTH)
         revalidate()
         repaint()
-        open?.component?.takeIf { focused || focusOpen }?.let { IdeFocusManager.getInstance(project).requestFocus(it, true) }
+        when {
+            open?.component != null && (focused || focusOpen) -> IdeFocusManager.getInstance(project).requestFocus(open!!.component, true)
+            filterFocused -> IdeFocusManager.getInstance(project).requestFocus(filterField, true)
+        }
         focusOpen = false
     }
 
@@ -126,10 +146,6 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
     private fun Panel.header(view: PlanView) {
         row {
             label(view.folder.name).applyToComponent { font = JBFont.h3().asBold() }.shrinkable()
-            checkBox("Hide done").applyToComponent {
-                isSelected = hideClosed
-                addActionListener { hideClosed = isSelected; render(force = true) }
-            }
             actions(
                 action("Expand All", AllIcons.Actions.Expandall) { foldAll(true) },
                 action("Collapse All", AllIcons.Actions.Collapseall) { foldAll(false) },
@@ -144,11 +160,30 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
             requirementsSummary(view.plan.requirements)?.let { cell(commentLabel(it)) }
             cell(commentLabel(reviewSummary(view.plan.review)))
         }
+        val waiting = counts[PlanStatus.WAITING] ?: 0
+        val working = counts[PlanStatus.IN_PROGRESS] ?: 0
+        val ready = tasks.count { !it.status.closed && view.plan.openDependenciesOf(it.id).isEmpty() }
+        fun Row.modeLink(mode: FilterMode, text: String) {
+            link(text) {
+                filterMode = mode
+                if (mode == FilterMode.ALL) hideClosed = false
+                else if (mode == FilterMode.OPEN) hideClosed = true
+                render(force = true)
+            }.apply { if (filterMode == mode) bold() }
+        }
+        row {
+            modeLink(FilterMode.ALL, "All")
+            modeLink(FilterMode.OPEN, "Open")
+            if (waiting > 0 || filterMode == FilterMode.WAITING) modeLink(FilterMode.WAITING, "Waiting ($waiting)")
+            if (working > 0 || filterMode == FilterMode.IN_PROGRESS) modeLink(FilterMode.IN_PROGRESS, "In progress ($working)")
+            if (tasks.any { it.dependsOn.isNotEmpty() } || filterMode == FilterMode.READY) modeLink(FilterMode.READY, "Ready ($ready)")
+            cell(filterField).align(AlignX.RIGHT)
+        }
     }
 
     private fun milestoneCard(m: MilestoneView): JComponent {
         val milestone = m.milestone
-        val unfolded = folding.open(milestone) || open?.edit?.let { it.itemId == milestone.id || it.itemId in m.tasks.map { t -> t.task.id } } == true
+        val unfolded = currentFilter.narrowing || folding.open(milestone) || open?.edit?.let { it.itemId == milestone.id || it.itemId in m.tasks.map { t -> t.task.id } } == true
         val rows = JPanel(VerticalLayout(0)).apply {
             isOpaque = false
             add(head(milestone.id, chevron(unfolded), title(PlanEdit.Title(milestone.id), milestone.title),
@@ -160,7 +195,7 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
                 )))))
             if (unfolded) {
                 add(card { markdown(PlanEdit.Description(milestone.id), milestone.description, null) }.apply { border = JBUI.Borders.emptyLeft(ID_COLUMN) })
-                m.tasks.filter { !hideClosed || !it.task.status.closed || open?.edit?.itemId == it.task.id }.forEach {
+                m.tasks.forEach {
                     add(if (folding.open(it.task) || open?.edit?.itemId == it.task.id) taskCard(it) else taskHead(it, unfolded = false))
                 }
                 add(card { indent { addRow(PlanEdit.NewTask(milestone.id), "+ Add task") } })
@@ -178,15 +213,22 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
         return listOf(JBLabel(sessionIcon(service.live[urgent.id]?.status, urgent.id in service.unread)), commentLabel(shortAge(sessions.maxOf { it.lastMessage }, Instant.now())))
     }
 
-    /** An unfolded task: a white card, its head folding it on a click, then its next step, description and sessions, if any. */
+    /** An unfolded task: a white card, its head folding it on a click, then its next step, deps/refs, description and sessions, if any. */
     private fun taskCard(t: TaskView): JComponent {
         val task = t.task
         val editing = open?.edit.let { it == PlanEdit.Next(task.id) || it == PlanEdit.Description(task.id) }
-        val body = if (task.next == null && task.description == null && t.sessions.isEmpty() && !editing) null else card {
+        val hasMeta = task.dependsOn.isNotEmpty() || task.refs.isNotEmpty()
+        val body = if (task.next == null && task.description == null && t.sessions.isEmpty() && !hasMeta && !editing) null else card {
             indent {
                 val next = PlanEdit.Next(task.id)
                 if (open?.edit == next) row { inline(next) }
                 else task.next?.let { row { comment("Next: $it", MAX_LINE_LENGTH_WORD_WRAP).selectable() } }
+                if (task.dependsOn.isNotEmpty()) {
+                    val byId = checkNotNull(view).plan.tasks().associateBy { it.id }
+                    val deps = task.dependsOn.joinToString(", ") { id -> "$id (${byId[id]?.status?.label ?: "?"})" }
+                    row { comment("Depends on: $deps", MAX_LINE_LENGTH_WORD_WRAP).selectable() }
+                }
+                if (task.refs.isNotEmpty()) row { comment("Refs: ${task.refs.joinToString(" · ")}", MAX_LINE_LENGTH_WORD_WRAP).selectable() }
                 markdown(PlanEdit.Description(task.id), task.description, null)
                 for (session in t.sessions) row {
                     val unread = session.id in service.unread
@@ -236,15 +278,30 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
     }
 
     /**
-     * A task's head: its status as a button that changes it, id and title, then the most urgent of its sessions (a folded
-     * task names its next step when it has none) and the menu of its actions ([taskMenu]). A folded task is this line alone.
+     * A task's head: its status button, id and full title, optional ref/dependency chips, activity and `⋯` menu.
+     * For a folded task with a `next` step (and no active session), `Next:` sits on a secondary indented line below
+     * the title so the title is never truncated by a long `next` text.
      */
     private fun taskHead(t: TaskView, unfolded: Boolean): JComponent {
         val task = t.task
         val status = statusGroup(task)
-        val next = task.next?.takeIf { !unfolded }?.let { commentLabel("Next: " + StringUtil.shortenTextWithEllipsis(it, NEXT_CHARS, 0)) }
-        return head(task.id, buttons(status), title(PlanEdit.Title(task.id), task.title, bold = unfolded, grey = !unfolded && task.status.closed),
-            activity(t.sessions).ifEmpty { listOfNotNull(next) } + buttons(taskMenu(task, status)))
+        val openDeps = checkNotNull(view).plan.openDependenciesOf(task.id)
+        val chips = buildList<JComponent> {
+            task.refs.take(2).forEach { add(Chip(it)) }
+            if (openDeps.isNotEmpty()) add(Chip("after ${openDeps.joinToString(",")}"))
+        }
+        val row = head(
+            task.id, buttons(status), title(PlanEdit.Title(task.id), task.title, bold = unfolded, grey = !unfolded && task.status.closed),
+            chips + activity(t.sessions) + buttons(taskMenu(task, status)),
+        )
+        val nextText = task.next?.takeIf { !unfolded && t.sessions.isEmpty() } ?: return row
+        return JPanel(VerticalLayout(0)).apply {
+            isOpaque = false
+            add(row)
+            add(commentLabel("Next: " + StringUtil.shortenTextWithEllipsis(nextText, NEXT_CHARS, 0)).apply {
+                border = JBUI.Borders.empty(0, ID_COLUMN, 3, HEAD_INSET)
+            })
+        }
     }
 
     /** A title, its text selectable; the field while its Rename is open. */
@@ -285,10 +342,11 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
      */
     private fun rebuild(ids: List<String>) {
         val view = checkNotNull(view)
-        for (id in ids) cards.getValue(id).apply {
+        val filtered = filterMilestones(view.milestones, view.plan, currentFilter, open?.edit?.itemId)
+        for (id in ids) cards[id]?.apply {
             removeAll()
             val section = Section.entries.firstOrNull { it.id == id }
-            add((if (section != null) sectionCard(section, view.plan) else milestoneCard(view.milestones.first { it.milestone.id == id })).also(PaneFont::growAll))
+            add((if (section != null) sectionCard(section, view.plan) else milestoneCard(filtered.first { it.milestone.id == id })).also(PaneFont::growAll))
             revalidate()
             repaint()
         }
@@ -328,7 +386,7 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
         const val GAP = 6
         const val PLAN_BAR = 160
         const val TASK_ARC = 12
-        const val NEXT_CHARS = 48
+        const val NEXT_CHARS = 110
         const val HIDE_CLOSED_KEY = "dev.myair.planView.hideClosed"
     }
 }
