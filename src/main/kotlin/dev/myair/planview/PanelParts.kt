@@ -68,6 +68,8 @@ internal val PAGE = JBColor.namedColor("Editor.background", JBColor(0xFFFFFF, 0x
 abstract class CardPage(parent: Disposable) : JPanel(BorderLayout()), Scrollable {
     internal var colors = MarkdownColors.current()
         private set
+    internal var codeshapeColors = CodeshapeColors.current()
+        private set
 
     init {
         background = PAGE
@@ -75,6 +77,7 @@ abstract class CardPage(parent: Disposable) : JPanel(BorderLayout()), Scrollable
         PaneFont.subscribe(parent) { render(force = true) }
         ApplicationManager.getApplication().messageBus.connect(parent).subscribe(LafManagerListener.TOPIC, LafManagerListener {
             colors = MarkdownColors.current()
+            codeshapeColors = CodeshapeColors.current()
             render(force = true)
         })
     }
@@ -138,15 +141,27 @@ internal fun buttons(vararg actions: AnAction): JComponent = JPanel(FlowLayout(F
 /** Lets the text be selected and copied: a DSL text cell is not focusable, and a text component unfocused shows no selection. */
 internal fun <T : JEditorPane> Cell<T>.selectable() = applyToComponent { isFocusable = true }
 
-/** [markdown] rendered, else [empty] in grey (nothing when null); [area] with Save and Cancel while an edit of it is open. */
-internal fun Panel.markdownOrArea(area: JTextComponent?, markdown: String?, empty: String?, colors: MarkdownColors, save: () -> Unit, cancel: () -> Unit) {
+/** [markdown] rendered (as codeshape when [codeshape] is set), else [empty] in grey (nothing when null); [area] with Save and Cancel while an edit of it is open. */
+internal fun Panel.markdownOrArea(
+    area: JTextComponent?,
+    markdown: String?,
+    empty: String?,
+    colors: MarkdownColors,
+    save: () -> Unit,
+    cancel: () -> Unit,
+    codeshape: CodeshapeColors? = null,
+    codeshapeContext: CodeshapeContext = CodeshapeContext.EMPTY,
+) {
     if (area != null) {
         row { cell(JBScrollPane(area)).align(AlignX.FILL) }
         row {
             button("Save") { save() }
             button("Cancel") { cancel() }
         }
-    } else if (markdown != null) row { text(markdownHtml(markdown, colors), MAX_LINE_LENGTH_WORD_WRAP).selectable() }
+    } else if (markdown != null) {
+        val html = if (codeshape != null) codeshapeHtml(markdown, codeshape, codeshapeContext) else markdownHtml(markdown, colors)
+        row { text(html, MAX_LINE_LENGTH_WORD_WRAP).selectable() }
+    }
     else if (empty != null) row { comment(empty) }
 }
 

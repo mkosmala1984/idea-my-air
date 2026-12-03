@@ -9,6 +9,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
@@ -23,6 +24,7 @@ import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.ui.dsl.builder.Panel
 import com.intellij.ui.dsl.builder.Row
 import com.intellij.ui.dsl.builder.panel
+import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.GraphicsUtil
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -31,6 +33,7 @@ import dev.myair.claude.ClaudeSession
 import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.NEEDS_INPUT_AMBER
 import dev.myair.editor.PlanStart
+import dev.myair.editor.SessionPane
 import dev.myair.editor.projectBase
 import dev.myair.editor.sessionIcon
 import dev.myair.folders.ChangeSource
@@ -40,6 +43,7 @@ import dev.myair.folders.SessionFolders
 import dev.myair.folders.progress
 import dev.myair.prompt.Rounded
 import dev.myair.service.ClaudeSessionsService
+import dev.myair.service.LatestRead
 import dev.myair.toolwindow.Chip
 import dev.myair.toolwindow.PaneFont
 import dev.myair.toolwindow.Urgency
@@ -60,6 +64,7 @@ import java.awt.geom.RoundRectangle2D
 import java.nio.file.Path
 import java.time.Instant
 import java.time.LocalDate
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.event.DocumentEvent
@@ -71,7 +76,13 @@ import javax.swing.event.DocumentEvent
  * milestones and tasks fold by [Folding]; every text is edited in place ([PlanEdit]).
  * [PlanEditor] hands it each new [PlanView]; it rebuilds only when what it shows changed, keeping an open edit's text component.
  */
-class PlanPanel(private val project: Project, internal val folderId: String, parent: Disposable) : CardPage(parent) {
+class PlanPanel(
+    private val project: Project,
+    internal val folderId: String,
+    parent: Disposable,
+    private val pane: () -> SessionPane? = { null },
+    private val managerRuns: () -> Boolean = { false },
+) : CardPage(parent) {
     private val service = ClaudeSessionsService.getInstance()
     private var view: PlanView? = null
     internal var open: OpenEdit<PlanEdit>? = null
@@ -82,9 +93,30 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
     private var rendered: Any? = null
     internal var folding = Folding()
         private set
+    /** In-progress answers per open question id, preserved across refreshes until sent or the question closes. */
+    internal val questionDrafts = mutableMapOf<String, QuestionDraft>()
+    private val answerFields = mutableMapOf<String, JBTextField>()
+    private var sendAnswersHint: JBLabel? = null
+    private var sendAnswersButton: JButton? = null
     private var hideClosed: Boolean
         get() = PropertiesComponent.getInstance().getBoolean(HIDE_CLOSED_KEY)
         set(value) = PropertiesComponent.getInstance().setValue(HIDE_CLOSED_KEY, value)
+    private var codeshape: Boolean
+        get() = PropertiesComponent.getInstance().getBoolean(CODESHAPE_KEY)
+        set(value) = PropertiesComponent.getInstance().setValue(CODESHAPE_KEY, value)
+    private var codeshapeContext: CodeshapeContext = CodeshapeContext.EMPTY
+    private val branchExecutor = AppExecutorUtil.createBoundedApplicationPoolExecutor("MyAirPlanBranches", 1)
+    private val branchReader = LatestRead.onPool<Path, Set<String>>(
+        branchExecutor,
+        { ModalityState.stateForComponent(this) },
+        { dir -> readRepoBranches(dir) },
+    ) { _, result ->
+        val branches = result.getOrDefault(emptySet())
+        if (branches != codeshapeContext.branches) {
+            codeshapeContext = CodeshapeContext(branches)
+            render()
+        }
+    }
     private var filterMode: FilterMode = if (hideClosed) FilterMode.OPEN else FilterMode.ALL
     private val filterField = JBTextField(14).apply {
         emptyText.text = "Filter tasks..."
@@ -103,23 +135,36 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
 
     fun show(view: PlanView) {
         this.view = view
+        refreshBranches()
         render()
+    }
+
+    private fun refreshBranches() {
+        if (!codeshape) return
+        val dir = startDir()
+        if (branchReader.asked != dir) branchReader.request(dir)
     }
 
     override fun render(force: Boolean) {
         val view = view ?: return
         // A task or milestone the manager deleted meanwhile takes its open edit along.
         open = open?.takeIf { it.edit.current(view.plan) != null }
+        val openQuestionIds = view.plan.questions.filter { !it.resolved }.map { it.id }.toSet()
+        questionDrafts.keys.retainAll(openQuestionIds)
         val sessions = view.milestones.flatMap { m -> m.tasks.flatMap { it.sessions } }
         val now = Instant.now()
         val filter = currentFilter
         // What the panel shows, not whole sessions: a working session's transcript changes them on every refresh.
-        val shown = listOf(view.plan, view.folder.name, open?.edit, filter, view.milestones.map { m -> m.tasks.map { t -> t.sessions.map { it.id } } },
+        val shown = listOf(view.plan, view.folder.name, open?.edit, filter, codeshape, codeshapeContext.branches, managerRuns(), view.milestones.map { m -> m.tasks.map { t -> t.sessions.map { it.id } } },
             sessions.map { listOf(it.title, service.live[it.id]?.status, it.id in service.unread, shortAge(it.lastMessage, now)) })
         if (!force && shown == rendered && !focusOpen) return
         rendered = shown
         val focused = open?.component?.isFocusOwner == true
         val filterFocused = filterField.isFocusOwner
+        val focusedAnswerId = answerFields.entries.firstOrNull { it.value.isFocusOwner }?.key
+        answerFields.clear()
+        sendAnswersHint = null
+        sendAnswersButton = null
         val filteredMilestones = filterMilestones(view.milestones, view.plan, filter, open?.edit?.itemId)
         val content = JPanel(VerticalLayout(JBUI.scale(GAP))).apply {
             isOpaque = false
@@ -137,6 +182,7 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
         when {
             open?.component != null && (focused || focusOpen) -> IdeFocusManager.getInstance(project).requestFocus(open!!.component, true)
             filterFocused -> IdeFocusManager.getInstance(project).requestFocus(filterField, true)
+            focusedAnswerId != null -> answerFields[focusedAnswerId]?.let { IdeFocusManager.getInstance(project).requestFocus(it, true) }
         }
         focusOpen = false
     }
@@ -147,6 +193,7 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
         row {
             label(view.folder.name).applyToComponent { font = JBFont.h3().asBold() }.shrinkable()
             actions(
+                codeshapeToggleAction(),
                 action("Expand All", AllIcons.Actions.Expandall) { foldAll(true) },
                 action("Collapse All", AllIcons.Actions.Collapseall) { foldAll(false) },
             )
@@ -315,7 +362,22 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
 
     /** [markdown] as [markdownOrArea] shows it, the area while [edit] is open. */
     internal fun Panel.markdown(edit: PlanEdit, markdown: String?, empty: String?) =
-        markdownOrArea(open?.takeIf { it.edit == edit }?.component, markdown, empty, colors, ::save, ::cancel)
+        markdownOrArea(open?.takeIf { it.edit == edit }?.component, markdown, empty, colors, ::save, ::cancel, if (codeshape) codeshapeColors else null, codeshapeContext)
+
+    private fun codeshapeToggleAction(): AnAction = object : DumbAwareToggleAction(
+        "Codeshape",
+        "Format descriptions, questions and decisions like code",
+        AllIcons.Actions.ShowCode,
+    ) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        override fun isSelected(e: AnActionEvent) = codeshape
+        override fun setSelected(e: AnActionEvent, state: Boolean) {
+            if (codeshape == state) return
+            codeshape = state
+            refreshBranches()
+            render(force = true)
+        }
+    }
 
     /** A `+ Add ...` link that opens [edit], the field while it is open. */
     internal fun Panel.addRow(edit: PlanEdit, text: String) = row {
@@ -345,6 +407,11 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
         val view = checkNotNull(view)
         val filtered = filterMilestones(view.milestones, view.plan, currentFilter, open?.edit?.itemId)
         for (id in ids) cards[id]?.apply {
+            if (id == Section.QUESTIONS.id) {
+                answerFields.clear()
+                sendAnswersHint = null
+                sendAnswersButton = null
+            }
             removeAll()
             val section = Section.entries.firstOrNull { it.id == id }
             add((if (section != null) sectionCard(section, view.plan) else milestoneCard(filtered.first { it.milestone.id == id })).also(PaneFont::growAll))
@@ -383,12 +450,57 @@ class PlanPanel(private val project: Project, internal val folderId: String, par
 
     internal fun change(op: (SessionFolders) -> SessionFolders) = service.updateFolders(ChangeSource.UI, op)
 
+    internal fun registerAnswerBar(hint: JBLabel, button: JButton) {
+        sendAnswersHint = hint
+        sendAnswersButton = button
+        refreshSendAnswersBar()
+    }
+
+    internal fun registerAnswerField(questionId: String, field: JBTextField) {
+        answerFields[questionId] = field
+    }
+
+    internal fun updateQuestionDraft(questionId: String, change: (QuestionDraft) -> QuestionDraft) {
+        val next = change(questionDrafts[questionId] ?: QuestionDraft())
+        if (next.selectedOption == null && next.customText.isEmpty()) questionDrafts.remove(questionId)
+        else questionDrafts[questionId] = next
+        refreshSendAnswersBar()
+    }
+
+    internal fun refreshSendAnswersBar() {
+        val questions = view?.plan?.questions ?: return
+        val openTotal = questions.count { !it.resolved }
+        val answeredCount = answeredQuestions(questions, questionDrafts).size
+        val running = managerRuns()
+        sendAnswersHint?.text = if (answeredCount > 0) "$answeredCount of $openTotal answered" else "Select an option or type an answer below"
+        sendAnswersButton?.apply {
+            text = if (answeredCount > 0) "Send answers ($answeredCount)" else "Send answers"
+            isEnabled = answeredCount > 0 && running
+            toolTipText = when {
+                !running -> "Manager session is not running"
+                answeredCount == 0 -> "Answer at least one open question first"
+                else -> "Send all $answeredCount answers to the plan manager"
+            }
+        }
+    }
+
+    internal fun sendQuestionAnswers() {
+        val questions = view?.plan?.questions ?: return
+        val answered = answeredQuestions(questions, questionDrafts)
+        val message = formatQuestionAnswers(questions, questionDrafts) ?: return
+        val target = pane() ?: return
+        if (!target.send(message)) return
+        answered.forEach { (q, _) -> questionDrafts.remove(q.id) }
+        rebuild(listOf(Section.QUESTIONS.id))
+    }
+
     private companion object {
         const val GAP = 6
         const val PLAN_BAR = 160
         const val TASK_ARC = 12
         const val NEXT_CHARS = 110
         const val HIDE_CLOSED_KEY = "dev.myair.planView.hideClosed"
+        const val CODESHAPE_KEY = "dev.myair.planView.codeshape"
     }
 }
 
