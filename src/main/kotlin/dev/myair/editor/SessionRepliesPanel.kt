@@ -12,6 +12,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
@@ -27,12 +28,15 @@ import com.intellij.util.ui.JBUI
 import dev.myair.claude.ReplyTurn
 import dev.myair.claude.TranscriptReplies
 import dev.myair.planview.CardPage
+import dev.myair.planview.CodeshapeContext
 import dev.myair.planview.PAGE
 import dev.myair.planview.chevron
+import dev.myair.planview.codeshapeHtml
 import dev.myair.planview.group
 import dev.myair.planview.head
 import dev.myair.planview.holder
 import dev.myair.planview.markdownHtml
+import dev.myair.planview.readRepoBranches
 import dev.myair.planview.selectable
 import dev.myair.prompt.CARD
 import dev.myair.prompt.Rounded
@@ -99,6 +103,9 @@ class SessionRepliesPanel(
     private var currentTranscript: Path? = null
     private var scrollToBottomOnNextLoad = false
     private var lastLoaded = TranscriptReplies.EMPTY
+    private var codeshape: Boolean
+        get() = PropertiesComponent.getInstance().getBoolean(CODESHAPE_KEY)
+        set(value) = PropertiesComponent.getInstance().setValue(CODESHAPE_KEY, value)
 
     // Single-threaded executor serializes incremental reads against [lastLoaded] without locking.
     private val executor = AppExecutorUtil.createBoundedApplicationPoolExecutor("MyAirSessionReplies", 1)
@@ -110,13 +117,23 @@ class SessionRepliesPanel(
         val replies = result.getOrNull() ?: return@onPool
         applyReplies(replies)
     }
+    private val branchExecutor = AppExecutorUtil.createBoundedApplicationPoolExecutor("MyAirSessionReplyBranches", 1)
+    private val branchReader = LatestRead.onPool<Path, Set<String>>(
+        branchExecutor,
+        { ModalityState.stateForComponent(this) },
+        { dir -> readRepoBranches(dir) },
+    ) { _, result ->
+        listPage.codeshapeContext = CodeshapeContext(result.getOrDefault(emptySet()))
+    }
 
     init {
+        listPage.codeshape = codeshape
         val headerRow = JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.empty(4, 10, 4, 4)
             add(titleLabel, BorderLayout.CENTER)
             add(toolbarButtons(
+                codeshapeToggleAction(),
                 expandAllAction(),
                 collapseAllAction(),
                 moveSideAction(),
@@ -145,7 +162,10 @@ class SessionRepliesPanel(
         })
 
         service.subscribe(parent) { if (active) refresh() }
-        com.intellij.openapi.util.Disposer.register(parent) { reader.forget() }
+        com.intellij.openapi.util.Disposer.register(parent) {
+            reader.forget()
+            branchReader.forget()
+        }
     }
 
     /** Activates or pauses transcript reading; opening schedules an incremental read and scrolls to the newest reply. */
@@ -157,12 +177,14 @@ class SessionRepliesPanel(
             refresh()
         } else {
             reader.forget()
+            branchReader.forget()
         }
     }
 
     /** Triggers an off-EDT incremental read of the current session's transcript (follows `/clear` and `/resume`). */
     fun refresh() {
         if (!active) return
+        refreshBranches()
         val transcript = service.listed.firstOrNull { it.id == file.sessionId }?.transcript
         if (transcript != currentTranscript) {
             currentTranscript = transcript
@@ -200,6 +222,27 @@ class SessionRepliesPanel(
         }
     }
 
+    private fun refreshBranches() {
+        if (!codeshape) return
+        val dir = service.listed.firstOrNull { it.id == file.sessionId }?.workDir ?: file.cwd
+        if (branchReader.asked != dir) branchReader.request(dir)
+    }
+
+    private fun codeshapeToggleAction(): AnAction = object : DumbAwareToggleAction(
+        "Codeshape",
+        "Format replies like code",
+        AllIcons.Actions.ShowCode,
+    ) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        override fun isSelected(e: AnActionEvent) = codeshape
+        override fun setSelected(e: AnActionEvent, state: Boolean) {
+            if (codeshape == state) return
+            codeshape = state
+            listPage.codeshape = state
+            refreshBranches()
+        }
+    }
+
     private fun expandAllAction() = object : DumbAwareAction("Expand All", "Expand all shown replies", AllIcons.Actions.Expandall) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
         override fun update(e: AnActionEvent) { e.presentation.isEnabled = listPage.shownCount > 0 }
@@ -232,6 +275,7 @@ class SessionRepliesPanel(
 
     private companion object {
         const val PLACE = "MyAirSessionReplies"
+        const val CODESHAPE_KEY = "dev.myair.sessionReplies.codeshape"
     }
 }
 
@@ -242,6 +286,20 @@ private class RepliesListPage(parent: Disposable) : CardPage(parent) {
     private val rawMode = mutableSetOf<Int>()
     private val holders = mutableMapOf<Int, JPanel>()
     private var renderedKey: Any? = null
+
+    var codeshape: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            render(force = true)
+        }
+
+    var codeshapeContext: CodeshapeContext = CodeshapeContext.EMPTY
+        set(value) {
+            if (field.branches == value.branches) return
+            field = value
+            if (codeshape) render(force = true)
+        }
 
     var filter: String = ""
         set(value) {
@@ -281,7 +339,7 @@ private class RepliesListPage(parent: Disposable) : CardPage(parent) {
 
     override fun render(force: Boolean) {
         val shown = filtered()
-        val key = listOf(shown, filter)
+        val key = listOf(shown, filter, codeshape, codeshapeContext.branches)
         if (!force && key == renderedKey) return
         renderedKey = key
 
@@ -355,7 +413,7 @@ private class RepliesListPage(parent: Disposable) : CardPage(parent) {
             if (age != null) add(commentLabel(age))
             if (isExpanded) {
                 val rawAction = DumbAwareAction.create(
-                    if (isRaw) "Show Rendered Markdown" else "Show Raw Markdown",
+                    if (isRaw) (if (codeshape) "Show Codeshape" else "Show Rendered Markdown") else "Show Raw Markdown",
                     if (isRaw) AllIcons.Actions.Preview else AllIcons.FileTypes.Text,
                 ) { toggleRaw(turn) }
                 add(actionButton(rawAction))
@@ -403,9 +461,10 @@ private class RepliesListPage(parent: Disposable) : CardPage(parent) {
                 border = JBUI.Borders.empty(6, 4, 2, 4)
             }
         } else {
+            val html = if (codeshape) codeshapeHtml(turn.text, codeshapeColors, codeshapeContext) else markdownHtml(turn.text, colors)
             panel {
                 row {
-                    text(markdownHtml(turn.text, colors), MAX_LINE_LENGTH_WORD_WRAP).selectable()
+                    text(html, MAX_LINE_LENGTH_WORD_WRAP).selectable()
                 }
             }.apply {
                 isOpaque = false
