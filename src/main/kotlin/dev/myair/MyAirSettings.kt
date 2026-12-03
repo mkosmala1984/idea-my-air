@@ -23,6 +23,10 @@ import com.intellij.ui.dsl.builder.bindText
 import dev.myair.actions.PresetsEditor
 import dev.myair.actions.ProfilesEditor
 import dev.myair.http.generateApiToken
+import dev.myair.remote.DEFAULT_REMOTE_PORT
+import dev.myair.remote.RemoteAuth
+import dev.myair.remote.RemoteService
+import dev.myair.remote.detectLanAddresses
 import dev.myair.store.ProfileStore
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.Preset
@@ -64,6 +68,18 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
 
         /** Shared secret required in `X-My-Air-Token` for `/api/my-air/...` requests. */
         var httpApiToken by string(null)
+
+        /** Run the embedded Android Remote Control HTTP/SSE server. */
+        var remoteEnabled by property(false)
+
+        /** Bind Android Remote Control on `0.0.0.0` (LAN) when true, or `127.0.0.1` (for Tailscale Serve) when false. */
+        var remoteBindLan by property(true)
+
+        /** TCP port for the Android Remote Control server. */
+        var remotePort by property(DEFAULT_REMOTE_PORT)
+
+        /** Shared pairing token for Android Remote Control. */
+        var remoteToken by string(null)
     }
 
     val jiraTools: List<String> get() = state.jiraTools.orEmpty().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -82,8 +98,19 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
 
     val httpApiToken: String? get() = state.httpApiToken?.takeIf { it.isNotBlank() }
 
+    val remoteEnabled: Boolean get() = state.remoteEnabled
+
+    val remoteBindLan: Boolean get() = state.remoteBindLan
+
+    val remotePort: Int get() = state.remotePort.coerceIn(1024, 65535)
+
+    val remoteToken: String? get() = state.remoteToken?.takeIf { it.isNotBlank() }
+
     /** Ensures a non-blank token exists in state and returns it. */
     fun ensureHttpApiToken(): String = httpApiToken ?: generateApiToken().also { state.httpApiToken = it }
+
+    /** Ensures a non-blank remote pairing token exists in state and returns it. */
+    fun ensureRemoteToken(): String = remoteToken ?: generateApiToken().also { state.remoteToken = it }
 
     companion object {
         fun getInstance(): MyAirSettings = service()
@@ -153,6 +180,89 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
                 if (apiEnabled.component.isSelected && tokenField.text.isBlank()) {
                     tokenField.text = generateApiToken()
                 }
+            }
+        }
+        group("Android Remote Control") {
+            lateinit var remoteEnabled: Cell<JBCheckBox>
+            lateinit var bindLanCheck: Cell<JBCheckBox>
+            lateinit var portSpinner: javax.swing.JSpinner
+            lateinit var remoteTokenField: JBTextField
+            lateinit var pairingUrlField: JBTextField
+            lateinit var statusLabel: JLabel
+            val lanHost = detectLanAddresses().firstOrNull() ?: "127.0.0.1"
+
+            fun updatePairingUrl() {
+                val host = if (bindLanCheck.component.isSelected) lanHost else "127.0.0.1"
+                val port = (portSpinner.value as? Int) ?: DEFAULT_REMOTE_PORT
+                val tok = remoteTokenField.text.trim()
+                pairingUrlField.text = if (tok.isNotEmpty()) RemoteAuth.pairingUrl(host, port, tok) else ""
+            }
+
+            row {
+                remoteEnabled = checkBox("Enable Android Remote Control PWA server")
+                    .bindSelected(MyAirSettings.getInstance().state::remoteEnabled)
+                    .comment("Open the pairing URL on your Android phone or tablet (Chrome › Add to Home screen) to view, open, start, and reply to sessions.")
+            }
+            row {
+                bindLanCheck = checkBox("Listen on local Wi-Fi (0.0.0.0) — uncheck for Tailscale Serve (127.0.0.1)")
+                    .bindSelected(MyAirSettings.getInstance().state::remoteBindLan)
+                    .enabledIf(remoteEnabled.selected)
+            }
+            row("Port:") {
+                portSpinner = spinner(1024..65535)
+                    .bindIntValue(MyAirSettings.getInstance().state::remotePort)
+                    .enabledIf(remoteEnabled.selected)
+                    .component
+                statusLabel = label(RemoteService.getInstance().statusText()).component
+            }
+            row("Pairing URL:") {
+                pairingUrlField = textField()
+                    .columns(COLUMNS_LARGE)
+                    .enabledIf(remoteEnabled.selected)
+                    .applyToComponent { isEditable = false }
+                    .component
+                button("Copy URL") {
+                    if (pairingUrlField.text.isNotBlank()) {
+                        CopyPasteManager.getInstance().setContents(StringSelection(pairingUrlField.text))
+                    }
+                }.enabledIf(remoteEnabled.selected)
+            }
+            row("Remote token:") {
+                remoteTokenField = textField()
+                    .bindText(MyAirSettings.getInstance().state::remoteToken.toNonNullableProperty(""))
+                    .columns(COLUMNS_LARGE)
+                    .enabledIf(remoteEnabled.selected)
+                    .applyToComponent { isEditable = false }
+                    .component
+                button("Copy") {
+                    if (remoteTokenField.text.isNotBlank()) {
+                        CopyPasteManager.getInstance().setContents(StringSelection(remoteTokenField.text))
+                    }
+                }.enabledIf(remoteEnabled.selected)
+                button("Regenerate") {
+                    remoteTokenField.text = generateApiToken()
+                    updatePairingUrl()
+                }.enabledIf(remoteEnabled.selected)
+                button("Revoke Devices") {
+                    RemoteService.getInstance().revokeAllDevices()
+                }.enabledIf(remoteEnabled.selected)
+            }
+            remoteEnabled.component.addActionListener {
+                if (remoteEnabled.component.isSelected && remoteTokenField.text.isBlank()) {
+                    remoteTokenField.text = generateApiToken()
+                }
+                updatePairingUrl()
+            }
+            bindLanCheck.component.addActionListener { updatePairingUrl() }
+            portSpinner.addChangeListener { updatePairingUrl() }
+            onReset {
+                updatePairingUrl()
+                statusLabel.text = RemoteService.getInstance().statusText()
+            }
+            onApply {
+                RemoteService.getInstance().reconfigure()
+                updatePairingUrl()
+                statusLabel.text = RemoteService.getInstance().statusText()
             }
         }
         val profiles = ProfilesEditor()

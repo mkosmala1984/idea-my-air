@@ -12,3 +12,4 @@ taskbar/obj/
 taskbar/tests/bin/
 taskbar/tests/obj/
 canvas-web/node_modules/
+remote-web/node_modules/

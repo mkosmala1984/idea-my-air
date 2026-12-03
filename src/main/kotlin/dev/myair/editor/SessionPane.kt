@@ -184,11 +184,34 @@ class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFi
         content.repaint()
     }
 
+    /** True once the terminal view of the `claude` process is attached to this pane. */
+    val isReady: Boolean get() = view != null
+
     /** Types [text] into `claude`'s prompt; false while the pane shows no view of it. */
     fun type(text: String): Boolean {
         val view = view ?: return false
         view.sendText(text)
         return true
+    }
+
+    /** Sends raw terminal key/escape sequence [raw] (e.g. Enter, Esc, arrows, Ctrl+C); false without a view. */
+    fun sendKeys(raw: String): Boolean = type(raw)
+
+    /**
+     * Reads up to [maxLines] trailing non-empty lines from the currently visible Ghostty terminal editor buffer,
+     * for remote TUI / `NEEDS_INPUT` prompt previews; null when no view or visible terminal editor is attached.
+     */
+    fun screenLines(maxLines: Int = 40): List<String>? {
+        val v = view ?: return null
+        val editor = UIUtil.findComponentsOfType(v.component, EditorComponentImpl::class.java)
+            .map { it.editor }
+            .firstOrNull { it.component.isVisible }
+            ?: return null
+        val rawLines = editor.document.text.lines()
+        val lastNonBlank = rawLines.indexOfLast { it.isNotBlank() }
+        if (lastNonBlank < 0) return emptyList()
+        val from = (lastNonBlank - maxLines + 1).coerceAtLeast(0)
+        return rawLines.subList(from, lastNonBlank + 1).map { it.trimEnd() }
     }
 
     /**
