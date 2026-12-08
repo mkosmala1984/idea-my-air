@@ -130,8 +130,23 @@ class SessionContextTest {
     fun `a model id reads as its family and version, a date suffix dropped`() {
         assertEquals("Opus 5.5", modelName("claude-opus-5-5"))
         assertEquals("Sonnet 4.5", modelName("claude-sonnet-4-5-20250929"))
+        assertEquals("Opus 4.6 · 1M", modelName("claude-opus-4-6[1m]"))
         assertEquals("Fable 5.1", modelName("claude-fable-5-1"))
         assertEquals("my-local-model", modelName("my-local-model"))
+    }
+
+    @Test
+    fun `contextFootprint summarizes MCP servers with tool counts, skills and added dirs`() {
+        assertEquals(null, contextFootprint(emptyList(), emptyMap(), emptyList(), emptyList()))
+        assertEquals(
+            "MCP: 2 servers (15 tools) · Skills: 3 · Added dirs: 1",
+            contextFootprint(
+                listOf("atlassian", "idea"),
+                mapOf("atlassian" to 10, "idea" to 5),
+                listOf("a", "b", "c"),
+                listOf(AddedDirBranch(Path.of("E:/docs"), "main", null)),
+            ),
+        )
     }
 
     private val started = Instant.parse("2026-10-24T10:02:00Z")

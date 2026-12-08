@@ -81,9 +81,18 @@ data class Brief(val goal: String?, val tasks: List<BriefTask>, val planTask: St
         }
 
         /** Items as both tools write them: `{"content": ..., "status": "pending" | "in_progress" | "completed"}`. */
-        fun tasks(items: JsonArray): List<BriefTask> = items.map { it.asJsonObject }.map { o ->
-            val status = o["status"].asString
-            BriefTask(o["content"].asString, requireNotNull(TaskStatus.entries.firstOrNull { it.name.lowercase() == status }) { "unknown task status '$status'" })
+        fun tasks(items: JsonArray): List<BriefTask> = items.map { element ->
+            require(element.isJsonObject) { "each task must be a {\"content\", \"status\"} object, got $element" }
+            val o = element.asJsonObject
+            fun string(field: String): String {
+                val value = o[field]
+                require(value != null && value.isJsonPrimitive && value.asJsonPrimitive.isString) {
+                    "each task must have a string \"$field\" field, got $o"
+                }
+                return value.asString
+            }
+            val status = string("status")
+            BriefTask(string("content"), requireNotNull(TaskStatus.entries.firstOrNull { it.name.lowercase() == status }) { "unknown task status '$status'" })
         }
 
         private val PLAN_TASK = Regex("T[1-9][0-9]*")

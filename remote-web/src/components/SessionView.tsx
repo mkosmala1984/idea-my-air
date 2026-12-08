@@ -6,17 +6,26 @@ import {
   openSessionInIde,
   replyToSession,
   sendSessionKey,
+  setSessionPinned,
   settleSession,
+  uploadImage,
 } from "../api";
 import { Markdown } from "../markdown";
-import type { FeedTurn, RemoteSession, ScreenSnapshotResponse } from "../types";
+import type { FeedTurn, RemoteFolder, RemoteSession, ScreenSnapshotResponse } from "../types";
+import { ChangesDrawer } from "./ChangesDrawer";
+import { PlanDrawer } from "./PlanDrawer";
 
 interface Props {
   session: RemoteSession;
+  folder: RemoteFolder | null;
   refreshTick: number;
+  fontSize: number;
+  onStepFontSize: (delta: number) => void;
   onBack: () => void;
   onActionDone: () => void;
 }
+
+type DrawerMode = "none" | "tui" | "diff" | "plan";
 
 const TUI_KEYS: Array<{ label: string; key: string; accent?: string }> = [
   { label: "1", key: "1", accent: "allow" },
@@ -25,22 +34,59 @@ const TUI_KEYS: Array<{ label: string; key: string; accent?: string }> = [
   { label: "↑", key: "up" },
   { label: "↓", key: "down" },
   { label: "Enter", key: "enter", accent: "primary" },
+  { label: "Shift+Tab", key: "shift_tab" },
   { label: "Esc", key: "esc", accent: "warn" },
   { label: "Ctrl+C", key: "ctrl_c", accent: "danger" },
 ];
 
-export function SessionView({ session, refreshTick, onBack, onActionDone }: Props) {
+const QUICK_PROMPTS: Array<{ label: string; text: string }> = [
+  { label: "/compact", text: "/compact" },
+  { label: "/clear", text: "/clear" },
+  { label: "Continue", text: "Continue" },
+  { label: "Run tests", text: "Run the tests and fix any failures." },
+  { label: "Commit", text: "Review the changes and commit them with a clear message." },
+];
+
+function draftKey(sessionId: string): string {
+  return `myair-remote-draft:${sessionId}`;
+}
+
+function readDraft(sessionId: string): string {
+  try {
+    return window.localStorage.getItem(draftKey(sessionId)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeDraft(sessionId: string, text: string): void {
+  try {
+    if (text) window.localStorage.setItem(draftKey(sessionId), text);
+    else window.localStorage.removeItem(draftKey(sessionId));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function SessionView({ session, folder, refreshTick, fontSize, onStepFontSize, onBack, onActionDone }: Props) {
   const [turns, setTurns] = useState<FeedTurn[]>([]);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [replyText, setReplyText] = useState("");
+  const [replyText, setReplyText] = useState(() => readDraft(session.id));
   const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
-  const [showTui, setShowTui] = useState(session.status === "NEEDS_INPUT");
+  const [drawer, setDrawer] = useState<DrawerMode>(session.status === "NEEDS_INPUT" ? "tui" : "none");
   const [screen, setScreen] = useState<ScreenSnapshotResponse | null>(null);
   const [expandedTools, setExpandedTools] = useState<Record<number, boolean>>({});
+  const [bgExpanded, setBgExpanded] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const prevTurnCount = useRef(0);
+  const showTui = drawer === "tui";
+  const bgTasks = session.backgroundTasks ?? [];
+  const runningBgCount = bgTasks.filter((t) => t.status === "RUNNING").length;
 
   const loadMessages = useCallback(async () => {
     try {
@@ -62,7 +108,9 @@ export function SessionView({ session, refreshTick, onBack, onActionDone }: Prop
     setBanner(null);
     setScreen(null);
     setExpandedTools({});
-    setShowTui(session.status === "NEEDS_INPUT");
+    setBgExpanded(false);
+    setReplyText(readDraft(session.id));
+    setDrawer(session.status === "NEEDS_INPUT" ? "tui" : "none");
     prevTurnCount.current = 0;
     void loadMessages();
     if (session.unread) {
@@ -71,10 +119,19 @@ export function SessionView({ session, refreshTick, onBack, onActionDone }: Prop
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.id]);
 
+  // Persist draft per session and auto-grow composer textarea
+  useEffect(() => {
+    writeDraft(session.id, replyText);
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [session.id, replyText, fontSize]);
+
   // Auto-open TUI drawer when session transitions into NEEDS_INPUT
   useEffect(() => {
     if (session.status === "NEEDS_INPUT") {
-      setShowTui(true);
+      setDrawer("tui");
     }
   }, [session.status]);
 
@@ -178,6 +235,42 @@ export function SessionView({ session, refreshTick, onBack, onActionDone }: Prop
     }
   };
 
+  const onTogglePin = async () => {
+    setBanner(null);
+    try {
+      await setSessionPinned(session.id, !session.pinned);
+      onActionDone();
+    } catch (e) {
+      setBanner(e instanceof Error ? e.message : "Failed to update pin");
+    }
+  };
+
+  const applyQuickPrompt = (text: string) => {
+    setReplyText(text);
+    window.setTimeout(() => textareaRef.current?.focus(), 0);
+  };
+
+  const handleImageFile = async (file: File) => {
+    if (uploading || session.runningOutside) return;
+    setUploading(true);
+    setBanner(null);
+    try {
+      const res = await uploadImage(file);
+      setReplyText((prev) => {
+        const sep = prev.length > 0 && !/\s$/.test(prev) ? " " : "";
+        return `${prev}${sep}${res.mention} `;
+      });
+    } catch (e) {
+      setBanner(e instanceof Error ? e.message : "Failed to upload image");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const toggleDrawer = (target: DrawerMode) => {
+    setDrawer((cur) => (cur === target ? "none" : target));
+  };
+
   return (
     <main className="chat-pane">
       <header className="chat-header">
@@ -190,16 +283,67 @@ export function SessionView({ session, refreshTick, onBack, onActionDone }: Prop
             <span>{session.projectName}</span>
             {session.branch && <span>· {session.branch}</span>}
             <span className={`status-pill status-${session.status.toLowerCase()}`}>{session.status}</span>
+            {session.contextPercent != null && (
+              <span
+                className={`ctx-pill ctx-${(session.contextLevel ?? "NORMAL").toLowerCase()}`}
+                title={[
+                  session.contextTokens != null && session.contextWindow != null
+                    ? `Context: ${Math.round(session.contextTokens / 1000)}k / ${Math.round(session.contextWindow / 1000)}k (${session.contextPercent}%)`
+                    : `Context: ${session.contextPercent}%`,
+                  session.cacheHitPercent != null ? `Cache hit: ${session.cacheHitPercent}%` : null,
+                  session.estimatedCostUsd != null ? `Est. ~$${session.estimatedCostUsd.toFixed(2)}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              >
+                {session.contextLevel === "CRITICAL" ? `⚠ ${session.contextPercent}% ctx` : `${session.contextPercent}% ctx`}
+              </span>
+            )}
           </div>
         </div>
         <div className="chat-actions">
+          <span className="font-ctl" aria-label="Font size">
+            <button type="button" onClick={() => onStepFontSize(-1)} disabled={fontSize <= 13} title="Smaller font">
+              A-
+            </button>
+            <button type="button" onClick={() => onStepFontSize(1)} disabled={fontSize >= 24} title="Larger font">
+              A+
+            </button>
+          </span>
+          <button
+            type="button"
+            className={`chip-btn ${drawer === "diff" ? "active" : ""}`}
+            onClick={() => toggleDrawer("diff")}
+            title="View git changes & diff"
+          >
+            Diff
+          </button>
+          {folder?.hasPlan && (
+            <button
+              type="button"
+              className={`chip-btn ${drawer === "plan" ? "active" : ""}`}
+              onClick={() => toggleDrawer("plan")}
+              title="View folder plan & questions"
+            >
+              Plan{folder.openQuestions ? ` (${folder.openQuestions})` : ""}
+            </button>
+          )}
           <button
             type="button"
             className={`chip-btn ${showTui ? "active" : ""}`}
-            onClick={() => setShowTui((v) => !v)}
+            onClick={() => toggleDrawer("tui")}
             title="Toggle terminal screen & keys"
           >
             TUI
+          </button>
+          <button
+            type="button"
+            className={`chip-btn ${session.pinned ? "active" : ""}`}
+            onClick={() => void onTogglePin()}
+            title={session.pinned ? "Unpin session" : "Pin session"}
+            aria-label={session.pinned ? "Unpin session" : "Pin session"}
+          >
+            {session.pinned ? "★" : "☆"}
           </button>
           <button type="button" className="chip-btn" onClick={onOpenInIde}>
             IDE
@@ -216,6 +360,39 @@ export function SessionView({ session, refreshTick, onBack, onActionDone }: Prop
         </div>
       )}
       {banner && <div className="info-banner">{banner}</div>}
+
+      {bgTasks.length > 0 && (
+        <div className="bg-bar">
+          <button
+            type="button"
+            className="bg-bar-toggle"
+            onClick={() => setBgExpanded((v) => !v)}
+          >
+            <span className={`bg-dot ${runningBgCount > 0 ? "running" : "done"}`} />
+            <span>
+              {runningBgCount > 0
+                ? `${runningBgCount} background task${runningBgCount === 1 ? "" : "s"} running`
+                : `${bgTasks.length} background task${bgTasks.length === 1 ? "" : "s"}`}
+              {runningBgCount > 0 && bgTasks.length > runningBgCount ? ` (${bgTasks.length} total)` : ""}
+            </span>
+            <span className="bg-chevron">{bgExpanded ? "▾" : "▸"}</span>
+          </button>
+          {bgExpanded && (
+            <ul className="bg-task-list">
+              {bgTasks.map((t) => (
+                <li key={t.id} className={`bg-task-item bg-status-${t.status.toLowerCase()}`}>
+                  <span className="bg-kind">{t.kind}</span>
+                  <div className="bg-task-main">
+                    <div className="bg-task-desc">{t.description}</div>
+                    {t.summary && <div className="bg-task-summary">{t.summary}</div>}
+                  </div>
+                  <span className="bg-task-status">{t.status.toLowerCase()}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       <div className="chat-scroll">
         {loading ? (
@@ -274,6 +451,20 @@ export function SessionView({ session, refreshTick, onBack, onActionDone }: Prop
         <div ref={bottomRef} />
       </div>
 
+      {drawer === "diff" && (
+        <ChangesDrawer sessionId={session.id} refreshTick={refreshTick} onClose={() => setDrawer("none")} />
+      )}
+
+      {drawer === "plan" && folder?.hasPlan && (
+        <PlanDrawer
+          folderId={folder.id}
+          sessionId={session.id}
+          refreshTick={refreshTick}
+          onClose={() => setDrawer("none")}
+          onAnswered={onActionDone}
+        />
+      )}
+
       {showTui && (
         <section className="tui-drawer">
           <div className="tui-screen">
@@ -301,8 +492,54 @@ export function SessionView({ session, refreshTick, onBack, onActionDone }: Prop
         </section>
       )}
 
+      {!session.runningOutside && (
+        <div className="quick-bar" aria-label="Quick actions">
+          <button
+            type="button"
+            className="quick-chip accent"
+            onClick={() => void onKey("shift_tab")}
+            disabled={!session.openInIde}
+            title="Send Shift+Tab to cycle Claude mode"
+          >
+            Mode (⇧Tab)
+          </button>
+          {QUICK_PROMPTS.map((q) => (
+            <button
+              key={q.label}
+              type="button"
+              className="quick-chip"
+              onClick={() => applyQuickPrompt(q.text)}
+            >
+              {q.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       <footer className="composer">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void handleImageFile(file);
+          }}
+        />
+        <button
+          type="button"
+          className="icon-btn attach-btn"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={uploading || sending || session.runningOutside}
+          title="Attach image from phone"
+          aria-label="Attach image"
+        >
+          {uploading ? "…" : "📷"}
+        </button>
         <textarea
+          ref={textareaRef}
           className="composer-input"
           rows={1}
           placeholder={
@@ -314,6 +551,20 @@ export function SessionView({ session, refreshTick, onBack, onActionDone }: Prop
           }
           value={replyText}
           onChange={(e) => setReplyText(e.target.value)}
+          onPaste={(e) => {
+            const items = e.clipboardData?.items;
+            if (!items) return;
+            for (const item of Array.from(items)) {
+              if (item.type.startsWith("image/")) {
+                const file = item.getAsFile();
+                if (file) {
+                  e.preventDefault();
+                  void handleImageFile(file);
+                  return;
+                }
+              }
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();

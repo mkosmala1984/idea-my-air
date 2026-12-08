@@ -263,7 +263,11 @@ private fun SessionFolders.planMap(
         if (!compact) {
             plan.description?.let { put("description", it) }
             plan.constraints?.let { put("constraints", it) }
-            putNonEmpty("questions", plan.questions.map { linkedMapOf("id" to it.id, "date" to it.date, "text" to it.text, "session" to it.session, "resolved" to it.resolved) })
+            putNonEmpty("questions", plan.questions.map { q ->
+                linkedMapOf<String, Any?>("id" to q.id, "date" to q.date, "text" to q.text, "session" to q.session, "resolved" to q.resolved).apply {
+                    putNonEmpty("options", q.options)
+                }
+            })
             putNonEmpty("decisions", plan.decisions.map { linkedMapOf("id" to it.id, "date" to it.date, "text" to it.text, "session" to it.session, "status" to it.status.label) })
             putNonEmpty("requirements", plan.requirements.map { r ->
                 linkedMapOf<String, Any?>("id" to r.id, "text" to r.text, "eval" to r.eval.label, "status" to r.status.name.lowercase()).apply {

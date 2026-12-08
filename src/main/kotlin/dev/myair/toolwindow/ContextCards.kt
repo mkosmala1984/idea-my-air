@@ -207,3 +207,41 @@ class Chip(text: String) : JBLabel(text) {
         super.paintComponent(g)
     }
 }
+
+private val METER_TRACK = JBColor(0xE4E6EB, 0x45474D)
+private val METER_NORMAL = JBColor(0xD97757, 0xD97757)
+private val METER_HIGH = JBColor(0xD97706, 0xFBBF24)
+private val METER_CRITICAL = JBColor(0xDC2626, 0xF87171)
+
+/** Horizontal rounded progress bar showing a session's context-window fill percentage with threshold colors. */
+class ContextMeterBar(private val percent: Int, private val level: dev.myair.claude.ContextLevel) : JComponent() {
+    init {
+        isOpaque = false
+    }
+
+    override fun getPreferredSize() = Dimension(JBUI.scale(140), JBUI.scale(6))
+
+    override fun getMinimumSize() = Dimension(0, JBUI.scale(6))
+
+    override fun paintComponent(g: Graphics) {
+        val g2 = g.create() as Graphics2D
+        try {
+            GraphicsUtil.setupAAPainting(g2)
+            val h = height
+            g2.color = METER_TRACK
+            g2.fillRoundRect(0, 0, width, h, h, h)
+            val clamped = percent.coerceIn(0, 100)
+            if (clamped > 0) {
+                val fillW = maxOf(h, (width * clamped) / 100).coerceAtMost(width)
+                g2.color = when (level) {
+                    dev.myair.claude.ContextLevel.NORMAL -> METER_NORMAL
+                    dev.myair.claude.ContextLevel.HIGH -> METER_HIGH
+                    dev.myair.claude.ContextLevel.CRITICAL -> METER_CRITICAL
+                }
+                g2.fillRoundRect(0, 0, fillW, h, h, h)
+            }
+        } finally {
+            g2.dispose()
+        }
+    }
+}

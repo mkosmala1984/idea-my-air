@@ -1,5 +1,6 @@
 package dev.myair
 
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.BaseState
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.SimplePersistentStateComponent
@@ -27,6 +28,7 @@ import dev.myair.remote.DEFAULT_REMOTE_PORT
 import dev.myair.remote.RemoteAuth
 import dev.myair.remote.RemoteService
 import dev.myair.remote.detectLanAddresses
+import dev.myair.remote.detectTailscaleDnsName
 import dev.myair.store.ProfileStore
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.Preset
@@ -80,6 +82,9 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
 
         /** Shared pairing token for Android Remote Control. */
         var remoteToken by string(null)
+
+        /** Optional public HTTPS base URL (e.g. Tailscale Serve `https://host.tailnet.ts.net`) used for the pairing URL. */
+        var remotePublicUrl by string(null)
     }
 
     val jiraTools: List<String> get() = state.jiraTools.orEmpty().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -105,6 +110,8 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
     val remotePort: Int get() = state.remotePort.coerceIn(1024, 65535)
 
     val remoteToken: String? get() = state.remoteToken?.takeIf { it.isNotBlank() }
+
+    val remotePublicUrl: String? get() = state.remotePublicUrl?.trim()?.takeIf { it.isNotEmpty() }
 
     /** Ensures a non-blank token exists in state and returns it. */
     fun ensureHttpApiToken(): String = httpApiToken ?: generateApiToken().also { state.httpApiToken = it }
@@ -186,6 +193,7 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
             lateinit var remoteEnabled: Cell<JBCheckBox>
             lateinit var bindLanCheck: Cell<JBCheckBox>
             lateinit var portSpinner: javax.swing.JSpinner
+            lateinit var publicUrlField: JBTextField
             lateinit var remoteTokenField: JBTextField
             lateinit var pairingUrlField: JBTextField
             lateinit var statusLabel: JLabel
@@ -195,7 +203,12 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
                 val host = if (bindLanCheck.component.isSelected) lanHost else "127.0.0.1"
                 val port = (portSpinner.value as? Int) ?: DEFAULT_REMOTE_PORT
                 val tok = remoteTokenField.text.trim()
-                pairingUrlField.text = if (tok.isNotEmpty()) RemoteAuth.pairingUrl(host, port, tok) else ""
+                val publicUrl = publicUrlField.text.trim()
+                pairingUrlField.text = when {
+                    tok.isEmpty() -> ""
+                    publicUrl.isNotEmpty() -> RemoteAuth.pairingUrlFromBase(publicUrl, tok)
+                    else -> RemoteAuth.pairingUrl(host, port, tok)
+                }
             }
 
             row {
@@ -214,6 +227,34 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
                     .enabledIf(remoteEnabled.selected)
                     .component
                 statusLabel = label(RemoteService.getInstance().statusText()).component
+            }
+            row("Public HTTPS URL:") {
+                publicUrlField = textField()
+                    .bindText(MyAirSettings.getInstance().state::remotePublicUrl.toNonNullableProperty(""))
+                    .columns(COLUMNS_LARGE)
+                    .enabledIf(remoteEnabled.selected)
+                    .comment("Optional Tailscale Serve / reverse-proxy URL (e.g. https://my-pc.tailnet.ts.net). When set, Pairing URL uses it.")
+                    .component
+                button("Detect Tailscale") {
+                    statusLabel.text = "Detecting Tailscale…"
+                    ApplicationManager.getApplication().executeOnPooledThread {
+                        val dns = detectTailscaleDnsName()
+                        ApplicationManager.getApplication().invokeLater {
+                            if (dns != null) {
+                                publicUrlField.text = "https://$dns"
+                                updatePairingUrl()
+                                statusLabel.text = "Detected Tailscale: $dns"
+                            } else {
+                                statusLabel.text = "Tailscale not detected (is tailscale CLI running?)"
+                            }
+                        }
+                    }
+                }.enabledIf(remoteEnabled.selected)
+                button("Copy tailscale serve") {
+                    val port = (portSpinner.value as? Int) ?: DEFAULT_REMOTE_PORT
+                    CopyPasteManager.getInstance().setContents(StringSelection("tailscale serve --bg http://127.0.0.1:$port"))
+                    statusLabel.text = "Copied: tailscale serve --bg http://127.0.0.1:$port"
+                }.enabledIf(remoteEnabled.selected)
             }
             row("Pairing URL:") {
                 pairingUrlField = textField()
@@ -255,6 +296,11 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
             }
             bindLanCheck.component.addActionListener { updatePairingUrl() }
             portSpinner.addChangeListener { updatePairingUrl() }
+            publicUrlField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
+                override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = updatePairingUrl()
+                override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = updatePairingUrl()
+                override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = updatePairingUrl()
+            })
             onReset {
                 updatePairingUrl()
                 statusLabel.text = RemoteService.getInstance().statusText()

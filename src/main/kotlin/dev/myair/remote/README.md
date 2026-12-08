@@ -11,11 +11,11 @@ serving the bundled PWA from `resources/remote-web/` and exposing `/api/remote/.
 - `TranscriptFeed.kt` (no IDE dependencies, covered by `TranscriptFeedTest`):
   - `FeedToolCall`, `FeedTurn`, `TranscriptFeed`, `TranscriptFeed.read(file, previous)`
 - `RemoteProtocol.kt` (no IDE dependencies, covered by `RemoteProtocolTest`):
-  - `DEFAULT_REMOTE_PORT` (7890), `REMOTE_SESSION_COOKIE`
-  - DTOs: `RemoteCountsDto`, `RemoteSessionDto`, `RemoteFolderDto`, `RemoteProjectDto`, `RemotePresetDto`, `RemoteStateResponse`, `TranscriptFeedResponse`, `ScreenSnapshotResponse`, `ProjectBranchesResponse`, `RemoteActionResponse`, `RemoteErrorResponse`
-  - Requests & parsers: `PairRequest`, `ReplyRequest`, `KeysRequest`, `StartRemoteSessionRequest`, `parsePairRequest`, `parseReplyRequest`, `parseKeysRequest`, `parseStartRemoteSessionRequest`, `resolveKeySequence`, `detectLanAddresses`, `RemoteApiException`, `remoteToJson`
+  - `DEFAULT_REMOTE_PORT` (7890), `REMOTE_SESSION_COOKIE`, `MAX_REMOTE_IMAGE_BYTES`
+  - DTOs: `RemoteCountsDto`, `RemoteBackgroundTaskDto`, `RemoteSessionDto` (including optional `contextTokens`, `contextWindow`, `contextPercent`, `contextLevel`, `cacheHitPercent`, `estimatedCostUsd`), `RemoteFolderDto`, `RemoteProjectDto`, `RemotePresetDto`, `RemoteStateResponse`, `TranscriptFeedResponse`, `ScreenSnapshotResponse`, `ProjectBranchesResponse`, `UploadImageResponse`, `RemoteGitFileDto`, `RemoteGitStatusResponse`, `RemoteGitDiffResponse`, `RemotePlanTaskDto`, `RemotePlanMilestoneDto`, `RemotePlanQuestionDto`, `RemotePlanDecisionDto`, `RemotePlanResponse`, `RemoteActionResponse`, `RemoteErrorResponse`
+  - Requests & helpers: `PairRequest`, `ReplyRequest`, `KeysRequest`, `PinRequest`, `StartRemoteSessionRequest`, `UploadImageRequest`, `AnswerPlanQuestionsRequest`, `parsePairRequest`, `parseReplyRequest`, `parseKeysRequest`, `parsePinRequest`, `parseStartRemoteSessionRequest`, `parseUploadImageRequest`, `saveRemoteImage`, `parseAnswerPlanQuestionsRequest`, `validateRelativeRepoPath`, `resolveKeySequence`, `detectLanAddresses`, `parseTailscaleDnsName`, `detectTailscaleDnsName`, `RemoteApiException`, `remoteToJson`
 - `RemoteAuth.kt`:
-  - `RemoteAuth(tokenProvider)` — constant-time token check, cookie session store (`pair`, `isAuthorized`, `revokeAll`), `RemoteAuth.pairingUrl(host, port, token)`
+  - `RemoteAuth(tokenProvider)` — constant-time token check, cookie session store (`pair`, `isAuthorized`, `revokeAll`), `RemoteAuth.pairingUrl(host, port, token)`, `RemoteAuth.pairingUrlFromBase(baseUrl, token)`
 - `RemoteServer.kt` (covered by `RemoteServerTest`):
   - `RemoteBackend` interface
   - `RemoteServer(bindHost, port, auth, backend, staticLoader, heartbeatSeconds)` (`Closeable`): REST endpoints, SSE `/api/remote/events`, static PWA assets with SPA fallback, `broadcast(event, payload)`

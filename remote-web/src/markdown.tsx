@@ -1,10 +1,30 @@
 import React, { useState } from "react";
 
 interface Block {
-  type: "code" | "heading" | "list" | "quote" | "paragraph";
+  type: "code" | "heading" | "ul" | "ol" | "quote" | "table" | "paragraph";
   lang?: string;
   level?: number;
   lines: string[];
+  headers?: string[];
+  rows?: string[][];
+}
+
+function isTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|") || !trimmed.includes("-")) return false;
+  return /^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(trimmed);
+}
+
+function splitTableRow(line: string): string[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function isTableStart(lines: string[], i: number): boolean {
+  if (i + 1 >= lines.length) return false;
+  return lines[i].includes("|") && isTableSeparator(lines[i + 1]);
 }
 
 function parseBlocks(markdown: string): Block[] {
@@ -33,6 +53,18 @@ function parseBlocks(markdown: string): Block[] {
       continue;
     }
 
+    if (isTableStart(lines, i)) {
+      const headers = splitTableRow(lines[i]);
+      i += 2; // skip header + separator
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        rows.push(splitTableRow(lines[i]));
+        i++;
+      }
+      blocks.push({ type: "table", lines: [], headers, rows });
+      continue;
+    }
+
     const heading = line.match(/^(#{1,4})\s+(.+)$/);
     if (heading) {
       blocks.push({ type: "heading", level: heading[1].length, lines: [heading[2]] });
@@ -40,13 +72,23 @@ function parseBlocks(markdown: string): Block[] {
       continue;
     }
 
-    if (/^\s*[-*+]\s+/.test(line) || /^\s*\d+\.\s+/.test(line)) {
+    if (/^\s*[-*+]\s+/.test(line)) {
       const listLines: string[] = [];
-      while (i < lines.length && (/^\s*[-*+]\s+/.test(lines[i]) || /^\s*\d+\.\s+/.test(lines[i]))) {
-        listLines.push(lines[i].replace(/^\s*(?:[-*+]|\d+\.)\s+/, ""));
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        listLines.push(lines[i].replace(/^\s*[-*+]\s+/, ""));
         i++;
       }
-      blocks.push({ type: "list", lines: listLines });
+      blocks.push({ type: "ul", lines: listLines });
+      continue;
+    }
+
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const listLines: string[] = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        listLines.push(lines[i].replace(/^\s*\d+\.\s+/, ""));
+        i++;
+      }
+      blocks.push({ type: "ol", lines: listLines });
       continue;
     }
 
@@ -65,8 +107,10 @@ function parseBlocks(markdown: string): Block[] {
       i < lines.length &&
       lines[i].trim() &&
       !lines[i].startsWith("```") &&
+      !isTableStart(lines, i) &&
       !/^#{1,4}\s+/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i]) &&
       !lines[i].startsWith(">")
     ) {
       paraLines.push(lines[i]);
@@ -91,7 +135,11 @@ function renderInline(text: string): React.ReactNode[] {
     }
     const token = match[0];
     if (token.startsWith("`")) {
-      parts.push(<code key={key++} className="inline-code">{token.slice(1, -1)}</code>);
+      parts.push(
+        <code key={key++} className="inline-code">
+          {token.slice(1, -1)}
+        </code>,
+      );
     } else if (token.startsWith("**")) {
       parts.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     } else if (token.startsWith("[")) {
@@ -147,6 +195,30 @@ export function Markdown({ text }: { text: string }) {
         if (b.type === "code") {
           return <CodeBlock key={idx} lang={b.lang} code={b.lines.join("\n")} />;
         }
+        if (b.type === "table" && b.headers) {
+          return (
+            <div key={idx} className="md-table-wrap">
+              <table className="md-table">
+                <thead>
+                  <tr>
+                    {b.headers.map((h, j) => (
+                      <th key={j}>{renderInline(h)}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(b.rows ?? []).map((row, r) => (
+                    <tr key={r}>
+                      {b.headers!.map((_, j) => (
+                        <td key={j}>{renderInline(row[j] ?? "")}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
         if (b.type === "heading") {
           return (
             <div key={idx} className={`md-h md-h${b.level}`}>
@@ -154,13 +226,22 @@ export function Markdown({ text }: { text: string }) {
             </div>
           );
         }
-        if (b.type === "list") {
+        if (b.type === "ul") {
           return (
             <ul key={idx} className="md-list">
               {b.lines.map((item, j) => (
                 <li key={j}>{renderInline(item)}</li>
               ))}
             </ul>
+          );
+        }
+        if (b.type === "ol") {
+          return (
+            <ol key={idx} className="md-list">
+              {b.lines.map((item, j) => (
+                <li key={j}>{renderInline(item)}</li>
+              ))}
+            </ol>
           );
         }
         if (b.type === "quote") {

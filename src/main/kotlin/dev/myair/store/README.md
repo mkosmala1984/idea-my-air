@@ -21,7 +21,7 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
 - `SeenStore(dir)` (`Seen.kt`): `read()`, `mark(sessionId, at)`; `firstSight(sessions, live, seen)`,
   `newToUser(visible, sessions, seen)`.
 - `Preset` (`Presets.kt`): `dir(ideBase)`, `missingDirs(dir)`, `claudeArgs(prompt)`, `withVariant(variant)`,
-  `firstVariant()`, `promptHead()`; `Variant(model, effort)`, `parseVariants(text)`, `variantsText(variants)`; `EFFORTS`, `presetOf(session, name)`,
+  `firstVariant()`, `promptHead()`, optional `disabledMcpServers: List<String>`; `Variant(model, effort)`, `parseVariants(text)`, `variantsText(variants)`; `EFFORTS`, `presetOf(session, name)`,
   `continuationPrompt(session)`, `checkPresets`, `presetsJson`, `parsePresets`. `PresetStore(file)`: `read(): Result`,
   `write(presets)`, `PresetStore.INSTANCE` (`~/.my-air/presets.json`).
 - `Profile`, `DEFAULT_PROFILE`, `Profile.isDefault`, `parseProfiles(text, defaultDir)`, `profilesJson(profiles)`,

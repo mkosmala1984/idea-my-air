@@ -259,7 +259,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         val promptFile = prompt?.let { PromptFiles.write(Homes.myAir.resolve("prompts"), it) }
         val command = if (job != null) listOf(claude.path, "attach", job)
         else listOf(claude.path, "--append-system-prompt", appendedSystemPrompt(settings.briefs, settings.fileSessions)) +
-            (if (settings.briefs) listOf("--settings", writeBriefReminderSettings(Homes.myAir.resolve("hooks")).toString()) else emptyList()) +
+            (writeSessionSettings(Homes.myAir.resolve("hooks"), settings.briefs, file.disabledMcpServers)?.let { listOf("--settings", it.toString()) } ?: emptyList()) +
             promptFile.let { if (it == null) emptyList() else listOf("--append-system-prompt-file", it.toString()) } + file.claudeArgs
         if (job != null) thisLogger().info("claude for session ${file.sessionId} attaches to its background job $job")
         val options = ShellStartupOptions.Builder()

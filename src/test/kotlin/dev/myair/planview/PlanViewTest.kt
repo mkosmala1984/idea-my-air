@@ -200,4 +200,67 @@ class PlanViewTest {
         // Currently edited task is kept even when it doesn't match the filter
         assertEquals(listOf("T2", "T3"), filterMilestones(view.milestones, view.plan, PlanFilter(FilterMode.WAITING), openEditItemId = "T2").flatMap { m -> m.tasks.map { it.task.id } })
     }
+
+    @Test
+    fun `groupConsecutiveByDate splits consecutive runs without reordering`() {
+        val decisions = newestFirst(listOf(
+            Decision("D1", "2026-12-01", "a"),
+            Decision("D2", "2026-12-02", "b"),
+            Decision("D3", "2026-12-02", "c"),
+        ))
+        assertEquals(
+            listOf("2026-12-02" to listOf("D3", "D2"), "2026-12-01" to listOf("D1")),
+            groupConsecutiveByDate(decisions) { it.date }.map { (date, list) -> date to list.map { it.id } },
+        )
+        // Open-first questions keep open items before resolved even if dates repeat across states
+        val questions = openFirst(listOf(
+            PlanQuestion("Q1", "2026-12-02", "done", resolved = true),
+            PlanQuestion("Q2", "2026-12-01", "open"),
+        ))
+        assertEquals(
+            listOf("2026-12-01" to listOf("Q2"), "2026-12-02" to listOf("Q1")),
+            groupConsecutiveByDate(questions) { it.date }.map { (date, list) -> date to list.map { it.id } },
+        )
+        assertEquals(emptyList(), groupConsecutiveByDate(emptyList<Decision>()) { it.date })
+    }
+
+    @Test
+    fun `stripLeadingDate drops only a matching leading parenthesized date`() {
+        assertEquals("Analiza T445", stripLeadingDate("(2026-12-02) Analiza T445", "2026-12-02"))
+        assertEquals("Analiza T445", stripLeadingDate("(2026-12-02)   Analiza T445", "2026-12-02"))
+        assertEquals("(2026-12-01) Analiza T445", stripLeadingDate("(2026-12-01) Analiza T445", "2026-12-02"))
+        assertEquals("TR-11268: text", stripLeadingDate("TR-11268: text", "2026-12-02"))
+        assertEquals("(2026-12-02)", stripLeadingDate("(2026-12-02)", "2026-12-02"))
+    }
+
+    @Test
+    fun `question drafts combine option and custom text and format a single batch message for open questions`() {
+        assertNull(QuestionDraft().answer())
+        assertNull(QuestionDraft(customText = "   ").answer())
+        assertEquals("Yes", QuestionDraft(selectedOption = "Yes").answer())
+        assertEquals("Only EU", QuestionDraft(customText = "  Only EU  ").answer())
+        assertEquals("Yes — only EU", QuestionDraft(selectedOption = "Yes", customText = "only EU").answer())
+
+        val questions = listOf(
+            PlanQuestion("Q1", "2026-12-01", "Closed?", resolved = true, options = listOf("A", "B")),
+            PlanQuestion("Q2", "2026-12-02", "Older open?", options = listOf("Yes", "No")),
+            PlanQuestion("Q3", "2026-12-02", "Newer open?"),
+            PlanQuestion("Q4", "2026-12-02", "Unanswered?"),
+        )
+        assertNull(formatQuestionAnswers(questions, emptyMap()))
+        // Draft on resolved Q1 is ignored; Q3 comes before Q2 per openFirst
+        val drafts = mapOf(
+            "Q1" to QuestionDraft(selectedOption = "A"),
+            "Q2" to QuestionDraft(selectedOption = "Yes", customText = "read-only"),
+            "Q3" to QuestionDraft(customText = "Keep current format"),
+        )
+        assertEquals(listOf("Q3" to "Keep current format", "Q2" to "Yes — read-only"), answeredQuestions(questions, drafts).map { it.first.id to it.second })
+        val message = formatQuestionAnswers(questions, drafts)!!
+        assertEquals(
+            "Answers to plan questions (mark each answered question resolved with my_air_plan_apply, and record any binding choice with add_decision):\n\n" +
+                "- Q3: Keep current format\n" +
+                "- Q2: Yes — read-only",
+            message,
+        )
+    }
 }

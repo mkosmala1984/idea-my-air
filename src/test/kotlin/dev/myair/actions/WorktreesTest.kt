@@ -139,4 +139,18 @@ class WorktreesTest {
         declineProjectMcpServers(dir)
         assertFalse(dir.resolve(".claude").exists())
     }
+
+    @Test
+    fun `discoverProjectMcpServers collects unique sorted servers from dir and ancestor mcp json files`(@TempDir dir: Path) {
+        dir.resolve(".mcp.json").writeText("""{"mcpServers": {"root": {}, "shared": {}}}""")
+        val child = dir.resolve("sub/nested").createDirectories()
+        child.resolve(".mcp.json").writeText("""{"mcpServers": {"shared": {}, "local": {}}}""")
+        assertEquals(listOf("local", "root", "shared"), discoverProjectMcpServers(child))
+    }
+
+    @Test
+    fun `parseDisabledMcpServers parses comma, space and newline lists deduplicated in order`() {
+        assertEquals(listOf("jira", "slack", "playwright", "figma"), parseDisabledMcpServers("jira, slack\nplaywright figma\njira\n"))
+        assertEquals(emptyList(), parseDisabledMcpServers(" \n , "))
+    }
 }

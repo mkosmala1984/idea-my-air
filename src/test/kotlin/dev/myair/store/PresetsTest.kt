@@ -159,6 +159,19 @@ class PresetsTest {
     }
 
     @Test
+    fun `disabledMcpServers round-trips, is omitted when empty, and rejects blank, whitespace or duplicate names`() {
+        val withMcp = Preset("Lean", disabledMcpServers = listOf("jira", "slack"))
+        assertEquals(listOf(withMcp), parsePresets(presetsJson(listOf(withMcp))))
+        assertTrue("disabledMcpServers" !in presetsJson(listOf(Preset("Plain"))))
+        listOf(
+            """{"presets": [{"name": "a", "disabledMcpServers": [""]}]}""",
+            """{"presets": [{"name": "a", "disabledMcpServers": ["bad name"]}]}""",
+            """{"presets": [{"name": "a", "disabledMcpServers": ["jira", "jira"]}]}""",
+            """{"presets": [{"name": "a", "disabledMcpServers": "jira"}]}""",
+        ).forEach { text -> assertThrows<Exception>(text) { parsePresets(text) } }
+    }
+
+    @Test
     fun `the store reads what it wrote, sees a later change, and reports a broken file`(@TempDir dir: Path) {
         val store = PresetStore(dir.resolve("presets.json"))
         assertEquals(emptyList(), store.read().getOrThrow())

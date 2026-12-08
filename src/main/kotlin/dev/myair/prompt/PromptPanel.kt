@@ -33,6 +33,7 @@ import dev.myair.actions.recentBases
 import dev.myair.actions.startPreset
 import dev.myair.actions.summary
 import dev.myair.editor.CLAUDE_ICON
+import dev.myair.editor.PlanStart
 import dev.myair.editor.projectBase
 import dev.myair.service.LatestRead
 import dev.myair.service.gitWorktrees
@@ -102,8 +103,22 @@ private fun repoOf(dir: Path): Repo {
  * starts, with the message already taken. Opened [from] a configuration, it starts on that configuration with its
  * prompt typed in, and leaves the stored draft alone until the message is changed.
  */
-class PromptPanel(private val project: Project, private val started: () -> Unit, from: Preset? = null) : JPanel(VerticalLayout(0)) {
-    val prompt = JBTextArea(3, 60).apply {
+/** Origin metadata when [PromptPanel] opens to preview/edit a distilled continuation handoff. */
+data class ContinueOrigin(
+    val sessionProject: Path,
+    val cwd: Path,
+    val folderId: String?,
+    val planStart: PlanStart?,
+    val initialPrompt: String,
+)
+
+class PromptPanel(
+    private val project: Project,
+    private val started: () -> Unit,
+    from: Preset? = null,
+    private val continueOrigin: ContinueOrigin? = null,
+) : JPanel(VerticalLayout(0)) {
+    val prompt = JBTextArea(if (continueOrigin != null) 12 else 3, 60).apply {
         font = JBUI.Fonts.label().biggerOn(1f)
         lineWrap = true
         wrapStyleWord = true
@@ -113,14 +128,27 @@ class PromptPanel(private val project: Project, private val started: () -> Unit,
     }
     private val read = PresetStore.INSTANCE.read()
     private val presets = listOf(DEFAULT_PRESET) + read.getOrDefault(emptyList())
-    private val draft = if (from == null) loadDraft() else null
-    private var choice = from?.let(::choiceOf) ?: opening(presets, loadChoice(LAST), draft)
+    private val draft = if (from == null && continueOrigin == null) loadDraft() else null
+    private var choice = when {
+        continueOrigin != null -> {
+            val basePreset = from ?: DEFAULT_PRESET
+            val inWorktree = continueOrigin.cwd != continueOrigin.sessionProject
+            choiceOf(basePreset).copy(
+                worktree = false,
+                newBranch = false,
+                existing = inWorktree,
+                project = continueOrigin.sessionProject.toString(),
+            )
+        }
+        from != null -> choiceOf(from)
+        else -> opening(presets, loadChoice(LAST), draft)
+    }
     private val message: MessageDraft
     private var repo: Result<Repo>? = null
     private var base: String? = null
 
     /** The existing worktree picked, kept while it is among those read, else the newest. */
-    private var existingDir: Path? = null
+    private var existingDir: Path? = continueOrigin?.cwd?.takeIf { it != continueOrigin.sessionProject }
 
     /** Reads the repository of a configuration's directory into [repo], keeping the base while it is among its branches. */
     private val repoReads = LatestRead.onPool<Path, Repo>(
@@ -230,9 +258,9 @@ class PromptPanel(private val project: Project, private val started: () -> Unit,
                 prompt.replaceSelection(mentions.joinToString(" ", postfix = " "))
             }
         }.registerCustomShortcutSet(ActionManager.getInstance().getAction(IdeActions.ACTION_PASTE).shortcutSet, prompt)
-        prompt.text = from?.let(::openingMessage) ?: draft?.text.orEmpty()
+        prompt.text = continueOrigin?.initialPrompt ?: from?.let(::openingMessage) ?: draft?.text.orEmpty()
         prompt.caretPosition = prompt.text.length
-        message = MessageDraft(prompt, kept = from != null) { text ->
+        message = MessageDraft(prompt, kept = from != null || continueOrigin != null) { text ->
             storeDraft(text.takeIf { it.isNotBlank() }?.let { Draft(it, choice.toLast(), base) })
         }
         selectPreset(choice, draft?.base ?: choice.preset.base)
@@ -391,14 +419,25 @@ class PromptPanel(private val project: Project, private val started: () -> Unit,
             return showError("No longer exists: ${missing.joinToString()}; choose another project")
         }
         val text = prompt.text.trim().ifEmpty { null }
-        saveChoice(LAST, choice.toLast())
+        if (continueOrigin == null) saveChoice(LAST, choice.toLast())
         // Taken from the screen: [started] may close the popup holding the button, and the base popup of a worktree
         // started before its branches are read opens here.
         val where = RelativePoint.fromScreen(RelativePoint(send, Point(0, send.height)).screenPoint)
         message.set("")
         planName.text = ""
         started()
-        startPreset(project, start, where, text, branch, plan)
+        val sameProject = continueOrigin != null && dirOf(choice).normalize() == continueOrigin.sessionProject.normalize()
+        startPreset(
+            project = project,
+            preset = start,
+            where = where,
+            prompt = text,
+            branch = branch,
+            planName = plan,
+            sessionProject = if (sameProject) continueOrigin.sessionProject else null,
+            folderId = if (sameProject) continueOrigin.folderId else null,
+            planStart = if (sameProject) continueOrigin.planStart else null,
+        )
     }
 }
 
@@ -458,6 +497,16 @@ class NewSessionWithPromptAction : DumbAwareAction() {
 fun showPromptPopup(project: Project, from: Preset? = null) {
     lateinit var popup: JBPopup
     val panel = PromptPanel(project, { popup.cancel() }, from)
+    popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.prompt)
+        .setRequestFocus(true).setResizable(true).setMovable(true).setCancelOnClickOutside(true)
+        .createPopup()
+    popup.showCenteredInCurrentWindow(project)
+}
+
+/** The composer popup prefilled with a distilled continuation handoff from [origin]. */
+fun showContinuePopup(project: Project, from: Preset, origin: ContinueOrigin) {
+    lateinit var popup: JBPopup
+    val panel = PromptPanel(project, { popup.cancel() }, from, origin)
     popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.prompt)
         .setRequestFocus(true).setResizable(true).setMovable(true).setCancelOnClickOutside(true)
         .createPopup()

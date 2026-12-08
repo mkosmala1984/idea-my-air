@@ -1,11 +1,15 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import os from "node:os";
 import path from "node:path";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
   build: {
-    outDir: path.resolve(__dirname, "../src/main/resources/remote-web"),
+    outDir:
+      mode === "live"
+        ? path.join(os.homedir(), ".my-air", "remote-web")
+        : path.resolve(__dirname, "../src/main/resources/remote-web"),
     emptyOutDir: true,
     sourcemap: false,
   },
@@ -18,4 +22,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

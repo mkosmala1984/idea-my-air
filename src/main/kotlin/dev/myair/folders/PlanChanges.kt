@@ -22,7 +22,7 @@ object PlanChanges {
         "R" to setOf("id", "text", "eval", "tasks", "evidence"),
         "D" to setOf("id", "text", "status"),
         "B" to setOf("id", "text", "resolved"),
-        "Q" to setOf("id", "text", "resolved"),
+        "Q" to setOf("id", "text", "resolved", "options"),
     )
     private val FIELDS = mapOf(
         "set_description" to setOf("description"),
@@ -30,7 +30,7 @@ object PlanChanges {
         "add_task" to setOf("milestone", "title", "description", "index", "dependsOn", "refs"),
         "set_constraints" to setOf("constraints"),
         "add_decision" to setOf("text", "session"),
-        "add_question" to setOf("text", "session"),
+        "add_question" to setOf("text", "session", "options"),
         "add_requirement" to setOf("text", "eval", "tasks", "index"),
         "add_evidence" to setOf("id", "evidence"),
         "set_review" to setOf("status", "commit"),
@@ -114,8 +114,10 @@ object PlanChanges {
                 .also { updated += "constraints" }
             "add_decision" -> folders.addDecision(folderId, change.text(), today, change.get("session")?.let { change.string("session") })
                 .also { created += "D${plan.next["D"] ?: 1}" }
-            "add_question" -> folders.addQuestion(folderId, change.text(), today, change.get("session")?.let { change.string("session") })
-                .also { created += "Q${plan.next["Q"] ?: 1}" }
+            "add_question" -> folders.addQuestion(
+                folderId, change.text(), today, change.get("session")?.let { change.string("session") },
+                if (change.has("options")) stringList("options") else emptyList(),
+            ).also { created += "Q${plan.next["Q"] ?: 1}" }
             "add_requirement" -> folders.addRequirement(folderId, change.text(), EvalKind.of(change.string("eval")), if (change.has("tasks")) taskIds() else emptyList(), index)
                 .also { created += "R${plan.next["R"] ?: 1}" }
             "add_evidence" -> {
@@ -153,7 +155,11 @@ object PlanChanges {
                             require(it.isJsonPrimitive && it.asJsonPrimitive.isBoolean) { "'resolved' must be true or false" }
                             it.asBoolean
                         }
-                        q.copy(text = if (change.has("text")) change.text() else q.text, resolved = resolved ?: q.resolved)
+                        q.copy(
+                            text = if (change.has("text")) change.text() else q.text,
+                            resolved = resolved ?: q.resolved,
+                            options = if (change.has("options")) stringList("options") else q.options,
+                        )
                     }.also { updated += id }
                     "B" -> return folders.editBlocker(folderId, blocker(id).id) { b ->
                         val resolved = change.get("resolved")?.let {

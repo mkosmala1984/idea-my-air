@@ -9,6 +9,10 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.myair.claude.ClaudeSession
+import dev.myair.claude.ContextLevel
+import dev.myair.claude.contextMeter
+import dev.myair.claude.formatTokens
+import dev.myair.claude.formatUsd
 import dev.myair.editor.NEEDS_INPUT_AMBER
 import dev.myair.editor.UNREAD_BLUE
 import dev.myair.editor.projectColor
@@ -401,6 +405,16 @@ internal fun sessionListRow(
     }
     val right = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
         isOpaque = false
+        contextMeter(session)?.takeIf { it.level != ContextLevel.NORMAL }?.let { m ->
+            val tone = if (m.level == ContextLevel.CRITICAL) TONE_RED else TONE_AMBER
+            val label = if (m.level == ContextLevel.CRITICAL) "⚠ ${m.percent}% ctx" else "${m.percent}% ctx"
+            val tip = buildString {
+                append("Context: ${formatTokens(m.contextTokens)}/${formatTokens(m.window.capacity)} (${m.percent}%)")
+                m.cacheHitPercent?.let { append(" · Cache hit: $it%") }
+                m.estimatedCostUsd?.let { append(" · Est. ${formatUsd(it)}") }
+            }
+            add(StatusPill(label, tone, tip))
+        }
         add(JBLabel(shortAge(session.lastMessage, now)).apply {
             foreground = UIUtil.getContextHelpForeground()
             font = JBUI.Fonts.smallFont()

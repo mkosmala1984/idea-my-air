@@ -106,6 +106,52 @@ fun newestFirst(decisions: List<Decision>): List<Decision> =
 fun openFirst(questions: List<PlanQuestion>): List<PlanQuestion> =
     questions.sortedWith(compareBy<PlanQuestion> { it.resolved }.thenByDescending { it.date }.thenByDescending { it.id.drop(1).toInt() })
 
+/** Splits [items] into consecutive runs sharing the same [dateOf] value, preserving input order. */
+fun <T> groupConsecutiveByDate(items: List<T>, dateOf: (T) -> String): List<Pair<String, List<T>>> {
+    val groups = mutableListOf<Pair<String, MutableList<T>>>()
+    for (item in items) {
+        val date = dateOf(item)
+        if (groups.lastOrNull()?.first == date) groups.last().second.add(item)
+        else groups.add(date to mutableListOf(item))
+    }
+    return groups
+}
+
+/** Drops a leading `(<date>)` prefix from [text] when it repeats [date], leaving [text] untouched if nothing else remains. */
+fun stripLeadingDate(text: String, date: String): String {
+    val prefix = "($date)"
+    if (!text.startsWith(prefix)) return text
+    return text.removePrefix(prefix).trimStart().ifEmpty { text }
+}
+
+/** User's in-progress answer to an open plan question: a selected suggested option, custom text, or both. */
+data class QuestionDraft(val selectedOption: String? = null, val customText: String = "") {
+    /** Combined answer text, or null when neither an option nor custom text is set. */
+    fun answer(): String? {
+        val custom = customText.trim()
+        return when {
+            selectedOption != null && custom.isNotEmpty() -> "$selectedOption — $custom"
+            selectedOption != null -> selectedOption
+            custom.isNotEmpty() -> custom
+            else -> null
+        }
+    }
+}
+
+/** Open questions in [openFirst] order that have a non-empty answer in [drafts], paired with their formatted answer. */
+fun answeredQuestions(questions: List<PlanQuestion>, drafts: Map<String, QuestionDraft>): List<Pair<PlanQuestion, String>> =
+    openFirst(questions).filter { !it.resolved }.mapNotNull { q -> drafts[q.id]?.answer()?.let { q to it } }
+
+/** Batch message sent to the plan manager for all open questions answered in [drafts], or null when none are answered. */
+fun formatQuestionAnswers(questions: List<PlanQuestion>, drafts: Map<String, QuestionDraft>): String? {
+    val answered = answeredQuestions(questions, drafts)
+    if (answered.isEmpty()) return null
+    return buildString {
+        append("Answers to plan questions (mark each answered question resolved with my_air_plan_apply, and record any binding choice with add_decision):\n\n")
+        answered.forEach { (q, answer) -> append("- ${q.id}: $answer\n") }
+    }.trimEnd()
+}
+
 /** The mark before a requirement: `○` unproven, `✗` not done, `✓` proven. */
 val RequirementStatus.glyph
     get() = when (this) {

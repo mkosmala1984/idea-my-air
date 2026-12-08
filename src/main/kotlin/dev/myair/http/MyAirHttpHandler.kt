@@ -28,6 +28,7 @@ import io.netty.handler.codec.http.FullHttpRequest
 import io.netty.handler.codec.http.HttpHeaderNames
 import io.netty.handler.codec.http.HttpHeaderValues
 import io.netty.handler.codec.http.HttpMethod
+import io.netty.handler.codec.http.HttpRequest
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.HttpVersion
@@ -50,6 +51,15 @@ class MyAirHttpHandler : HttpRequestHandler() {
         val method = request.method()
         if (method != HttpMethod.GET && method != HttpMethod.POST) return false
         return QueryStringDecoder(request.uri()).path().startsWith(PREFIX)
+    }
+
+    override fun isAccessible(request: HttpRequest): Boolean {
+        if (super.isAccessible(request)) return true
+        // Browser extensions always send an `Origin: chrome-extension://...` header on POST requests,
+        // which IntelliJ's default `isLocalOrigin` check rejects with a 404 before `process()` runs.
+        val host = request.headers().get(HttpHeaderNames.HOST)
+        val origin = request.headers().get(HttpHeaderNames.ORIGIN)
+        return isLoopbackHost(host) && isBrowserExtensionOrigin(origin)
     }
 
     override fun process(urlDecoder: QueryStringDecoder, request: FullHttpRequest, context: ChannelHandlerContext): Boolean {

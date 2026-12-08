@@ -57,7 +57,7 @@ there by class name, so moving or renaming one means updating that file too.
 - `baseChoices(branches, default, recent): BaseChoices` (popup order: default, recent, rest) and `pushRecent`, both bounded by `MAX_RECENT_BASES = 5`.
 - `defaultBranch(remotes, originHead, local)`, `worktreeName(base, date, id)` (`<base>-<date>-<id4>`), `dirName(branch)`, `worktreePath(mainRoot, setting, name)`.
 - `parseBranches(refs)`, `nearestBases(refs, branch, keepContaining)`, `parseWorktrees(porcelain): List<Worktree>`, `copyIncluded(mainRoot, worktree, files)`.
-- `declineProjectMcpServers(worktree)`: adds the `.mcp.json` servers its `.claude/settings.local.json` has not decided on to `disabledMcpjsonServers`.
+- `discoverProjectMcpServers(dir)` and `declineProjectMcpServers(worktree)`: collects `.mcp.json` server names from `dir` and its ancestors, and adds undecided ones to the worktree's `.claude/settings.local.json` `disabledMcpjsonServers`.
 
 ### Starting sessions
 
@@ -70,12 +70,13 @@ there by class name, so moving or renaming one means updating that file too.
   - `runningDirs()`, `rememberBase(repo, base)`, `recentBases(mainRoot)`, `basePopup(title, choices, chosen)`, `popupPoint(e)`
   - `internal background(project, title, work, done)`: runs work off the EDT and continues on the EDT; a failure opens an error dialog.
 - `PresetActions.kt`:
-  - `startPreset(project, preset, where, prompt, branch, planName)`: in the preset's profile; with `planName` the session starts as the manager of a new plan (`planview.startAsPlan`) instead of in a session tab.
-  - `continueSession(project, session, workTree)` (in the session's profile), `Preset.summary()`
+  - `startPreset(project, preset, where, prompt, branch, planName, sessionProject, folderId, planStart)`: in the preset's profile, passing `preset.disabledMcpServers`; with `planName` the session starts as the manager of a new plan (`planview.startAsPlan`) instead of in a session tab.
+  - `continueSession(project, session, workTree)` (in the session's profile, preserving `sessionProject`, `folderId` and `planStart`), `Preset.summary()`
   - `internal presetProfile(preset, profiles): Result<Profile>`: the preset's profile, `default` when it names none; a failure naming it when it is no longer listed.
   - `PresetAction` (starts with the preset's `prompt`, or with `askMore` opens `prompt.showPromptPopup` on it; with model and effort pairs, `Preset.variants`, it first lists them in a popup under the button, `variantLabel`, and starts `withVariant` of the pick), `PresetsGroup` (toolbar buttons and dropdown, where a preset with pairs is a submenu of them)
   - `SameSettingsAction`, `SaveAsPresetAction` (on a session's menu)
-- `PresetSettings.kt`: `PresetsEditor` (the list in Settings › Tools › My Air), `PresetDialog(preset, takenNames, dialogTitle, ideBase, name)` (`preset(): Preset?`; a Profile row), `Row.profileComboBox(prop)` (a profile combo; a stored name no longer listed stays chosen as missing and OK is refused until a listed one is chosen), `internal profileChoices(listed, stored)`, `internal val MODELS = listOf("fable", "opus", "sonnet")`, `internal const val OWN_SETTING`.
+- `Distill.kt`: `DistilledHandoff`, `ContinueTarget`, `DistillExcerpt`, `DISTILL_SCHEMA`, `continueTargetOf`, `distillExcerptOf`, `distillSourceOf`, `distillPrompt`, `distillArgs`, `parseDistill`, `formatDistilledPrompt`, `distill`, `distillSession`, `startContinueTarget`, `distillAndContinue` (cancellable background Haiku distillation opening `showContinuePopup` or starting directly, with fallback to raw `continuationPrompt`), `showContinueMenu`, `DistillContinueAction`.
+- `PresetSettings.kt`: `PresetsEditor` (the list in Settings › Tools › My Air), `PresetDialog(preset, takenNames, dialogTitle, ideBase, name)` (`preset(): Preset?`; Profile row and `Disable MCP servers` field with off-EDT detected server picker), `parseDisabledMcpServers`, `Row.profileComboBox(prop)` (a profile combo; a stored name no longer listed stays chosen as missing and OK is refused until a listed one is chosen), `internal profileChoices(listed, stored)`, `internal val MODELS = listOf("fable", "opus", "sonnet")`, `internal const val OWN_SETTING`.
 - `ProfileSettings.kt`: `ProfilesEditor` (the Claude Profiles list in Settings › Tools › My Air; Add, Remove, Open Folder; `reload()` rereads `profiles.json`), with the private `NewProfileDialog` (directory prefilled as `~/.my-air/claude-profiles/<name>` until edited, validated with `parseProfiles` and refused inside the default profile's directory; a section of `CopyItem` checkboxes under their group headings to copy once from the default profile, look and behaviour ticked, each item's availability read once off the EDT and an unavailable one disabled with its reason, red when the source is broken) and `McpCommandDialog` (the `claude mcp add` command to copy).
 
 ### Navigation and other actions

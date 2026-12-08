@@ -2,7 +2,7 @@
 
 ## Overview
 
-The two tool windows of My Air. **Claude Sessions** (`SessionsPanel`) shows a pinned list of sessions above a tree of all sessions. The tree has two modes: Projects, and Folders (with plans and worktrees). The panel also has a toolbar, search and view options. **Session Context** (`SessionContextPanel`) describes the session of the active session tab as a column of cards. Both read their state from `ClaudeSessionsService` and `ActiveSession` (`dev.myair.service`) and write changes back through them. Pure helpers (`SessionTree.kt`, `SessionContext.kt`, `PinnedLines.kt`, `SectionStates.kt`, `ChangeTree.kt`) are kept apart from the Swing code so they can be tested without the platform.
+The two tool windows of My Air. **Claude Sessions** (`SessionsPanel`) has three view modes: **Projects**, **Folders** (with plans and worktrees), and **Inbox** (`InboxPanel`, Zero-Shift Inbox with Needs You / In Motion / Quiet · Pinned sections, hover-frozen ordering, inline settle Undo, collapsible Browse folders, and collapsible Browse workspaces showing user-selected IntelliJ IDEA projects and their Git worktrees). Projects and Folders modes show a pinned list above the tree; the panel also has a toolbar, search and view options. **Session Context** (`SessionContextPanel`) describes the session of the active session tab as a column of cards. Both read their state from `ClaudeSessionsService` and `ActiveSession` (`dev.myair.service`) and write changes back through them. Pure helpers (`SessionTree.kt`, `InboxModel.kt`, `SessionContext.kt`, `PinnedLines.kt`, `SectionStates.kt`, `ChangeTree.kt`) are kept apart from the Swing code so they can be tested without the platform.
 
 ## Interface
 
@@ -13,13 +13,16 @@ Entry points (named in `plugin.xml`, found at runtime only):
 
 Claude Sessions panel:
 
-- `SessionsPanel` (`SessionsPanel.kt`): the tree's menu (New Review... and New Canvas... from `reviewview` and `canvasview`; Open Plan, Open Review and Open Canvas on such folders), pinned list (`TrailerList`, `PinnedRenderer`), tree (`DropLineTree`, `SessionRenderer`), toolbar (This Work Tree a toggle of its own), search with its Search in Conversations toggle, and View Options (Folders mode, Show All Sessions, single click, follow active tab, max age, Sessions in Recent (`RecentCountOption`), `Density`, Increase/Decrease/Reset Font Size, Refresh).
+- `SessionsPanel` (`SessionsPanel.kt`): the tree's menu (New Review... and New Canvas... from `reviewview` and `canvasview`; Open Plan, Open Review and Open Canvas on such folders), pinned list (`TrailerList`, `PinnedRenderer`), tree (`DropLineTree`, `SessionRenderer`), Zero-Shift Inbox view (`InboxPanel`, `WorkspaceChooserDialog`), toolbar (This Work Tree a toggle of its own), search with its Search in Conversations toggle, and View Options (View Mode: Inbox / Folders / Projects, Choose Workspaces..., Show All Sessions, single click, follow active tab, max age, Sessions in Recent (`RecentCountOption`), `Density`, Increase/Decrease/Reset Font Size, Refresh).
+- Inbox and workspaces (`InboxModel.kt`, `InboxPanel.kt`, `WorkspaceChooser.kt`):
+  - `SessionsViewMode` (`PROJECTS`, `FOLDERS`, `INBOX`), `viewModeFrom`, `InboxBucket`, `inboxBucket`, `InboxSections`, `inboxSections`, `InboxOrder`, `resolveInboxOrder`, `SettledUndo`.
+  - `WorkspaceChoice`, `workspaceChoices`, `visibleWorkspaces`, `parseSelectedWorkspaces`, `serializeSelectedWorkspaces`, `WorkspaceItem`, `WorkspaceWorktree`, `matchWorkspaceSessions`, `workspacesTree`, `discoverWorkspaceWorktrees`, `WorkspaceChooserDialog`, `InboxPanel`.
 - Tree model (`SessionTree.kt`):
   - Builders: `projectsTree`, `foldersTree`.
   - Row types: `ChangedFile`, `WorkDirRow`, `AddedDir`, `BranchRow`, `BriefGroup`, `BriefGoal`, `BriefTaskRow`, `AgentsGroup`, `AgentRow`, `FilesGroup`, `MilestoneRow`, `PlanTaskRow`, `NoTask`, `UnfiledSessions`, `RecentSessions` (first in Folders mode; `RECENT_COUNT` = 10 by default, View Options offers `RECENT_COUNTS`), `WorktreesGroup`, `WorktreeRow`.
   - Helpers: `inWorkTree`, `Urgency`/`urgencyOf`, `FolderSummary`/`folderSummary` (sessions, most urgent, a review folder's blockers), `reviewBlockers`, `groupSessions`, `targetFolder`, `nodeDir`, `nodeProject`, `openDir`, `reviewStart`, `rowKeys`/`pathsOf` (the selection kept across rebuilds), `Drop`/`dropChange(structure, reviews, dragged, path, childIndex)`, `projectName`.
 - Rendering:
-  - `SessionRenderers.kt`: `SessionRenderer`, `Density` (COMPACT, LOOSE), `briefCount`, `BriefTask.line`, `PlanStatus.icon`, `statusText`, `tooltipLines` (status, settled, Desktop, the profile unless `default`, the project when the row does not show it, brief, first prompt), `sessionTooltip`, `titleAttributes`.
+  - `SessionRenderers.kt`: `SessionRenderer`, `Density` (COMPACT, LOOSE), `briefCount`, `BriefTask.line`, `PlanStatus.icon`, `statusText`, `tooltipLines` (status, settled, Desktop, the profile unless `default`, the project when the row does not show it, context meter summary, brief, first prompt), `sessionTooltip`, `titleAttributes`.
   - `SessionTrailer.kt`: `SessionTrailer` paints the age, the hover buttons (`TrailerButton`) and group summaries (with "N blockers" in amber); `shortAge`.
   - `PinnedRenderer.kt`: `PinnedRenderer`, `PinnedLayout`, `NEEDS_INPUT_TINT`.
   - `PinnedLines.kt`: `SecondLine` (`NeedsInput`, `Place`), `secondLine`, `pinnedHeight`.
@@ -28,19 +31,19 @@ Claude Sessions panel:
 - Pin and settle (`PinMarks.kt`): `Mark`, `PIN`, `SETTLE`, `pinAction`, `settleAction`, `PinsToggle`, `TrailerList`.
 - Drag and drop: `DropLineTree` and `insertLine` (`DropLineTree.kt`), `FolderDrop` (`FolderDrop.kt`, a `TransferHandler`).
 - Folder and plan editing (`FolderEditing.kt`): `FolderEditing` (new folder or plan, rename, delete, add or remove a plan, bind or unbind a directory, set or clear the working directory, milestones, tasks, status, next step, description), `deleteMilestone`, `deleteTask` (also used by `planview`), `askFolderName` (the folder-name dialog), `FolderAction`.
-- `TurnIntoPlanAction` (`TurnIntoPlan.kt`): Turn into Plan... on the tree's and the pinned list's session menus; a new plan folder where the session shows, the session stored as its manager in its own profile (`PlanFiles.adopt`). `AddCanvasAction` (`canvasview/NewCanvas.kt`) next to it: Add Canvas..., a new canvas managed by the session.
+- `TurnIntoPlanAction`, `TURN_INTO_PLAN_TOOLTIP`, `canTurnIntoPlan` and `turnIntoPlan` (`TurnIntoPlan.kt`): Turn into Plan... on the tree's and the pinned list's session menus (and shared with the session tab header's `TurnIntoPlanHeaderAction`); a new plan folder where the session shows, the session stored as its manager in its own profile (`PlanFiles.adopt`). `AddCanvasAction` (`canvasview/NewCanvas.kt`) next to it: Add Canvas..., a new canvas managed by the session.
 - Persisted UI state: `treeStateXml`/`treeStateOf` (`TreeStates.kt`), `sectionExpanded`/`withSection` (`SectionStates.kt`).
 
 Session Context panel:
 
 - `SessionContextPanel` (`SessionContextPanel.kt`), plus `fileIcon` and `openFile`.
 - Model (`SessionContext.kt`):
-  - Types: `SessionContext` (with the session's `profile`, shown as a chip after model and effort unless `default`, and the directory its skills are read from), `AddedDirBranch`, `GitRead`, `PlanContext`.
-  - Builders: `contextOf`, `gitRead`, `workTreeOf`, `planContextOf`.
+  - Types: `SessionContext` (with the session's `profile`, shown as a chip after model and effort unless `default`, the directory its skills are read from, `meter`, `usage`, `subagentTokens` and `mcpToolCounts`), `AddedDirBranch`, `GitRead`, `PlanContext`.
+  - Builders: `contextOf`, `gitRead`, `workTreeOf`, `planContextOf`, `contextFootprint`.
   - Skills: `skillGroups`, `skillSections`, `NO_PLUGIN`, `updateState`.
-  - Formatting and background helpers: `modelName`, `backgroundState`, `BackgroundFilter`, `BackgroundTaskVisualState`, `backgroundVisualState`, `backgroundCardTitle`, `backgroundSubtitle`, `backgroundLiveStats`, `countText`, `durationText`, `fileLabel`.
+  - Formatting and background helpers: `modelName` (formats `[1m]` as `· 1M`), `backgroundState`, `BackgroundFilter`, `BackgroundTaskVisualState`, `backgroundVisualState`, `backgroundCardTitle`, `backgroundSubtitle`, `backgroundLiveStats`, `countText`, `durationText`, `fileLabel`.
   - `OUTPUT_EXTENSIONS` (`md`, `html`), `BACKGROUND_ORDER` (the order of background tasks, shared with the tree's `AgentsGroup`).
-- Cards (`ContextCards.kt`): `ContextCard`, `ShrinkingLine`, `Chip`, `commentLabel`, `Cell.shrinkable`, `WrapLine` and `wrapRows` (parts wrapped onto rows when narrow), `horizontallyScrolled`.
+- Cards (`ContextCards.kt`): `ContextCard`, `ContextMeterBar`, `ShrinkingLine`, `Chip`, `commentLabel`, `Cell.shrinkable`, `WrapLine` and `wrapRows` (parts wrapped onto rows when narrow), `horizontallyScrolled`.
 - Changes tree (`ChangeTree.kt`): `ChangesFilter` (All, Not pushed, Uncommitted, Commits: the branch's commits instead of files), `openByDefault`, `changeTree(changes, filter): ChangeDir`, the changed files as folders (`ChangeDir`, with file and line counts) and files (`ChangeFile`, with its index in the list), single-folder chains merged as Branch Diff does.
 - `CommandDialog` (`CommandDialog.kt`): shows a full command or prompt, with a Copy button.
 - `PaneFont` (`PaneFont.kt`): the font-size offset shared by both windows (`points`, `RANGE` -4..12, `subscribe`, `grow`, `growAll`).
@@ -78,7 +81,7 @@ Session Context panel:
 ## Side Effects
 
 - Application `PropertiesComponent` keys:
-  - Claude Sessions: `dev.myair.foldersMode`, `dev.myair.showSettled`, `dev.myair.maxAgeDays`, `dev.myair.recentCount`, `dev.myair.density`, `dev.myair.singleClick`, `dev.myair.followActiveTab`, `dev.myair.pinnedMaxHeight`, `dev.myair.searchConversations`, `dev.myair.treeState.{projects|folders}[.workTree]`.
+  - Claude Sessions: `dev.myair.viewMode`, `dev.myair.foldersMode`, `dev.myair.inbox.foldersExpanded`, `dev.myair.inbox.workspacesExpanded`, `dev.myair.inbox.workspaces`, `dev.myair.showSettled`, `dev.myair.maxAgeDays`, `dev.myair.recentCount`, `dev.myair.density`, `dev.myair.singleClick`, `dev.myair.followActiveTab`, `dev.myair.pinnedMaxHeight`, `dev.myair.searchConversations`, `dev.myair.treeState.{projects|folders|inboxFolders|inboxWorkspaces}[.workTree]`.
   - Session Context: `dev.myair.context.sections`, `dev.myair.context.pinnedSkills`, `dev.myair.context.changesAsTree`, `dev.myair.context.changesFilter`, `dev.myair.context.backgroundFilter`.
   - Both windows: `dev.myair.fontSize` (published on an application message bus topic).
 - Project `PropertiesComponent` key: `dev.myair.thisWorkTree`.

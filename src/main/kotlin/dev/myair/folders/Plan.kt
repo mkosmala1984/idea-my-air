@@ -102,8 +102,15 @@ enum class DecisionStatus {
 /** A binding decision `D<n>` taken on [date] (ISO local date), in [session] when one is named. */
 data class Decision(val id: String, val date: String, val text: String, val session: String? = null, val status: DecisionStatus = DecisionStatus.ACTIVE)
 
-/** An open question `Q<n>` for the user to decide, raised on [date] (ISO local date), in [session] when one is named. */
-data class PlanQuestion(val id: String, val date: String, val text: String, val session: String? = null, val resolved: Boolean = false)
+/** An open question `Q<n>` for the user to decide, raised on [date] (ISO local date), in [session] when one is named, with optional suggested [options]. */
+data class PlanQuestion(
+    val id: String,
+    val date: String,
+    val text: String,
+    val session: String? = null,
+    val resolved: Boolean = false,
+    val options: List<String> = emptyList(),
+)
 
 data class Blocker(val id: String, val text: String, val resolved: Boolean = false)
 
@@ -160,7 +167,15 @@ data class Plan(
             r.evidence.forEach(::requireEvidence)
         }
         decisions.forEach { require(it.id.startsWith('D') && it.text.isNotBlank() && it.session?.isBlank() != true) { "bad decision $it" }; LocalDate.parse(it.date) }
-        questions.forEach { require(it.id.startsWith('Q') && it.text.isNotBlank() && it.session?.isBlank() != true) { "bad question $it" }; LocalDate.parse(it.date) }
+        questions.forEach { q ->
+            require(q.id.startsWith('Q') && q.text.isNotBlank() && q.session?.isBlank() != true) { "bad question $q" }
+            q.options.forEach { o ->
+                require(o.isNotBlank()) { "blank option in question ${q.id}" }
+                requireOneLine(o) { "option in question ${q.id}" }
+            }
+            require(q.options.toSet().size == q.options.size) { "question ${q.id} names an option twice: ${q.options}" }
+            LocalDate.parse(q.date)
+        }
         review?.let { r ->
             LocalDate.parse(r.date)
             require(r.commit?.isBlank() != true) { "blank review commit" }

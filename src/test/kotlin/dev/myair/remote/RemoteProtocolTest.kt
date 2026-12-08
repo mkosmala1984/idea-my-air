@@ -7,6 +7,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Base64
 
 class RemoteProtocolTest {
     @Test
@@ -69,5 +73,49 @@ class RemoteProtocolTest {
 
         auth.revokeAll()
         assertFalse(auth.isAuthorized(null, "$REMOTE_SESSION_COOKIE=$cookie"))
+    }
+
+    @Test
+    fun `saveRemoteImage validates mime, decodes base64, writes file, and returns mention`(@TempDir tempDir: Path) {
+        val raw = byteArrayOf(1, 2, 3, 4)
+        val b64 = Base64.getEncoder().encodeToString(raw)
+        val req = parseUploadImageRequest("""{"filename":"shot.png","mimeType":"image/png","dataBase64":"data:image/png;base64,$b64"}""")
+        val res = saveRemoteImage(req, tempDir)
+        assertTrue(res.ok)
+        assertTrue(res.path.endsWith(".png"))
+        assertTrue(res.mention.startsWith("@"))
+        assertEquals(raw.toList(), Files.readAllBytes(Path.of(res.path)).toList())
+
+        assertThrows(IllegalArgumentException::class.java) {
+            parseUploadImageRequest("""{"mimeType":"application/pdf","dataBase64":"$b64"}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            saveRemoteImage(UploadImageRequest(mimeType = "image/png", dataBase64 = "!!!not-base64!!!"), tempDir)
+        }
+    }
+
+    @Test
+    fun `parseAnswerPlanQuestionsRequest, validateRelativeRepoPath, and parseTailscaleDnsName`() {
+        val answers = parseAnswerPlanQuestionsRequest("""{"answers":{"Q1":"Option A","Q2":"Custom"},"sessionId":"s-1"}""")
+        assertEquals(mapOf("Q1" to "Option A", "Q2" to "Custom"), answers.answers)
+        assertEquals("s-1", answers.sessionId)
+        assertThrows(IllegalArgumentException::class.java) { parseAnswerPlanQuestionsRequest("""{"answers":{}}""") }
+        assertThrows(IllegalArgumentException::class.java) { parseAnswerPlanQuestionsRequest("""{"answers":{"Q1":"  "}}""") }
+
+        assertEquals("src/Main.kt", validateRelativeRepoPath("src\\Main.kt"))
+        assertThrows(IllegalArgumentException::class.java) { validateRelativeRepoPath("../secret") }
+        assertThrows(IllegalArgumentException::class.java) { validateRelativeRepoPath("--flag") }
+        assertThrows(IllegalArgumentException::class.java) { validateRelativeRepoPath("C:/Windows/win.ini") }
+
+        assertEquals(
+            "my-pc.tail1234.ts.net",
+            parseTailscaleDnsName("""{"Self":{"DNSName":"my-pc.tail1234.ts.net."}}"""),
+        )
+        assertNull(parseTailscaleDnsName("""{"Self":{}}"""))
+        assertEquals("https://my-pc.tail1234.ts.net/#pair=abc", RemoteAuth.pairingUrlFromBase("https://my-pc.tail1234.ts.net/", "abc"))
+
+        assertTrue(parsePinRequest("""{"pinned":true}""").pinned)
+        assertFalse(parsePinRequest("""{"pinned":false}""").pinned)
+        assertThrows(IllegalArgumentException::class.java) { parsePinRequest("""{}""") }
     }
 }

@@ -91,7 +91,7 @@ class CodeshapeTest {
         assertContains(html, "<span style=\"color:#f472b6\">Never</span>")
         assertContains(html, "<span style=\"color:#fb923c\">120</span>")
         assertContains(html, "<span style=\"color:#4ade80\">&quot;because&quot;</span>")
-        assertContains(html, "<code style=\"background-color:#2f3238;color:#5eead4;padding:0 2px\">TabStore</code>")
+        assertContains(html, "<span style=\"color:#5eead4\">TabStore</span>")
         assertContains(html, "<span style=\"color:#fbbf24\">might</span>")
         assertContains(html, "<span style=\"color:#a78bfa\">ale</span>")
         assertContains(html, "<span style=\"color:#f472b6\">nie</span>")
@@ -117,9 +117,9 @@ class CodeshapeTest {
     @Test
     fun `jira keys are highlighted in prose and inside parenthetical comments`() {
         val html = codeshapeHtml("RTM MCP (epik TR-10812, token TR-11384) zamyka TR-11340.", colors)
-        assertContains(html, "<span style=\"background-color:#dbeafe;color:#1d4ed8;font-style:normal;font-weight:bold;padding:0 3px\">TR-10812</span>")
-        assertContains(html, "<span style=\"background-color:#dbeafe;color:#1d4ed8;font-style:normal;font-weight:bold;padding:0 3px\">TR-11384</span>")
-        assertContains(html, "<span style=\"background-color:#dbeafe;color:#1d4ed8;font-style:normal;font-weight:bold;padding:0 3px\">TR-11340</span>")
+        assertContains(html, "<span style=\"background-color:#eff6ff;color:#1d4ed8;font-style:normal;font-weight:bold;padding:0 3px\">TR-10812</span>")
+        assertContains(html, "<span style=\"background-color:#eff6ff;color:#1d4ed8;font-style:normal;font-weight:bold;padding:0 3px\">TR-11384</span>")
+        assertContains(html, "<span style=\"background-color:#eff6ff;color:#1d4ed8;font-style:normal;font-weight:bold;padding:0 3px\">TR-11340</span>")
     }
 
     @Test
@@ -134,10 +134,10 @@ class CodeshapeTest {
             colors,
             ctx,
         )
-        assertContains(html, "<span style=\"background-color:#d1fae5;color:#047857;font-style:normal;padding:0 3px\">feat/mcp-public</span>")
-        assertContains(html, "<span style=\"background-color:#d1fae5;color:#047857;font-style:normal;padding:0 3px\">highway</span>.")
+        assertContains(html, "<span style=\"background-color:#ecfdf5;color:#047857;font-style:normal;padding:0 3px\">feat/mcp-public</span>")
+        assertContains(html, "<span style=\"background-color:#ecfdf5;color:#047857;font-style:normal;padding:0 3px\">highway</span>.")
         assertContains(html, "https://example.com/highway/main")
         assertContains(html, "highwayman.")
-        assertFalse("background-color:#d1fae5;color:#047857;font-style:normal;padding:0 3px\">main</span>" in html)
+        assertFalse("background-color:#ecfdf5;color:#047857;font-style:normal;padding:0 3px\">main</span>" in html)
     }
 }

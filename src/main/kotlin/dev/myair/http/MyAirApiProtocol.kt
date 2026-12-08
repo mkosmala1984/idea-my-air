@@ -149,3 +149,37 @@ fun resolveDestRef(dest: String?, branches: List<String>, remote: String = "orig
         else -> null
     }
 }
+
+/** True when an HTTP `Host` header targets the local loopback interface (`127.0.0.1`, `localhost`, or `[::1]`). */
+fun isLoopbackHost(hostHeader: String?): Boolean {
+    val raw = hostHeader?.trim()?.lowercase()?.ifEmpty { return false } ?: return false
+    val host = if (raw.startsWith("[")) {
+        val end = raw.indexOf(']')
+        if (end < 0) return false
+        val rest = raw.substring(end + 1)
+        if (rest.isNotEmpty() && (!rest.startsWith(":") || rest.drop(1).any { !it.isDigit() })) return false
+        raw.substring(1, end)
+    } else {
+        val colon = raw.indexOf(':')
+        if (colon >= 0) {
+            val port = raw.substring(colon + 1)
+            if (port.isEmpty() || port.any { !it.isDigit() }) return false
+            raw.substring(0, colon)
+        } else {
+            raw
+        }
+    }
+    return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+/** True when an HTTP `Origin` header comes from a Chromium or Firefox browser extension. */
+fun isBrowserExtensionOrigin(origin: String?): Boolean {
+    val raw = origin?.trim()?.lowercase() ?: return false
+    val prefix = when {
+        raw.startsWith("chrome-extension://") -> "chrome-extension://"
+        raw.startsWith("moz-extension://") -> "moz-extension://"
+        else -> return false
+    }
+    val id = raw.removePrefix(prefix)
+    return id.isNotEmpty() && '/' !in id
+}

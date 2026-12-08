@@ -54,8 +54,13 @@ import dev.myair.actions.FileChange.Stage
 import com.intellij.ui.JBColor
 import dev.myair.actions.Git
 import dev.myair.actions.GitState
+import dev.myair.actions.PresetDialog
 import dev.myair.actions.background
-import dev.myair.actions.continueSession
+import dev.myair.actions.distillAndContinue
+import dev.myair.actions.showContinueMenu
+import dev.myair.editor.projectBase
+import dev.myair.store.PresetStore
+import dev.myair.store.presetOf
 import dev.myair.actions.BaseChoices
 import dev.myair.actions.basePopup
 import dev.myair.actions.openInIdea
@@ -75,9 +80,12 @@ import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.treeStructure.Tree
 import dev.myair.claude.BackgroundTask
 import dev.myair.claude.ClaudeSession
+import dev.myair.claude.ContextLevel
 import dev.myair.claude.LiveSession
 import dev.myair.claude.SkillFiles
 import dev.myair.claude.TaskStatus
+import dev.myair.claude.formatTokens
+import dev.myair.claude.formatUsd
 import dev.myair.claude.skillFiles
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -261,6 +269,74 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
     private fun content(session: ClaudeSession, context: SessionContext, plan: PlanContext?) = JPanel(VerticalLayout(JBUI.scale(CARD_GAP))).apply {
         isOpaque = false
         add(ContextCard(header(context)))
+        val footprint = contextFootprint(context.mcpServers, context.mcpToolCounts, context.skills, context.addedDirs)
+        if (context.meter != null || footprint != null) card("Context & Usage") {
+            context.meter?.let { meter ->
+                val cap = formatTokens(meter.window.capacity)
+                val fillLabel = if (meter.compactedSinceLastReply) {
+                    val pre = meter.lastCompactionPreTokens?.let { " (was ${formatTokens(it)})" }.orEmpty()
+                    "Compacted$pre · $cap window"
+                } else {
+                    "${formatTokens(meter.contextTokens)} / $cap (${meter.percent}%)"
+                }
+                row {
+                    val titleLbl = JBLabel(fillLabel).apply {
+                        font = font.deriveFont(Font.BOLD)
+                        foreground = when (meter.level) {
+                            ContextLevel.NORMAL -> foreground
+                            ContextLevel.HIGH -> JBColor(0xB45309, 0xFBBF24)
+                            ContextLevel.CRITICAL -> JBColor(0xB91C1C, 0xF87171)
+                        }
+                    }
+                    val parts = mutableListOf<JComponent>(titleLbl)
+                    if (meter.window.explicit1m || meter.window.inferred1m) parts.add(Chip("1M"))
+                    if (meter.compactions > 0) parts.add(commentLabel("${meter.compactions} compact${if (meter.compactions == 1) "" else "s"}"))
+                    cell(WrapLine(parts)).align(AlignX.FILL)
+                }
+                row {
+                    cell(ContextMeterBar(meter.percent, meter.level)).align(AlignX.FILL)
+                }
+                if (meter.level != ContextLevel.NORMAL) {
+                    val msg = if (meter.level == ContextLevel.CRITICAL) "Approaching auto-compaction" else "Heavy context window"
+                    row {
+                        val parts = mutableListOf<JComponent>(commentLabel("$msg —"))
+                        if (context.cwdExists && session.transcript != null) {
+                            parts.add(ActionLink("Distill & Continue…") {
+                                distillAndContinue(project, session, context.cwd, openInComposer = true)
+                            })
+                        } else {
+                            parts.add(commentLabel("consider starting a fresh session."))
+                        }
+                        cell(WrapLine(parts)).align(AlignX.FILL)
+                    }
+                }
+                val summaryParts = buildList<JComponent> {
+                    meter.cacheHitPercent?.let { add(commentLabel("Cache hit: $it%")) }
+                    meter.estimatedCostUsd?.let {
+                        add(commentLabel("Est. ${formatUsd(it)}").apply {
+                            toolTipText = "Notional API-equivalent cost estimate (subscription billing may differ)"
+                        })
+                    }
+                    context.usage?.let { u -> add(commentLabel("${u.apiCalls} API call${if (u.apiCalls == 1) "" else "s"}")) }
+                }
+                if (summaryParts.isNotEmpty()) {
+                    row { cell(WrapLine(summaryParts)).align(AlignX.FILL) }
+                }
+                context.usage?.let { u ->
+                    val breakdown = buildList {
+                        add("In ${formatTokens(u.inputTokens)}")
+                        add("Out ${formatTokens(u.outputTokens)}")
+                        add("Cache read ${formatTokens(u.cacheReadTokens)}")
+                        add("Cache write ${formatTokens(u.cacheCreationTokens)}")
+                        if (context.subagentTokens > 0L) add("Subagents ${formatTokens(context.subagentTokens)}")
+                    }.joinToString(" · ")
+                    row { comment(breakdown).shrinkable() }
+                }
+            }
+            footprint?.let { fp ->
+                row { comment(fp).shrinkable() }
+            }
+        }
         card("Environment") {
             // The project, the folder the session runs in when it is another one (a worktree as a rule), and opening that folder.
             row {
@@ -534,10 +610,31 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                 }
             }
         }
-        if (context.mcpServers.isNotEmpty()) card("MCP servers") {
-            paged("MCP servers", context.mcpServers) { server, _ -> row { icon(AllIcons.Nodes.Plugin); label(server).shrinkable() } }
+        if (context.mcpServers.isNotEmpty()) card("MCP servers (${context.mcpServers.size})", key = "MCP servers") {
+            paged("MCP servers", context.mcpServers) { server, _ ->
+                row {
+                    icon(AllIcons.Nodes.Plugin)
+                    label(server).shrinkable()
+                    context.mcpToolCounts[server]?.let { count ->
+                        comment("$count tool${if (count == 1) "" else "s"}")
+                    }
+                }
+            }
+            row {
+                link("Save as Configuration with MCP Overrides…") {
+                    val store = PresetStore.INSTANCE
+                    val existing = store.read().getOrElse {
+                        Messages.showErrorDialog(project, "Cannot read ${store.file}: ${it.message}", "Save Configuration")
+                        return@link
+                    }
+                    val names = existing.map { it.name }.toSet()
+                    val preset = PresetDialog(presetOf(session, session.title), names, "New Session Configuration", projectBase(project), name = "").preset()
+                        ?: return@link
+                    store.write(existing + preset)
+                }
+            }
         }
-        if (context.skills.isNotEmpty()) card("Skills") {
+        if (context.skills.isNotEmpty()) card("Skills (${context.skills.size})", key = "Skills") {
             val (pinned, groups) = skillSections(context.skills, pinnedSkills())
             for (skill in pinned) skill(context.cwd to skill, pinned = true, context.profile)
             for ((plugin, skills) in groups) {
@@ -780,8 +877,11 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
             val parts = listOfNotNull(context.model?.let(::modelName), context.effort, context.profile.takeIf { it != DEFAULT_PROFILE }).map<String, JComponent> { Chip(it) }.toMutableList()
             // The session is looked up at the click, as the tab is: the pane is not rebuilt for every change of it.
             if (context.cwdExists) {
-                parts.add(InplaceButton("Continue in a new session: same model, effort and added directories, in ${context.cwd}", CONTINUE_SESSION_ICON) {
-                    continueSession(project, service.sessions.first { it.id == shownId }, context.cwd)
+                parts.add(InplaceButton("Distill & Continue in a fresh session (or quick transcript pointer) in ${context.cwd}", CONTINUE_SESSION_ICON) {
+                    val target = service.sessions.first { it.id == shownId }
+                    val anchor = (it.source as? MouseEvent)?.component as? JComponent
+                    if (anchor != null) showContinueMenu(project, target, context.cwd, anchor)
+                    else distillAndContinue(project, target, context.cwd, openInComposer = true)
                 })
                 parts.add(InplaceButton("New Session Here: $NEW_SESSION_HERE_TOOLTIP", NEW_SESSION_HERE_ICON) {
                     newSessionHere(project, service.sessions.first { it.id == shownId })

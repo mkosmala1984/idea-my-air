@@ -47,10 +47,13 @@ data class Preset(
     val askMore: Boolean = false,
     val variants: List<Variant> = emptyList(),
     val profile: String? = null,
+    val disabledMcpServers: List<String> = emptyList(),
 ) {
     init {
         require(name.isNotBlank()) { "preset name is blank" }
         require(listOfNotNull(model, project, base, prompt, profile).plus(addDirs).none { it.isBlank() }) { "preset $name has a blank value" }
+        require(disabledMcpServers.none { it.isBlank() || it.any(Char::isWhitespace) }) { "preset $name has a blank or whitespace MCP server name" }
+        require(disabledMcpServers.toSet().size == disabledMcpServers.size) { "preset $name repeats a disabled MCP server" }
         require(effort == null || effort in EFFORTS) { "effort of preset $name is $effort, not one of $EFFORTS" }
         require(worktree || base == null) { "preset $name has a base branch without a worktree" }
         require(variants.size != 1) { "preset $name has a single model and effort pair; set its model and effort instead" }
@@ -118,8 +121,10 @@ fun presetsJson(presets: List<Preset>): String {
     checkPresets(presets)
     val gson = GsonBuilder().setPrettyPrinting().create()
     val tree = gson.toJsonTree(mapOf("presets" to presets))
-    // Without pairs the key is left out, so a build before them still reads the file.
-    tree.asJsonObject["presets"].asJsonArray.map { it.asJsonObject }.filter { it["variants"].asJsonArray.isEmpty }.forEach { it.remove("variants") }
+    // Without pairs or disabled MCP servers the keys are left out, so a build before them still reads the file.
+    val entries = tree.asJsonObject["presets"].asJsonArray.map { it.asJsonObject }
+    entries.filter { it["variants"].asJsonArray.isEmpty }.forEach { it.remove("variants") }
+    entries.filter { it["disabledMcpServers"].asJsonArray.isEmpty }.forEach { it.remove("disabledMcpServers") }
     return gson.toJson(tree)
 }
 
@@ -142,11 +147,12 @@ fun parsePresets(text: String): List<Preset> {
             preset.boolean("askMore"),
             preset["variants"]?.asJsonArray?.map { it.variant() }.orEmpty(),
             preset.string("profile"),
+            preset["disabledMcpServers"]?.asJsonArray?.map { it.string() }.orEmpty(),
         )
     }.also(::checkPresets)
 }
 
-private val PRESET_KEYS = setOf("name", "model", "effort", "project", "worktree", "base", "addDirs", "pinned", "prompt", "askMore", "variants", "profile")
+private val PRESET_KEYS = setOf("name", "model", "effort", "project", "worktree", "base", "addDirs", "pinned", "prompt", "askMore", "variants", "profile", "disabledMcpServers")
 
 private fun JsonElement.variant(): Variant {
     val pair = asJsonObject

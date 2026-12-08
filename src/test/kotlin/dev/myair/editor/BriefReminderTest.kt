@@ -1,8 +1,15 @@
 package dev.myair.editor
 
+import com.google.gson.JsonParser
 import java.nio.file.Path
+import kotlin.io.path.exists
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -35,5 +42,52 @@ class BriefReminderTest {
     @Test
     fun `a transcript with a brief call is not reminded`() {
         assertEquals("", hook(dir.resolve("t.jsonl").apply { writeText("$toolList\n$briefCall\n") }))
+    }
+
+    @Test
+    fun `writeSessionSettings returns null when neither briefs nor disabled MCP servers are set`() {
+        assertNull(writeSessionSettings(dir, briefs = false, disabledMcpServers = emptyList()))
+    }
+
+    @Test
+    fun `writeSessionSettings keeps brief-reminder filename when only briefs are enabled`() {
+        val file = writeSessionSettings(dir, briefs = true, disabledMcpServers = emptyList())
+        assertNotNull(file)
+        assertEquals("brief-reminder.json", file!!.fileName.toString())
+        val obj = JsonParser.parseString(file.readText()).asJsonObject
+        assertTrue(obj.has("hooks"))
+        assertFalse(obj.has("disabledMcpjsonServers"))
+        assertFalse(obj.has("permissions"))
+    }
+
+    @Test
+    fun `writeSessionSettings merges brief hook and disabled MCP servers into one deterministic hashed file`() {
+        val file = writeSessionSettings(dir, briefs = true, disabledMcpServers = listOf("slack", "jira", "slack"))
+        assertNotNull(file)
+        assertTrue(file!!.fileName.toString().startsWith("session-"))
+        assertTrue(file.exists())
+        val again = writeSessionSettings(dir, briefs = true, disabledMcpServers = listOf("jira", "slack"))
+        assertEquals(file, again)
+
+        val obj = JsonParser.parseString(file.readText()).asJsonObject
+        assertTrue(obj.has("hooks"))
+        assertEquals(listOf("jira", "slack"), obj.getAsJsonArray("disabledMcpjsonServers").map { it.asString })
+        assertEquals(
+            listOf("mcp__jira__*", "mcp__slack__*"),
+            obj.getAsJsonObject("permissions").getAsJsonArray("deny").map { it.asString },
+        )
+    }
+
+    @Test
+    fun `writeSessionSettings writes MCP-only settings when briefs are off`() {
+        val file = writeSessionSettings(dir, briefs = false, disabledMcpServers = listOf("playwright"))
+        assertNotNull(file)
+        val obj = JsonParser.parseString(file!!.readText()).asJsonObject
+        assertFalse(obj.has("hooks"))
+        assertEquals(listOf("playwright"), obj.getAsJsonArray("disabledMcpjsonServers").map { it.asString })
+        assertEquals(
+            listOf("mcp__playwright__*"),
+            obj.getAsJsonObject("permissions").getAsJsonArray("deny").map { it.asString },
+        )
     }
 }

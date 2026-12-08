@@ -7,16 +7,20 @@ import java.nio.file.Path
 import java.time.Instant
 import kotlin.io.path.exists
 
+/** One non-blank text piece written by the assistant at [timestamp]. */
+data class ReplyChunk(val text: String, val timestamp: Instant?)
+
 /**
  * One assistant turn in a session's transcript: all non-blank text blocks the model wrote between one human prompt
  * ([prompt], null before the first prompt) and the next. [index] is 1-based and stays stable as the turn receives more
- * blocks after tool calls.
+ * blocks after tool calls. [chunks] preserves each block's individual timestamp.
  */
-data class ReplyTurn(
+data class ReplyTurn @JvmOverloads constructor(
     val index: Int,
     val prompt: String?,
     val timestamp: Instant?,
     val blocks: List<String>,
+    val chunks: List<ReplyChunk> = blocks.map { ReplyChunk(it, timestamp) },
 ) {
     /** The full Markdown reply of this turn. */
     val text: String get() = blocks.joinToString("\n\n")
@@ -78,8 +82,9 @@ data class TranscriptReplies(
                         val texts = assistantTexts(o)
                         if (texts.isEmpty()) return@forEachCompleteLine
                         val timestamp = o["timestamp"]?.asString?.let(Instant::parse)
+                        val newChunks = texts.map { ReplyChunk(it, timestamp) }
                         if (awaitingNewTurn || turns.isEmpty()) {
-                            turns.add(ReplyTurn(turns.size + 1, pendingPrompt, timestamp, texts))
+                            turns.add(ReplyTurn(turns.size + 1, pendingPrompt, timestamp, texts, newChunks))
                             pendingPrompt = null
                             awaitingNewTurn = false
                         } else {
@@ -87,6 +92,7 @@ data class TranscriptReplies(
                             turns[turns.lastIndex] = last.copy(
                                 timestamp = timestamp ?: last.timestamp,
                                 blocks = last.blocks + texts,
+                                chunks = last.chunks + newChunks,
                             )
                         }
                     }

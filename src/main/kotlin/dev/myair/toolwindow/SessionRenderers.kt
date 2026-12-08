@@ -16,6 +16,9 @@ import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
 import dev.myair.claude.TaskStatus
+import dev.myair.claude.contextMeter
+import dev.myair.claude.formatTokens
+import dev.myair.claude.formatUsd
 import dev.myair.editor.REVIEW_ICON
 import dev.myair.editor.CANVAS_ICON
 import dev.myair.canvas.CanvasService
@@ -62,6 +65,15 @@ fun tooltipLines(session: ClaudeSession, live: LiveSession?, unread: Boolean, se
     "Desktop".takeIf { session.desktop },
     "Profile: ${session.profile}".takeIf { session.profile != DEFAULT_PROFILE },
     project?.let { "Project: ${it.fileName ?: it}" },
+    contextMeter(session)?.let { m ->
+        val cap = formatTokens(m.window.capacity)
+        val ctx = if (m.compactedSinceLastReply) "compacted ($cap)" else "${formatTokens(m.contextTokens)}/$cap (${m.percent}%)"
+        val extra = listOfNotNull(
+            m.cacheHitPercent?.let { "$it% cache" },
+            m.estimatedCostUsd?.let(::formatUsd),
+        ).joinToString(" · ")
+        "Context: $ctx" + if (extra.isNotEmpty()) " · $extra" else ""
+    },
     session.brief?.goal?.let { "Goal: $it" },
 ) + session.brief?.tasks.orEmpty().map { it.line() } + listOfNotNull(session.prompts.firstOrNull()?.lineSequence()?.first()?.take(PROMPT_CHARS)?.let { "Asked: $it" })
 
@@ -186,6 +198,26 @@ class SessionRenderer(
                 item.branch?.let { append("  ($it)", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
                 val created = item.created.atZone(ZoneId.systemDefault()).format(WORKTREE_CREATED)
                 toolTipText = "<html>${StringUtil.escapeXmlEntities(item.path.toString())}<br>Created $created" + (if (item.gone) "<br>Folder no longer exists" else "") + "</html>"
+            }
+            is WorkspaceItem -> {
+                icon = projectIcon(item.path, item.name, d.iconSize)
+                append(item.name)
+                if (item.open) append("  open", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                toolTipText = item.path.toString()
+            }
+            is WorkspaceWorktree -> {
+                icon = d.grow(AllIcons.Vcs.Branch)
+                val attrs = if (item.gone) SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES else SimpleTextAttributes.REGULAR_ATTRIBUTES
+                if (item.isMain) {
+                    append(item.branch ?: "main", attrs)
+                    append("  main", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                    toolTipText = "<html>${StringUtil.escapeXmlEntities(item.path.toString())}<br>Main checkout" + (if (item.gone) "<br>Folder no longer exists" else "") + "</html>"
+                } else {
+                    append("${item.path.fileName ?: item.path}", attrs)
+                    item.branch?.let { append("  ($it)", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
+                    val created = item.created.atZone(ZoneId.systemDefault()).format(WORKTREE_CREATED)
+                    toolTipText = "<html>${StringUtil.escapeXmlEntities(item.path.toString())}<br>Created $created" + (if (item.gone) "<br>Folder no longer exists" else "") + "</html>"
+                }
             }
             is Path -> {
                 icon = projectIcon(item, projectName(item), d.iconSize)
