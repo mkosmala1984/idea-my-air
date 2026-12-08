@@ -88,10 +88,13 @@ private const val TAIL_REPLY_CHARS = 4000
  * The folder tree in the user's order. By default each folder carries `sessionCount` (omitted when 0) rather than the
  * full list of session ids; pass [includeSessions] true for `sessions`. Empty lists and null fields are omitted.
  */
-fun SessionFolders.treeJson(reviews: Set<String> = emptySet(), canvases: Set<String> = emptySet(), includeSessions: Boolean = false): String {
+fun SessionFolders.treeJson(
+    reviews: Set<String> = emptySet(), canvases: Set<String> = emptySet(), includeSessions: Boolean = false, bots: Set<String> = emptySet(),
+): String {
     fun kind(folder: Folder) = when (folder.id) {
         in reviews -> "review"
         in canvases -> "canvas"
+        in bots -> "bot"
         else -> null
     }
     fun node(folder: Folder, prefix: String): Map<String, Any?> = linkedMapOf<String, Any?>("path" to prefix + folder.name).apply {

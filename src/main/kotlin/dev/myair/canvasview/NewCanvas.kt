@@ -7,6 +7,8 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.InputValidatorEx
 import com.intellij.openapi.ui.Messages
 import com.intellij.util.concurrency.ThreadingAssertions
+import dev.myair.bots.BotService
+import dev.myair.bots.managedBotFolder
 import dev.myair.canvas.CanvasService
 import dev.myair.canvas.canvasHandoverMessage
 import dev.myair.canvas.managedCanvasFolder
@@ -33,10 +35,10 @@ import java.util.UUID
  * when it is or lies in a review folder of [reviews] or a canvas folder of [canvases], beside the outermost of those,
  * since a canvas lies in neither.
  */
-fun canvasParent(structure: SessionFolders, reviews: Set<String>, canvases: Set<String>, place: String?): String? {
+fun canvasParent(structure: SessionFolders, reviews: Set<String>, canvases: Set<String>, place: String?, bots: Set<String> = emptySet()): String? {
     if (place == null) return null
     require(structure.find(place) != null) { "folder $place is gone" }
-    val holder = structure.ancestry(place).firstOrNull { it.id in reviews || it.id in canvases } ?: return place
+    val holder = structure.ancestry(place).firstOrNull { it.id in reviews || it.id in canvases || it.id in bots } ?: return place
     return structure.ancestry(holder.id).dropLast(1).lastOrNull()?.id
 }
 
@@ -58,12 +60,13 @@ private fun createCanvas(name: String, place: String?, manager: (Path?) -> PlanM
     val service = ClaudeSessionsService.getInstance()
     val reviews = ReviewService.getInstance().onDiskIds
     val canvases = CanvasService.getInstance().onDiskIds
-    val parent = canvasParent(service.folders, reviews, canvases, place)
+    val bots = BotService.getInstance().onDiskIds
+    val parent = canvasParent(service.folders, reviews, canvases, place, bots)
     val stored = manager(parent?.let { canvasStartDir(service.folders, it) })
     val id = UUID.randomUUID().toString()
     CanvasService.getInstance().create(id, Canvas(stored, 1, emptyList()))
     service.updateFolders(ChangeSource.UI) { structure ->
-        check(canvasParent(structure, reviews, canvases, place) == parent) { "the place of the canvas $name changed meanwhile" }
+        check(canvasParent(structure, reviews, canvases, place, bots) == parent) { "the place of the canvas $name changed meanwhile" }
         // Filed here: FolderTabs files a manager only when it makes a new one, and this one is stored already.
         structure.createFolder(parent, id, canvasFolderName(structure, parent, name)).assign(stored.session, id)
     }
@@ -81,7 +84,9 @@ fun startCanvas(project: Project, name: String, place: String?, profile: Profile
 
 /** Whether [session] may get a canvas of its own: it manages no plan, review or canvas, since a session manages one folder. */
 private fun canAddCanvas(session: ClaudeSession) = PlanFiles.getInstance().store.read().folderOf(session.id) == null &&
-    managedReviewFolder(ReviewService.getInstance().reviews, session.id) == null && managedCanvasFolder(CanvasService.getInstance().canvases, session.id) == null
+    managedReviewFolder(ReviewService.getInstance().reviews, session.id) == null &&
+    managedCanvasFolder(CanvasService.getInstance().canvases, session.id) == null &&
+    managedBotFolder(BotService.getInstance().bots, session.id) == null
 
 /**
  * Add Canvas... on a session's menu: a new canvas, named in a dialog (the session's title to start with), where New Canvas

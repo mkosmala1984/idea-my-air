@@ -13,6 +13,9 @@ import dev.myair.planview.managedPlanFolder
 import dev.myair.review.ReviewService
 import dev.myair.review.managedReviewFolder
 import dev.myair.reviewview.ReviewOpener
+import dev.myair.bots.BotService
+import dev.myair.bots.managedBotFolder
+import dev.myair.botview.BotOpener
 import dev.myair.canvas.CanvasService
 import dev.myair.canvas.managedCanvasFolder
 import dev.myair.canvasview.CanvasOpener
@@ -54,6 +57,8 @@ object ClaudeSessionOpener {
         if (reviewFolder != null) return ReviewOpener.open(project, reviewFolder)
         val canvasFolder = managedCanvasFolder(CanvasService.getInstance().canvases, session.id)
         if (canvasFolder != null) return CanvasOpener.open(project, canvasFolder)
+        val botFolder = managedBotFolder(BotService.getInstance().bots, session.id)
+        if (botFolder != null) return BotOpener.open(project, botFolder)
         val live = service.live[session.id]
         // A background job runs without a window of its own; the tab attaches to it rather than starting a second process.
         if (live != null && live.job == null) {

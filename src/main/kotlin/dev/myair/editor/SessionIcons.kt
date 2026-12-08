@@ -77,6 +77,9 @@ val REVIEW_ICON: Icon = IconLoader.getIcon("/icons/review.svg", SessionStatus::c
 /** A canvas folder and its tab: the platform's web icon, distinct from a plan's target and a review's eye. */
 val CANVAS_ICON: Icon get() = AllIcons.Toolwindows.WebToolWindow
 
+/** A bot folder and its tab: a robot head icon. */
+val BOT_ICON: Icon = IconLoader.getIcon("/icons/bot.svg", SessionStatus::class.java)
+
 /** Claude's orange, as [WORKING_ICON] paints its rays. */
 val CLAUDE_ORANGE = Color(0xD97757)
 

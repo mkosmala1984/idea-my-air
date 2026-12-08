@@ -43,6 +43,10 @@
     <fileEditorProvider implementation="dev.myair.canvasview.CanvasEditorProvider"/>
     <fileIconProvider order="first" implementation="dev.myair.canvasview.CanvasFileIconProvider"/>
     <editorTabTitleProvider implementation="dev.myair.canvasview.CanvasTabTitleProvider"/>
+    <virtualFileSystem key="myair-bot" implementationClass="dev.myair.botview.BotFileSystem"/>
+    <fileEditorProvider implementation="dev.myair.botview.BotEditorProvider"/>
+    <fileIconProvider order="first" implementation="dev.myair.botview.BotFileIconProvider"/>
+    <editorTabTitleProvider implementation="dev.myair.botview.BotTabTitleProvider"/>
     <virtualFileSystem key="myair-dashboard" implementationClass="dev.myair.dashboard.DashboardFileSystem"/>
     <fileEditorProvider implementation="dev.myair.dashboard.DashboardEditorProvider"/>
     <virtualFileSystem key="myair-scheduled" implementationClass="dev.myair.schedule.ui.ScheduledTasksFileSystem"/>
@@ -53,10 +57,12 @@
     <postStartupActivity implementation="dev.myair.tabs.TabsSyncStartup"/>
     <postStartupActivity implementation="dev.myair.review.ReviewServiceStartup"/>
     <postStartupActivity implementation="dev.myair.canvas.CanvasServiceStartup"/>
+    <postStartupActivity implementation="dev.myair.bots.BotServiceStartup"/>
     <postStartupActivity implementation="dev.myair.remote.RemoteStartup"/>
     <editorEmptyStateComponentProvider implementation="dev.myair.prompt.PromptEmptyState"/>
     <notificationGroup id="My Air" displayType="BALLOON"/>
     <notificationGroup id="My Air Scheduled Tasks" displayType="STICKY_BALLOON"/>
+    <notificationGroup id="My Air Bots" displayType="STICKY_BALLOON"/>
     <httpRequestHandler implementation="dev.myair.http.MyAirHttpHandler"/>
   </extensions>
 
@@ -96,6 +102,10 @@
     </action>
     <action id="dev.myair.OpenScheduledTasks" class="dev.myair.schedule.ui.OpenScheduledTasksAction" text="Scheduled Tasks"
             description="Claude sessions started at fixed times: add, edit, run now, and see their runs" icon="AllIcons.Vcs.History">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+    <action id="dev.myair.NewBot" class="dev.myair.botview.NewBotToolsAction" text="New Bot..."
+            description="Create an autonomous bot folder with SOUL.md, MEMORY.md, and scheduled triggers" icon="/icons/bot.svg">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
     <action id="dev.myair.FocusClaudeSession" class="dev.myair.actions.FocusClaudeSessionAction" text="Focus Claude Session..."

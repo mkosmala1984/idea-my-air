@@ -26,6 +26,8 @@ import dev.myair.folders.PlanChanges
 import dev.myair.folders.SessionFolders
 import dev.myair.review.ReviewService
 import dev.myair.review.managedReviewFolder
+import dev.myair.bots.BotService
+import dev.myair.bots.managedBotFolder
 import dev.myair.canvas.CanvasService
 import dev.myair.canvas.managedCanvasFolder
 import dev.myair.canvas.canvasHandoverMessage
@@ -198,7 +200,7 @@ class FoldersMcpToolset : McpToolset {
 
     @McpTool
     @McpDescription(
-        "The user's folder tree in their order: path, kind (review or canvas when applicable), dirs, workdir, plan progress, " +
+        "The user's folder tree in their order: path, kind (review, canvas or bot when applicable), dirs, workdir, plan progress, " +
             "sessionCount (or sessions ids when include_sessions is true), and subfolders.",
     )
     suspend fun my_air_folders_get(
@@ -231,7 +233,7 @@ class FoldersMcpToolset : McpToolset {
             JsonParser.parseString(changes).takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0
         } catch (_: Exception) { 0 }
         service.updateFolders(ChangeSource.MCP) {
-            FolderChanges.apply(it, changes, scanned, projects, ReviewService.getInstance().onDiskIds, canvases.onDiskIds).also { a -> applied = a }.folders
+            FolderChanges.apply(it, changes, scanned, projects, ReviewService.getInstance().onDiskIds, canvases.onDiskIds, bots = BotService.getInstance().onDiskIds).also { a -> applied = a }.folders
         }
         // After the structure, unlike New Canvas: a refused change list then leaves no canvas.json that add_canvas made for an existing folder.
         applied.canvases.forEach { canvases.create(it, Canvas(null, 1, emptyList())) }
@@ -371,7 +373,8 @@ class FoldersMcpToolset : McpToolset {
         val refusal = managerRefusal(
             PlanFiles.getInstance().store.read(), folderId, session, scanned != null || running != null, service.live[session],
             running != null, running != null && terminals.starting(running), managedReviewFolder(ReviewService.getInstance().reviews, session)?.let(folders::pathOf),
-            managedCanvasFolder(CanvasService.getInstance().canvases, session)?.let(folders::pathOf), folders::pathOf,
+            managedCanvasFolder(CanvasService.getInstance().canvases, session)?.let(folders::pathOf),
+            managedBotFolder(BotService.getInstance().bots, session)?.let(folders::pathOf), folders::pathOf,
         )
         require(refusal == null) { refusal!! }
         return Handover(tab, running, PlanManager(session, running?.cwd ?: scanned!!.cwd, running?.project ?: scanned!!.project, running?.profile?.name ?: scanned!!.profile))
@@ -430,7 +433,7 @@ class FoldersMcpToolset : McpToolset {
 
     /** The folder tree of [folders] with its review and canvas folders marked; on the EDT, where both services keep their state. */
     private fun treeJson(folders: SessionFolders, includeSessions: Boolean = false) =
-        folders.treeJson(ReviewService.getInstance().reviews.keys, CanvasService.getInstance().canvases.keys, includeSessions)
+        folders.treeJson(ReviewService.getInstance().reviews.keys, CanvasService.getInstance().canvases.keys, includeSessions, BotService.getInstance().bots.keys)
 
     /** The plan folders of [dir], or an error telling the agent how one is made. */
     private fun planFolders(folders: SessionFolders, dir: String): List<Folder> = folders.planFoldersOf(Path.of(dir)).ifEmpty {

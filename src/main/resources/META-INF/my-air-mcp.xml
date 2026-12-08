@@ -4,5 +4,6 @@
     <mcpToolset implementation="dev.myair.mcp.BriefMcpToolset"/>
     <mcpToolset implementation="dev.myair.mcp.ReviewMcpToolset"/>
     <mcpToolset implementation="dev.myair.mcp.CanvasMcpToolset"/>
+    <mcpToolset implementation="dev.myair.mcp.BotMcpToolset"/>
   </extensions>
 </idea-plugin>

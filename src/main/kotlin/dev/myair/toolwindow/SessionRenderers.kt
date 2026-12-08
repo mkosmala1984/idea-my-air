@@ -20,6 +20,8 @@ import dev.myair.claude.contextMeter
 import dev.myair.claude.formatTokens
 import dev.myair.claude.formatUsd
 import dev.myair.editor.REVIEW_ICON
+import dev.myair.bots.BotService
+import dev.myair.editor.BOT_ICON
 import dev.myair.editor.CANVAS_ICON
 import dev.myair.canvas.CanvasService
 import dev.myair.editor.projectIcon
@@ -144,6 +146,7 @@ class SessionRenderer(
                     reviewBlockers(item, ReviewService.getInstance().reviews) != null -> d.grow(REVIEW_ICON)
                     // The ids on disk: a row is a folder of the structure already, and they need no filtering per paint.
                     item.id in CanvasService.getInstance().onDiskIds -> d.grow(CANVAS_ICON)
+                    item.id in BotService.getInstance().onDiskIds -> d.grow(BOT_ICON)
                     item.dirs.isNotEmpty() -> projectIcon(Path.of(item.dirs.first()), item.name, d.iconSize)
                     else -> d.grow(AllIcons.Nodes.Folder)
                 }
@@ -152,6 +155,11 @@ class SessionRenderer(
                 val starts = startFolder(chain)?.let { "New sessions start in: ${it.startDir} (from ${chain.take(chain.indexOf(it) + 1).joinToString("/") { f -> f.name }})" }
                 toolTipText = describedTooltip(listOfNotNull(starts), item.plan?.description)
                 item.plan?.let { append("  ${progress(it.tasks())}", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
+                BotService.getInstance().bots[item.id]?.getOrNull()?.let { bot ->
+                    val enabledTriggers = bot.triggers.count { it.enabled }
+                    val tag = if (!bot.enabled) "paused" else if (enabledTriggers == 0) "manual" else "$enabledTriggers trigger${if (enabledTriggers == 1) "" else "s"}"
+                    append("  $tag", if (bot.enabled) SimpleTextAttributes.GRAYED_ATTRIBUTES else SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES)
+                }
                 if (item.dirs.isNotEmpty()) append("  " + item.dirs.joinToString { dirLabel(Path.of(it)) }, SimpleTextAttributes.GRAYED_ATTRIBUTES)
                 item.workdir?.let(Path::of)?.let {
                     append("  ⌂ " + dirLabel(it), if (isGone(it)) SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES else SimpleTextAttributes.GRAYED_ATTRIBUTES)
