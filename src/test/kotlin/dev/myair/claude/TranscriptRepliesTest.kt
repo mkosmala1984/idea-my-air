@@ -58,6 +58,13 @@ class TranscriptRepliesTest {
         assertEquals("First question", first.prompt)
         assertEquals(Instant.parse("2026-10-24T10:00:20Z"), first.timestamp)
         assertEquals(listOf("Checking files...", "Here is the answer."), first.blocks)
+        assertEquals(
+            listOf(
+                ReplyChunk("Checking files...", Instant.parse("2026-10-24T10:00:10Z")),
+                ReplyChunk("Here is the answer.", Instant.parse("2026-10-24T10:00:20Z")),
+            ),
+            first.chunks,
+        )
         assertEquals("Checking files...\n\nHere is the answer.", first.text)
         assertEquals("Checking files...", first.preview)
 
@@ -84,6 +91,13 @@ class TranscriptRepliesTest {
         val r2 = TranscriptReplies.read(file, r1)
         assertEquals(1, r2.turns.size)
         assertEquals(listOf("A1 part 1", "A1 part 2"), r2.turns[0].blocks)
+        assertEquals(
+            listOf(
+                ReplyChunk("A1 part 1", Instant.parse("2026-10-24T10:00:10Z")),
+                ReplyChunk("A1 part 2", Instant.parse("2026-10-24T10:00:20Z")),
+            ),
+            r2.turns[0].chunks,
+        )
 
         // User sends Q2, read happens before assistant replies.
         file.appendText(user("Q2") + "\n")

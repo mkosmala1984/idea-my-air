@@ -73,4 +73,30 @@ class MyAirApiProtocolTest {
         assertNull(resolveDestRef(null, listOf("master")))
         assertNull(resolveDestRef("   ", listOf("master")))
     }
+
+    @Test
+    fun `isLoopbackHost accepts localhost and loopback addresses with optional port`() {
+        assertTrue(isLoopbackHost("127.0.0.1:63342"))
+        assertTrue(isLoopbackHost("127.0.0.1"))
+        assertTrue(isLoopbackHost("localhost:63342"))
+        assertTrue(isLoopbackHost("LOCALHOST"))
+        assertTrue(isLoopbackHost("[::1]:63342"))
+        assertTrue(isLoopbackHost("[::1]"))
+        assertFalse(isLoopbackHost("evil.com:63342"))
+        assertFalse(isLoopbackHost("127.0.0.1.evil.com"))
+        assertFalse(isLoopbackHost("127.0.0.1:abc"))
+        assertFalse(isLoopbackHost(""))
+        assertFalse(isLoopbackHost(null))
+    }
+
+    @Test
+    fun `isBrowserExtensionOrigin accepts chrome and firefox extension origins only`() {
+        assertTrue(isBrowserExtensionOrigin("chrome-extension://eghpdlediiekdpgengehlebiccjbkkik"))
+        assertTrue(isBrowserExtensionOrigin("moz-extension://12345678-1234-1234-1234-123456789abc"))
+        assertFalse(isBrowserExtensionOrigin("chrome-extension://"))
+        assertFalse(isBrowserExtensionOrigin("chrome-extension://id/path"))
+        assertFalse(isBrowserExtensionOrigin("https://bitbucket.org"))
+        assertFalse(isBrowserExtensionOrigin("http://127.0.0.1:63342"))
+        assertFalse(isBrowserExtensionOrigin(null))
+    }
 }

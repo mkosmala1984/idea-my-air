@@ -1,18 +1,37 @@
 import React, { useMemo, useState } from "react";
-import type { RemoteSession, RemoteState } from "../types";
+import type { RemoteFolder, RemoteSession, RemoteState } from "../types";
 
 interface Props {
   state: RemoteState;
   selectedId: string | null;
   connected: boolean;
   theme: "light" | "dark";
+  fontSize: number;
+  alertsEnabled: boolean;
   onToggleTheme: () => void;
+  onToggleAlerts: () => void;
+  onStepFontSize: (delta: number) => void;
   onSelect: (id: string) => void;
   onNewSession: () => void;
   onRefresh: () => void;
 }
 
-type Tab = "attention" | "all";
+type Tab = "attention" | "pinned" | "all";
+
+function collectFolderSubtree(folders: RemoteFolder[], rootId: string): Set<string> {
+  const ids = new Set<string>([rootId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const f of folders) {
+      if (f.parentId && ids.has(f.parentId) && !ids.has(f.id)) {
+        ids.add(f.id);
+        changed = true;
+      }
+    }
+  }
+  return ids;
+}
 
 function formatRelative(epochMs: number): string {
   if (!epochMs) return "";
@@ -41,6 +60,7 @@ function SessionRow({
   onClick: () => void;
 }) {
   const needsAttention = session.status === "NEEDS_INPUT" || session.unread;
+  const runningBg = session.backgroundTasks?.filter((t) => t.status === "RUNNING").length ?? 0;
   return (
     <button
       type="button"
@@ -50,12 +70,14 @@ function SessionRow({
       <div className="session-row-top">
         <span className={`status-dot ${statusClass(session)}`} />
         <span className="session-title">{session.title}</span>
+        {session.pinned && <span className="pin-mark" title="Pinned">★</span>}
         <span className="session-time">{formatRelative(session.lastMessageEpochMs)}</span>
       </div>
       <div className="session-row-meta">
         <span className="meta-pill">{session.projectName}</span>
         {session.branch && <span className="meta-branch">{session.branch}</span>}
         {session.profile !== "default" && <span className="meta-pill">{session.profile}</span>}
+        {runningBg > 0 && <span className="meta-bg">{runningBg} bg</span>}
         {session.openInIde && <span className="meta-open">IDE</span>}
       </div>
       {(session.briefGoal || session.briefCurrentTask) && (
@@ -70,28 +92,46 @@ export function SessionList({
   selectedId,
   connected,
   theme,
+  fontSize,
+  alertsEnabled,
   onToggleTheme,
+  onToggleAlerts,
+  onStepFontSize,
   onSelect,
   onNewSession,
   onRefresh,
 }: Props) {
   const [tab, setTab] = useState<Tab>("attention");
   const [query, setQuery] = useState("");
+  const [folderFilter, setFolderFilter] = useState<string>("all");
   const [showSettled, setShowSettled] = useState(false);
+
+  const folderSubtree = useMemo(() => {
+    if (folderFilter === "all" || folderFilter === "unfiled") return null;
+    return collectFolderSubtree(state.folders, folderFilter);
+  }, [state.folders, folderFilter]);
 
   const filtered = useMemo(() => {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return state.sessions.filter((s) => {
       if (!showSettled && s.settled && !words.length) return false;
+      if (folderFilter === "unfiled" && s.folderId !== null) return false;
+      if (folderSubtree && (!s.folderId || !folderSubtree.has(s.folderId))) return false;
       if (!words.length) return true;
       const haystack = `${s.title} ${s.projectName} ${s.branch ?? ""} ${s.briefGoal ?? ""} ${s.cwd}`.toLowerCase();
       return words.every((w) => haystack.includes(w));
     });
-  }, [state.sessions, query, showSettled]);
+  }, [state.sessions, query, showSettled, folderFilter, folderSubtree]);
+
+  const pinnedCount = useMemo(() => filtered.filter((s) => s.pinned).length, [filtered]);
 
   const groups = useMemo(() => {
+    if (tab === "pinned") {
+      const items = filtered.filter((s) => s.pinned);
+      return items.length ? [{ label: `Pinned (${items.length})`, items }] : [];
+    }
     if (tab === "all") {
-      return [{ label: `Sessions (${filtered.length})`, items: filtered }];
+      return filtered.length ? [{ label: `Sessions (${filtered.length})`, items: filtered }] : [];
     }
     const needsInput = filtered.filter((s) => s.status === "NEEDS_INPUT");
     const unread = filtered.filter((s) => s.status !== "NEEDS_INPUT" && s.unread);
@@ -118,6 +158,24 @@ export function SessionList({
             {state.counts.needsInput > 0 && <span className="badge badge-needs">{state.counts.needsInput} input</span>}
             {state.counts.unread > 0 && <span className="badge badge-unread">{state.counts.unread} unread</span>}
             {state.counts.working > 0 && <span className="badge badge-working">{state.counts.working} active</span>}
+            <span className="font-ctl" aria-label="Font size">
+              <button type="button" onClick={() => onStepFontSize(-1)} disabled={fontSize <= 13} title="Smaller font">
+                A-
+              </button>
+              <span>{fontSize}</span>
+              <button type="button" onClick={() => onStepFontSize(1)} disabled={fontSize >= 24} title="Larger font">
+                A+
+              </button>
+            </span>
+            <button
+              type="button"
+              className={`icon-btn ${alertsEnabled ? "active" : ""}`}
+              onClick={onToggleAlerts}
+              title={alertsEnabled ? "Disable alerts (sound/vibrate/notifications)" : "Enable alerts for input & completion"}
+              aria-label="Toggle alerts"
+            >
+              {alertsEnabled ? "🔔" : "🔕"}
+            </button>
             <button
               type="button"
               className="icon-btn"
@@ -151,6 +209,13 @@ export function SessionList({
           >
             Attention
           </button>
+          <button
+            type="button"
+            className={`tab-btn ${tab === "pinned" ? "active" : ""}`}
+            onClick={() => setTab("pinned")}
+          >
+            ★ {pinnedCount}
+          </button>
           <button type="button" className={`tab-btn ${tab === "all" ? "active" : ""}`} onClick={() => setTab("all")}>
             All ({filtered.length})
           </button>
@@ -159,6 +224,36 @@ export function SessionList({
             Settled
           </label>
         </div>
+
+        {state.folders.length > 0 && (
+          <div className="folder-chips" role="group" aria-label="Filter by folder">
+            <button
+              type="button"
+              className={`folder-chip ${folderFilter === "all" ? "active" : ""}`}
+              onClick={() => setFolderFilter("all")}
+            >
+              All folders
+            </button>
+            {state.folders.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={`folder-chip ${folderFilter === f.id ? "active" : ""}`}
+                onClick={() => setFolderFilter(f.id)}
+              >
+                {f.name}
+                {f.openQuestions ? <span className="folder-q-badge">?{f.openQuestions}</span> : null}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`folder-chip ${folderFilter === "unfiled" ? "active" : ""}`}
+              onClick={() => setFolderFilter("unfiled")}
+            >
+              Unfiled
+            </button>
+          </div>
+        )}
       </header>
 
       <div className="list-scroll">

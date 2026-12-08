@@ -93,9 +93,10 @@ object ClaudeSessionOpener {
         plan: PlanStart? = null,
         folderId: String? = plan?.folderId,
         profile: Profile = ProfileStore.getInstance().default,
+        disabledMcpServers: List<String> = emptyList(),
     ) {
         folderId?.let { ClaudeSessionsService.getInstance().updateFolders(ChangeSource.UI) { folders -> folders.assign(id, it) } }
-        val file = ClaudeSessionVirtualFile(id, cwd, sessionProject, profile, NEW_SESSION_TITLE, listOf("--session-id", id) + args, planStart = plan)
+        val file = ClaudeSessionVirtualFile(id, cwd, sessionProject, profile, NEW_SESSION_TITLE, listOf("--session-id", id) + args, planStart = plan, disabledMcpServers = disabledMcpServers)
         openTab(project, file)
         // The tab just opened with focus, so the current window holds it.
         val window = checkNotNull(FileEditorManagerEx.getInstanceEx(project).currentWindow) { "no editor window after opening $id" }

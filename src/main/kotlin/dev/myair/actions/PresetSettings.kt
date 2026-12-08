@@ -28,6 +28,11 @@ import com.intellij.ui.layout.enteredTextSatisfies
 import com.intellij.util.ui.AvatarIcon
 import com.intellij.util.ui.AvatarPalette
 import com.intellij.util.ui.UIUtil
+import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.PopupStep
+import com.intellij.openapi.ui.popup.util.BaseListPopupStep
+import com.intellij.ui.components.ActionLink
+import dev.myair.service.ClaudeSessionsService
 import dev.myair.editor.projectBase
 import dev.myair.service.LatestRead
 import com.intellij.util.concurrency.AppExecutorUtil
@@ -136,6 +141,8 @@ class PresetDialog(
         AppExecutorUtil.getAppExecutorService(), { ModalityState.stateForComponent(contentPane) }, Git::repo,
     ) { _, repo -> showBranches(repo) }
     private var addDirs = preset?.addDirs.orEmpty().joinToString("\n")
+    private var disabledMcpText = preset?.disabledMcpServers.orEmpty().joinToString("\n")
+    private val disabledMcpArea = JBTextArea()
     private var pinned = preset?.pinned ?: false
     private var prompt = preset?.prompt.orEmpty()
     private var askMore = preset?.askMore ?: false
@@ -197,6 +204,19 @@ class PresetDialog(
         row("Other directories:") {
             textArea().bindText(::addDirs).rows(3).align(AlignX.FILL).comment("One per line, each passed to --add-dir.")
         }
+        row("Disable MCP servers:") {
+            cell(disabledMcpArea).bindText(::disabledMcpText).rows(2).align(AlignX.FILL)
+                .comment("One server name per line (e.g. figma, atlassian); suppresses .mcp.json servers and denies mcp__<server>__* tools.")
+                .validationOnApply { area ->
+                    runCatching { Preset("check", disabledMcpServers = parseDisabledMcpServers(area.text)) }
+                        .exceptionOrNull()?.let { error(it.message!!) }
+                }
+        }
+        row {
+            cell(ActionLink("Add detected MCP server…") { event ->
+                pickDetectedMcpServer(event.source as? javax.swing.JComponent ?: disabledMcpArea)
+            })
+        }
         row("Initial prompt:") {
             textArea().bindText(::prompt).rows(3).align(AlignX.FILL).comment("The session's first message, e.g. /code-review.")
         }
@@ -242,6 +262,45 @@ class PresetDialog(
             askMore,
             pairs,
             profile.takeIf { it != DEFAULT_PROFILE },
+            parseDisabledMcpServers(disabledMcpText),
         )
     }
+
+    /** Discovers MCP servers from `.mcp.json` (off EDT) and scanned sessions, letting the user append one to [disabledMcpArea]. */
+    private fun pickDetectedMcpServer(anchor: javax.swing.JComponent) {
+        val dir = project.trim().takeIf { it.isNotEmpty() }?.let(Path::of) ?: ideBase
+        val modality = ModalityState.stateForComponent(contentPane)
+        val sessionToolCounts = HashMap<String, Int>()
+        for (s in ClaudeSessionsService.getInstance().sessions) {
+            for (srv in s.mcpServers) {
+                val count = s.mcpToolCounts[srv] ?: 0
+                sessionToolCounts[srv] = maxOf(sessionToolCounts[srv] ?: 0, count)
+            }
+        }
+        AppExecutorUtil.getAppExecutorService().execute {
+            val fromFiles = if (dir != null) discoverProjectMcpServers(dir) else emptyList()
+            val all = (sessionToolCounts.keys + fromFiles).distinct().sorted()
+            val already = parseDisabledMcpServers(disabledMcpArea.text).toSet()
+            val choices = all.filter { it !in already }
+            com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater({
+                if (choices.isEmpty()) return@invokeLater
+                val step = object : BaseListPopupStep<String>("Disable MCP Server", choices) {
+                    override fun isSpeedSearchEnabled() = true
+                    override fun getTextFor(value: String): String {
+                        val tools = sessionToolCounts[value] ?: 0
+                        return if (tools > 0) "$value ($tools tools)" else value
+                    }
+                    override fun onChosen(selectedValue: String, finalChoice: Boolean): PopupStep<*>? = doFinalStep {
+                        val current = disabledMcpArea.text.trimEnd()
+                        disabledMcpArea.text = if (current.isEmpty()) selectedValue else "$current\n$selectedValue"
+                    }
+                }
+                JBPopupFactory.getInstance().createListPopup(step).showUnderneathOf(anchor)
+            }, modality)
+        }
+    }
 }
+
+/** Parses disabled MCP server names typed one per line (or comma/space separated), deduplicated preserving order. */
+fun parseDisabledMcpServers(text: String): List<String> =
+    text.split(Regex("[\\s,]+")).map { it.trim() }.filter { it.isNotEmpty() }.distinct()

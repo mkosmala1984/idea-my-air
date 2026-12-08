@@ -5,8 +5,10 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBTextField
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.ui.dsl.builder.MAX_LINE_LENGTH_WORD_WRAP
 import com.intellij.util.ui.JBFont
@@ -22,13 +24,20 @@ import dev.myair.folders.PlanQuestion
 import dev.myair.folders.Requirement
 import dev.myair.folders.RequirementStatus
 import dev.myair.folders.ReviewStatus
+import dev.myair.prompt.Rounded
 import dev.myair.toolwindow.Chip
 import dev.myair.toolwindow.commentLabel
 import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Dimension
+import java.awt.Graphics
 import java.time.LocalDate
+import javax.swing.BorderFactory
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.JRadioButton
+import javax.swing.event.DocumentEvent
 
 /**
  * The grey card of [section] of [plan]: a head with its chevron, name, a summary and a `...` menu, folding on a click as
@@ -83,8 +92,8 @@ private fun PlanPanel.sectionMenu(section: Section, plan: Plan) = when (section)
 private fun PlanPanel.body(section: Section, plan: Plan): List<JComponent> = when (section) {
     Section.IDEAL -> listOf(sectionText(PlanEdit.Description(null), plan.description, "+ Add ideal state"))
     Section.CONSTRAINTS -> listOf(sectionText(PlanEdit.Constraints, plan.constraints, "+ Add constraints"))
-    Section.QUESTIONS -> openFirst(plan.questions).map(::questionRow) + addLine(PlanEdit.NewQuestion, "+ Add question")
-    Section.DECISIONS -> newestFirst(plan.decisions).map(::decisionRow) + addLine(PlanEdit.NewDecision, "+ Add decision")
+    Section.QUESTIONS -> questionRows(plan.questions) + addLine(PlanEdit.NewQuestion, "+ Add question")
+    Section.DECISIONS -> decisionRows(plan.decisions) + addLine(PlanEdit.NewDecision, "+ Add decision")
     Section.REQUIREMENTS -> plan.requirements.flatMap(::requirementRows) + addLine(PlanEdit.NewRequirement, "+ Add requirement")
     Section.REVIEW -> listOf(reviewLine(plan)) + plan.review?.blockers.orEmpty().map(::blockerRow) + addLine(PlanEdit.NewBlocker, "+ Add blocker")
 }
@@ -112,27 +121,150 @@ private fun PlanPanel.itemRow(lead: List<JComponent>, body: JComponent, trail: L
         add(side(trail), BorderLayout.EAST)
     }
 
-private fun PlanPanel.questionRow(q: PlanQuestion): JComponent {
+private fun PlanPanel.questionRows(questions: List<PlanQuestion>): List<JComponent> {
+    val bar = if (questions.any { !it.resolved }) listOf(questionSendBar()) else emptyList()
+    val grouped = groupConsecutiveByDate(openFirst(questions)) { it.date }.flatMapIndexed { groupIndex, (date, group) ->
+        listOf(dateHeader(date, first = groupIndex == 0)) + group.mapIndexed { index, q ->
+            val afterResolved = index > 0 && group[index - 1].resolved
+            questionRow(q, divider = q.resolved && afterResolved)
+        }
+    }
+    return bar + grouped
+}
+
+/** Top bar of the Questions section: answered counter on the left, one batch Send button on the right. */
+private fun PlanPanel.questionSendBar(): JComponent {
+    val hint = commentLabel("")
+    val send = JButton("Send answers").apply { addActionListener { sendQuestionAnswers() } }
+    registerAnswerBar(hint, send)
+    return JPanel(BorderLayout(JBUI.scale(HEAD_GAP), 0)).apply {
+        isOpaque = false
+        border = JBUI.Borders.empty(4, ID_COLUMN, 6, HEAD_INSET)
+        add(hint, BorderLayout.WEST)
+        add(send, BorderLayout.EAST)
+    }
+}
+
+private fun PlanPanel.decisionRows(decisions: List<Decision>): List<JComponent> =
+    groupConsecutiveByDate(newestFirst(decisions)) { it.date }.flatMapIndexed { groupIndex, (date, group) ->
+        listOf(dateHeader(date, first = groupIndex == 0)) + group.mapIndexed { index, d ->
+            decisionRow(d, divider = index > 0)
+        }
+    }
+
+/** A date label followed by a thin rule, separating consecutive date groups in Questions and Decisions. */
+private fun dateHeader(date: String, first: Boolean): JComponent = JPanel(BorderLayout(JBUI.scale(HEAD_GAP), 0)).apply {
+    isOpaque = false
+    border = JBUI.Borders.empty(if (first) 2 else 10, ID_COLUMN, 4, HEAD_INSET)
+    add(commentLabel(date), BorderLayout.WEST)
+    add(hairline(), BorderLayout.CENTER)
+}
+
+/** A 1px horizontal line centred vertically, matching the theme's border colour. */
+private fun hairline(): JComponent = object : JComponent() {
+    override fun getPreferredSize() = Dimension(0, JBUI.scale(1))
+    override fun paintComponent(g: Graphics) {
+        g.color = JBColor.border()
+        g.fillRect(0, height / 2, width, JBUI.scale(1))
+    }
+}
+
+/**
+ * A stacked section entry: metadata [lead] and [trail] on one line above a full-width Markdown [body], avoiding the
+ * empty left gutter under multi-line items.
+ */
+private fun entryBlock(lead: List<JComponent>, trail: List<JComponent>, body: JComponent): JComponent {
+    val meta = JPanel(BorderLayout(JBUI.scale(HEAD_GAP), 0)).apply {
+        isOpaque = false
+        add(group(lead), BorderLayout.WEST)
+        add(group(trail), BorderLayout.EAST)
+    }
+    return JPanel(VerticalLayout(0)).apply {
+        isOpaque = false
+        add(meta)
+        add(body)
+    }
+}
+
+private fun PlanPanel.questionRow(q: PlanQuestion, divider: Boolean): JComponent {
     val edit = PlanEdit.Title(q.id)
-    return itemRow(
-        listOf(glyph(q.glyph, if (q.resolved) SUCCESS else NEEDS_INPUT_AMBER), commentLabel(q.date), commentLabel(q.id)),
-        card { markdown(edit, q.text, null) },
+    val idLabel = commentLabel(q.id).apply { if (!q.resolved) font = JBFont.label().asBold() }
+    val content = entryBlock(
+        listOf(glyph(q.glyph, if (q.resolved) SUCCESS else NEEDS_INPUT_AMBER), idLabel),
         listOf(buttons(more(
             action(if (q.resolved) "Reopen" else "Resolve") { change { it.editQuestion(folderId, q.id) { x -> x.copy(resolved = !q.resolved) } } },
             action("Edit") { openEdit(edit) },
             action("Delete") { change { it.deleteEntry(folderId, q.id) } },
         ))),
-        top = true,
+        card { markdown(edit, stripLeadingDate(q.text, q.date), null) },
     )
+    if (!q.resolved) {
+        val cardContent = JPanel(VerticalLayout(0)).apply {
+            isOpaque = false
+            add(content)
+            if (open?.edit != edit) add(questionAnswerBox(q))
+        }
+        val whiteCard = Rounded(PAGE, JBUI.scale(ITEM_ARC), squareTop = false).apply {
+            layout = BorderLayout()
+            border = JBUI.Borders.empty(4, 10, 8, 6)
+            add(cardContent)
+        }
+        return JPanel(BorderLayout()).apply {
+            isOpaque = false
+            border = JBUI.Borders.empty(0, ID_COLUMN, ITEM_GAP, HEAD_INSET)
+            add(whiteCard)
+        }
+    }
+    return separatedEntry(content, divider)
 }
 
-private fun PlanPanel.decisionRow(d: Decision): JComponent {
+/** Suggested option radio buttons (when provided) and a custom answer text field for an open question. */
+private fun PlanPanel.questionAnswerBox(q: PlanQuestion): JComponent {
+    val draft = questionDrafts[q.id] ?: QuestionDraft()
+    val panel = JPanel(VerticalLayout(JBUI.scale(4))).apply {
+        isOpaque = false
+        border = JBUI.Borders.emptyTop(6)
+    }
+    if (q.options.isNotEmpty()) {
+        val radios = mutableListOf<Pair<String, JRadioButton>>()
+        for (option in q.options) {
+            val radio = JRadioButton("<html>${StringUtil.escapeXmlEntities(option)}</html>", draft.selectedOption == option).apply {
+                isOpaque = false
+            }
+            radios += option to radio
+            panel.add(radio)
+        }
+        for ((option, radio) in radios) {
+            radio.addActionListener {
+                // Clicking an already-selected option deselects it; selecting another clears the rest.
+                val picked = if (radio.isSelected) option else null
+                radios.forEach { (other, btn) -> if (other != option) btn.isSelected = false }
+                updateQuestionDraft(q.id) { it.copy(selectedOption = picked) }
+            }
+        }
+    }
+    val customField = JBTextField(draft.customText).apply {
+        emptyText.text = if (q.options.isNotEmpty()) "Or type your own answer..." else "Type your answer..."
+        document.addDocumentListener(object : DocumentAdapter() {
+            override fun textChanged(e: DocumentEvent) {
+                updateQuestionDraft(q.id) { it.copy(customText = text) }
+            }
+        })
+    }
+    registerAnswerField(q.id, customField)
+    panel.add(JPanel(BorderLayout()).apply {
+        isOpaque = false
+        border = JBUI.Borders.empty(if (q.options.isNotEmpty()) 2 else 0, 0, 0, 4)
+        add(customField, BorderLayout.CENTER)
+    })
+    return panel
+}
+
+private fun PlanPanel.decisionRow(d: Decision, divider: Boolean): JComponent {
     val edit = PlanEdit.Title(d.id)
-    val body = card { markdown(edit, d.text, null) }
     val active = d.status == DecisionStatus.ACTIVE
-    return itemRow(
-        listOf(commentLabel(d.date), commentLabel(d.id)),
-        body,
+    val content = entryBlock(
+        listOf(commentLabel(d.id).apply { font = JBFont.label().asBold() }),
         listOfNotNull(
             d.status.takeIf { !active }?.let { Chip(it.label) },
             buttons(more(
@@ -143,8 +275,27 @@ private fun PlanPanel.decisionRow(d: Decision): JComponent {
                 action("Delete") { change { it.deleteEntry(folderId, d.id) } },
             )),
         ),
-        top = true,
+        card { markdown(edit, stripLeadingDate(d.text, d.date), null) },
     )
+    return separatedEntry(content, divider)
+}
+
+private fun separatedEntry(content: JComponent, divider: Boolean): JComponent = JPanel(BorderLayout()).apply {
+    isOpaque = false
+    val inner = JPanel(BorderLayout()).apply {
+        isOpaque = false
+        border = if (divider) {
+            BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(JBUI.scale(1), 0, 0, 0, JBColor.border()),
+                JBUI.Borders.empty(6, 0, 4, 0),
+            )
+        } else {
+            JBUI.Borders.empty(2, 0, 4, 0)
+        }
+        add(content)
+    }
+    border = JBUI.Borders.empty(0, ID_COLUMN, 0, HEAD_INSET)
+    add(inner)
 }
 
 /** A requirement's text, then its evidence, dim and read-only. */
@@ -209,3 +360,5 @@ private val SUCCESS = JBColor.namedColor("Label.successForeground", JBColor(0x36
 
 /** How far evidence lines start right of the requirement's glyph. */
 private const val EVIDENCE_INDENT = 16
+private const val ITEM_ARC = 10
+private const val ITEM_GAP = 6

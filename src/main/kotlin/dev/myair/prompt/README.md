@@ -11,8 +11,8 @@ look to name a new worktree branch. The start itself happens in `dev.myair.actio
 
 ## Interface
 
-- `PromptPanel(project, started, from: Preset? = null)`: the composer, opened on configuration `from` with its prompt typed in when given. Its public `prompt: JBTextArea` takes the focus.
-- `showPromptPopup(project, from)`: the composer in a popup; `NewSessionWithPromptAction` and a configuration with `askMore` open it.
+- `ContinueOrigin(preset, prompt, sessionProject, cwd, folderId, planStart)` and `PromptPanel(project, started, from: Preset? = null, continueOrigin: ContinueOrigin? = null)`: the composer, opened on configuration `from` with its prompt typed in when given, or prefilled for `Distill & Continue` without clobbering the user's draft or `LAST` choices. Its public `prompt: JBTextArea` takes the focus.
+- `showPromptPopup(project, from)` and `showContinuePopup(project, origin)`: the composer in a popup; `NewSessionWithPromptAction`, a configuration with `askMore`, and `Distill & Continue` open it.
 - `PromptEmptyState : EditorEmptyStateComponentProvider`, registered in `plugin.xml` as `editorEmptyStateComponentProvider`.
 - `NewSessionWithPromptAction`, registered in `plugin.xml` as `dev.myair.NewSessionWithPrompt`.
 - `showNewBranchPopup(project, dir, base, chosen: (branch, prompt?) -> Unit)`: called by `actions.startInWorktree`'s branch popup.

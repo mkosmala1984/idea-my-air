@@ -101,7 +101,7 @@ fun planPrompt(structure: SessionFolders, folder: Folder, task: PlanTask?, brief
             append("reorganise the plan. Change the plan with my_air_plan_apply; the view shows each change as it lands. ")
             append("Add and edit milestones and tasks freely, but delete or move them only after the user agreed.\n")
             append("The plan's description is its ideal state; change it with set_description. ")
-            append("Put open choices waiting for the user into Questions with add_question; when answered, mark the question resolved and record any binding choice with add_decision. ")
+            append("Put open choices waiting for the user into Questions with add_question (include short suggested options when there are clear choices); when answered, mark the question resolved and record any binding choice with add_decision. ")
             append("Active decisions are binding on all sessions in the plan; record one with add_decision whenever the ideal state, constraints or requirements change, and revoke an outdated decision with update (status revoked) rather than leaving it active. ")
             append("Add evidence to a requirement with add_evidence as tasks close, as a test, a commit, a check or a not done reason. ")
             append("After a code review set it with set_review and its blockers with add_blocker. ")

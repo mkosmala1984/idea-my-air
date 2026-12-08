@@ -34,14 +34,20 @@ import dev.myair.actions.FileChange
 import dev.myair.actions.Git
 import dev.myair.actions.GitState
 import dev.myair.actions.background
-import dev.myair.actions.continueSession
+import dev.myair.actions.distillAndContinue
 import dev.myair.actions.openInTerminal
 import dev.myair.actions.showBaseDiff
+import dev.myair.actions.showContinueMenu
 import dev.myair.actions.showUncommittedDiff
 import dev.myair.claude.ClaudeSession
+import dev.myair.claude.ContextLevel
 import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
 import dev.myair.claude.TaskStatus
+import dev.myair.claude.contextMeter
+import dev.myair.claude.formatTokens
+import dev.myair.claude.formatUsd
+import dev.myair.claude.subagentTokens
 import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.SessionTerminals
 import dev.myair.editor.sessionIcon
@@ -1192,6 +1198,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         inspectorBody.removeAll()
         addSessionHeaderCard(session, liveEntry, unread, row, detached, now)
         addWorkspaceCard(session, details)
+        addContextUsageCard(session)
         addHaikuAnalysisCard(session, analysis, isAnalyzing)
         session.brief?.let { addBriefCard(it) }
         addLastExchangeCard(session, details, loading, expanded)
@@ -1538,6 +1545,41 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         })
     }
 
+    private fun addContextUsageCard(session: ClaudeSession) {
+        val meter = contextMeter(session) ?: return
+        val usage = session.usage ?: return
+        val cap = formatTokens(meter.window.capacity)
+        inspectorBody.add(inspectorCard("Context & Usage") { card ->
+            val pills = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), JBUI.scale(2))).apply {
+                isOpaque = false
+                alignmentX = 0f
+                val tone = when (meter.level) {
+                    ContextLevel.CRITICAL -> TONE_RED
+                    ContextLevel.HIGH -> TONE_AMBER
+                    ContextLevel.NORMAL -> TONE_NEUTRAL
+                }
+                val ctxText = if (meter.compactedSinceLastReply) "Compacted · $cap"
+                else "${formatTokens(meter.contextTokens)}/$cap (${meter.percent}%)"
+                add(StatusPill(ctxText, tone))
+                meter.cacheHitPercent?.let { add(StatusPill("$it% cache", TONE_NEUTRAL)) }
+                meter.estimatedCostUsd?.let { add(StatusPill(formatUsd(it), TONE_NEUTRAL, "Notional API-equivalent cost estimate")) }
+                if (meter.compactions > 0) add(StatusPill("${meter.compactions} compact${if (meter.compactions == 1) "" else "s"}", TONE_NEUTRAL))
+            }
+            card.add(pills)
+            card.add(Box.createVerticalStrut(JBUI.scale(4)))
+            val sub = subagentTokens(session)
+            val details = buildList {
+                add("${usage.apiCalls} calls")
+                add("In ${formatTokens(usage.inputTokens)}")
+                add("Out ${formatTokens(usage.outputTokens)}")
+                add("Cache read ${formatTokens(usage.cacheReadTokens)}")
+                add("Cache write ${formatTokens(usage.cacheCreationTokens)}")
+                if (sub > 0L) add("Subagents ${formatTokens(sub)}")
+            }.joinToString(" · ")
+            card.add(wrappedText(details, muted = true))
+        })
+    }
+
     private fun addHaikuAnalysisCard(session: ClaudeSession, analysis: RowAnalysis, isAnalyzing: Boolean) {
         inspectorBody.add(inspectorCard(
             title = "Haiku Analysis",
@@ -1737,11 +1779,12 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                 addActionListener { ClaudeSessionOpener.open(project, session) }
             })
             if (session.transcript != null && session.workDir.isDirectory()) {
-                add(JButton("Continue").apply {
+                add(JButton("Distill & Continue ▾").apply {
                     isFocusable = false
-                    addActionListener {
-                        runCatching { continueSession(project, session, session.workDir) }
-                            .onFailure { e -> Messages.showErrorDialog(project, e.message ?: e.toString(), "Cannot Continue Session") }
+                    addActionListener { e ->
+                        val anchor = e.source as? JComponent
+                        if (anchor != null) showContinueMenu(project, session, session.workDir, anchor)
+                        else distillAndContinue(project, session, session.workDir, openInComposer = true)
                     }
                 })
             }

@@ -1,9 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, checkAuth, connectEvents, fetchState } from "./api";
 import { NewSessionSheet } from "./components/NewSessionSheet";
 import { PairingView } from "./components/PairingView";
 import { SessionList } from "./components/SessionList";
 import { SessionView } from "./components/SessionView";
+import {
+  detectAlertEvents,
+  fireAlert,
+  readAlertsEnabled,
+  requestAlertPermission,
+  writeAlertsEnabled,
+  type SessionSnapshot,
+} from "./notifications";
 import type { RemoteState } from "./types";
 
 function readPairTokenFromHash(): string | null {
@@ -14,6 +22,10 @@ function readPairTokenFromHash(): string | null {
 }
 
 const THEME_KEY = "myair-remote-theme";
+const FONT_SIZE_KEY = "myair-remote-font-size";
+const MIN_FONT_SIZE = 13;
+const MAX_FONT_SIZE = 24;
+const DEFAULT_FONT_SIZE = 16;
 
 function readInitialTheme(): "light" | "dark" {
   const saved = window.localStorage.getItem(THEME_KEY);
@@ -21,8 +33,16 @@ function readInitialTheme(): "light" | "dark" {
   return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
+function readInitialFontSize(): number {
+  const saved = Number(window.localStorage.getItem(FONT_SIZE_KEY));
+  if (Number.isFinite(saved) && saved >= MIN_FONT_SIZE && saved <= MAX_FONT_SIZE) return saved;
+  return DEFAULT_FONT_SIZE;
+}
+
 export function App() {
   const [theme, setTheme] = useState<"light" | "dark">(() => readInitialTheme());
+  const [fontSize, setFontSize] = useState<number>(() => readInitialFontSize());
+  const [alertsEnabled, setAlertsEnabled] = useState<boolean>(() => readAlertsEnabled());
   const [authState, setAuthState] = useState<"checking" | "unauth" | "auth">("checking");
   const [initialPairToken] = useState<string | null>(() => readPairTokenFromHash());
   const [state, setState] = useState<RemoteState | null>(null);
@@ -31,12 +51,19 @@ export function App() {
   const [refreshTick, setRefreshTick] = useState(0);
   const [showNewSheet, setShowNewSheet] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const prevSnapshotsRef = useRef<Map<string, SessionSnapshot>>(new Map());
+  const alertsEnabledRef = useRef(alertsEnabled);
+  alertsEnabledRef.current = alertsEnabled;
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", theme === "light" ? "#f4f6fa" : "#0f1117");
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty("--font-size", `${fontSize}px`);
+  }, [fontSize]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -46,9 +73,39 @@ export function App() {
     });
   }, []);
 
+  const stepFontSize = useCallback((delta: number) => {
+    setFontSize((prev) => {
+      const next = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, prev + delta));
+      window.localStorage.setItem(FONT_SIZE_KEY, String(next));
+      return next;
+    });
+  }, []);
+
+  const toggleAlerts = useCallback(() => {
+    setAlertsEnabled((prev) => {
+      const next = !prev;
+      writeAlertsEnabled(next);
+      if (next) {
+        void requestAlertPermission();
+      }
+      return next;
+    });
+  }, []);
+
   const loadState = useCallback(async () => {
     try {
       const next = await fetchState();
+      if (alertsEnabledRef.current && prevSnapshotsRef.current.size > 0) {
+        const events = detectAlertEvents(prevSnapshotsRef.current, next.sessions);
+        for (const ev of events) {
+          fireAlert(ev, (id) => setSelectedId(id));
+        }
+      }
+      const snap = new Map<string, SessionSnapshot>();
+      for (const s of next.sessions) {
+        snap.set(s.id, { status: s.status, unread: s.unread });
+      }
+      prevSnapshotsRef.current = snap;
       setState(next);
       setLoadError(null);
       setRefreshTick((t) => t + 1);
@@ -92,6 +149,11 @@ export function App() {
     [state, selectedId],
   );
 
+  const selectedFolder = useMemo(
+    () => (selectedSession?.folderId ? state?.folders.find((f) => f.id === selectedSession.folderId) ?? null : null),
+    [state, selectedSession],
+  );
+
   if (authState === "checking") {
     return <div className="loading-screen">Connecting to My Air…</div>;
   }
@@ -120,7 +182,11 @@ export function App() {
         selectedId={selectedId}
         connected={connected}
         theme={theme}
+        fontSize={fontSize}
+        alertsEnabled={alertsEnabled}
         onToggleTheme={toggleTheme}
+        onToggleAlerts={toggleAlerts}
+        onStepFontSize={stepFontSize}
         onSelect={(id) => setSelectedId(id)}
         onNewSession={() => setShowNewSheet(true)}
         onRefresh={() => void loadState()}
@@ -129,7 +195,10 @@ export function App() {
       {selectedSession ? (
         <SessionView
           session={selectedSession}
+          folder={selectedFolder}
           refreshTick={refreshTick}
+          fontSize={fontSize}
+          onStepFontSize={stepFontSize}
           onBack={() => setSelectedId(null)}
           onActionDone={() => void loadState()}
         />

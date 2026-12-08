@@ -7,6 +7,7 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.components.JBScrollPane
+import dev.myair.editor.SessionTerminals
 import javax.swing.ScrollPaneConstants
 
 class PlanEditorProvider : FileEditorProvider, DumbAware {
@@ -29,7 +30,8 @@ class PlanEditor(project: Project, private val file: PlanVirtualFile) : ManagerT
     override fun nameNow() = service.folders.find(file.folderId)?.takeIf { it.plan != null }?.name
 
     override fun content() = JBScrollPane(
-        PlanPanel(project, file.folderId, this).also { panel = it }, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER,
+        PlanPanel(project, file.folderId, this, { pane }, { manager?.let(SessionTerminals.getInstance()::runs) == true }).also { panel = it },
+        ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER,
     )
 
     override fun render() = checkNotNull(panel).show(checkNotNull(planViewOf(service.folders, file.folderId, service.sessions, manager?.sessionId)))

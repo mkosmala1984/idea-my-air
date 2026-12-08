@@ -4,8 +4,15 @@ import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
+import dev.myair.prompt.mention
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.io.path.createDirectories
 
 /** Default TCP port for the My Air Remote Control server. */
 const val DEFAULT_REMOTE_PORT = 7890
@@ -18,6 +25,16 @@ data class RemoteCountsDto(
     val needsInput: Int,
     val unread: Int,
     val working: Int,
+)
+
+/** Summary of a background task (agent, shell, monitor, workflow) launched by a session. */
+data class RemoteBackgroundTaskDto(
+    val id: String,
+    val kind: String,
+    val description: String,
+    val status: String,
+    val summary: String? = null,
+    val model: String? = null,
 )
 
 /** Summary of a single Claude Code session for the Android PWA. */
@@ -42,6 +59,13 @@ data class RemoteSessionDto(
     val briefDone: Int = 0,
     val briefTotal: Int = 0,
     val folderId: String? = null,
+    val backgroundTasks: List<RemoteBackgroundTaskDto> = emptyList(),
+    val contextTokens: Long? = null,
+    val contextWindow: Long? = null,
+    val contextPercent: Int? = null,
+    val contextLevel: String? = null,
+    val cacheHitPercent: Int? = null,
+    val estimatedCostUsd: Double? = null,
 )
 
 /** Summary of a folder from `structure.json`. */
@@ -50,6 +74,8 @@ data class RemoteFolderDto(
     val name: String,
     val parentId: String?,
     val boundDirs: List<String>,
+    val hasPlan: Boolean = false,
+    val openQuestions: Int = 0,
 )
 
 /** Open IDE project available as a target for new sessions. */
@@ -125,6 +151,9 @@ data class ReplyRequest(val text: String)
 /** Body of `POST /api/remote/sessions/{id}/keys`. */
 data class KeysRequest(val key: String? = null, val text: String? = null)
 
+/** Body of `POST /api/remote/sessions/{id}/pin`. */
+data class PinRequest(val pinned: Boolean)
+
 /** Body of `POST /api/remote/sessions/start`. */
 data class StartRemoteSessionRequest(
     val projectDir: String,
@@ -134,6 +163,98 @@ data class StartRemoteSessionRequest(
     val worktree: Boolean = false,
     val baseBranch: String? = null,
     val profile: String? = null,
+)
+
+/** Body of `POST /api/remote/images`. */
+data class UploadImageRequest(
+    val filename: String? = null,
+    val mimeType: String,
+    val dataBase64: String,
+)
+
+/** Response for `POST /api/remote/images`. */
+data class UploadImageResponse(
+    val ok: Boolean,
+    val path: String,
+    val mention: String,
+)
+
+/** One changed file in a session's git working tree / branch. */
+data class RemoteGitFileDto(
+    val path: String,
+    val kind: String,
+    val added: Int,
+    val removed: Int,
+    val stage: String,
+)
+
+/** Response for `GET /api/remote/sessions/{id}/git`. */
+data class RemoteGitStatusResponse(
+    val available: Boolean,
+    val branch: String? = null,
+    val base: String? = null,
+    val files: List<RemoteGitFileDto> = emptyList(),
+    val uncommittedCount: Int = 0,
+    val added: Int = 0,
+    val removed: Int = 0,
+    val problem: String? = null,
+)
+
+/** Response for `GET /api/remote/sessions/{id}/git/diff`. */
+data class RemoteGitDiffResponse(
+    val path: String,
+    val diff: String,
+    val truncated: Boolean = false,
+)
+
+/** A task inside a plan milestone. */
+data class RemotePlanTaskDto(
+    val id: String,
+    val title: String,
+    val status: String,
+    val next: String? = null,
+)
+
+/** A milestone inside a folder plan. */
+data class RemotePlanMilestoneDto(
+    val id: String,
+    val title: String,
+    val done: Boolean,
+    val tasks: List<RemotePlanTaskDto>,
+)
+
+/** An open or resolved question in a folder plan. */
+data class RemotePlanQuestionDto(
+    val id: String,
+    val date: String,
+    val text: String,
+    val resolved: Boolean,
+    val options: List<String> = emptyList(),
+)
+
+/** A recorded decision in a folder plan. */
+data class RemotePlanDecisionDto(
+    val id: String,
+    val date: String,
+    val text: String,
+    val status: String,
+)
+
+/** Response for `GET /api/remote/folders/{id}/plan`. */
+data class RemotePlanResponse(
+    val folderId: String,
+    val folderName: String,
+    val description: String? = null,
+    val milestones: List<RemotePlanMilestoneDto> = emptyList(),
+    val questions: List<RemotePlanQuestionDto> = emptyList(),
+    val decisions: List<RemotePlanDecisionDto> = emptyList(),
+    val managerSessionId: String? = null,
+)
+
+/** Body of `POST /api/remote/folders/{id}/plan/answers`. */
+data class AnswerPlanQuestionsRequest(
+    val answers: Map<String, String>,
+    val sessionId: String? = null,
 )
 
 /** Exception thrown by [RemoteBackend] implementations to map cleanly to HTTP error responses. */
@@ -148,7 +269,21 @@ private val remoteGson: Gson = GsonBuilder().disableHtmlEscaping().create()
 private val PAIR_KEYS = setOf("token")
 private val REPLY_KEYS = setOf("text")
 private val KEYS_KEYS = setOf("key", "text")
+private val PIN_KEYS = setOf("pinned")
 private val START_REMOTE_KEYS = setOf("projectDir", "folderId", "preset", "prompt", "worktree", "baseBranch", "profile")
+private val UPLOAD_IMAGE_KEYS = setOf("filename", "mimeType", "dataBase64")
+private val ANSWER_PLAN_KEYS = setOf("answers", "sessionId")
+
+private val ALLOWED_IMAGE_MIMES = mapOf(
+    "image/png" to "png",
+    "image/jpeg" to "jpg",
+    "image/jpg" to "jpg",
+    "image/webp" to "webp",
+    "image/gif" to "gif",
+)
+
+/** Maximum decoded image upload size (15 MiB). */
+const val MAX_REMOTE_IMAGE_BYTES = 15 * 1024 * 1024
 
 fun remoteToJson(value: Any): String = remoteGson.toJson(value)
 
@@ -202,6 +337,13 @@ fun parseKeysRequest(body: String): KeysRequest {
     return KeysRequest(key = key, text = text)
 }
 
+fun parsePinRequest(body: String): PinRequest {
+    val obj = parseObject(body, PIN_KEYS)
+    val el = obj.get("pinned") ?: throw IllegalArgumentException("'pinned' is required.")
+    require(el.isJsonPrimitive && el.asJsonPrimitive.isBoolean) { "'pinned' must be a boolean." }
+    return PinRequest(pinned = el.asBoolean)
+}
+
 fun parseStartRemoteSessionRequest(body: String): StartRemoteSessionRequest {
     val obj = parseObject(body, START_REMOTE_KEYS)
     val projectDir = requireNotNull(obj.optString("projectDir")) { "'projectDir' is required." }
@@ -220,6 +362,61 @@ fun parseStartRemoteSessionRequest(body: String): StartRemoteSessionRequest {
         baseBranch = baseBranch,
         profile = obj.optString("profile"),
     )
+}
+
+fun parseUploadImageRequest(body: String): UploadImageRequest {
+    val obj = parseObject(body, UPLOAD_IMAGE_KEYS)
+    val mimeType = requireNotNull(obj.optString("mimeType")) { "'mimeType' is required." }.lowercase()
+    require(mimeType in ALLOWED_IMAGE_MIMES) { "Unsupported image type '$mimeType'." }
+    val dataBase64 = requireNotNull(obj.optString("dataBase64")) { "'dataBase64' is required." }
+    return UploadImageRequest(
+        filename = obj.optString("filename"),
+        mimeType = mimeType,
+        dataBase64 = dataBase64,
+    )
+}
+
+/** Decodes [request] and writes it into [dir], returning the saved file path and `@path` mention for Claude. */
+fun saveRemoteImage(request: UploadImageRequest, dir: Path): UploadImageResponse {
+    val ext = ALLOWED_IMAGE_MIMES[request.mimeType.lowercase()]
+        ?: throw IllegalArgumentException("Unsupported image type '${request.mimeType}'.")
+    val rawB64 = request.dataBase64.substringAfter("base64,", request.dataBase64).replace(Regex("\\s+"), "")
+    val bytes = try {
+        Base64.getDecoder().decode(rawB64)
+    } catch (e: IllegalArgumentException) {
+        throw IllegalArgumentException("Invalid base64 image data.", e)
+    }
+    require(bytes.isNotEmpty()) { "Image payload is empty." }
+    require(bytes.size <= MAX_REMOTE_IMAGE_BYTES) { "Image exceeds ${MAX_REMOTE_IMAGE_BYTES / (1024 * 1024)} MB limit." }
+    dir.createDirectories()
+    val target = dir.resolve("${UUID.randomUUID()}.$ext")
+    Files.write(target, bytes)
+    return UploadImageResponse(ok = true, path = target.toString(), mention = mention(target))
+}
+
+fun parseAnswerPlanQuestionsRequest(body: String): AnswerPlanQuestionsRequest {
+    val obj = parseObject(body, ANSWER_PLAN_KEYS)
+    val answersEl = obj.get("answers") ?: throw IllegalArgumentException("'answers' is required.")
+    require(answersEl.isJsonObject) { "'answers' must be an object mapping question ids to answer strings." }
+    val answers = LinkedHashMap<String, String>()
+    for ((k, v) in answersEl.asJsonObject.entrySet()) {
+        require(v.isJsonPrimitive && v.asJsonPrimitive.isString) { "Answer for '$k' must be a string." }
+        val text = v.asString.trim()
+        require(text.isNotEmpty()) { "Answer for '$k' must not be blank." }
+        answers[k.trim()] = text
+    }
+    require(answers.isNotEmpty()) { "'answers' must contain at least one answer." }
+    return AnswerPlanQuestionsRequest(answers = answers, sessionId = obj.optString("sessionId"))
+}
+
+/** Validates a repository-relative path passed to git diff endpoints (rejecting traversal, absolute paths, and flags). */
+fun validateRelativeRepoPath(rawPath: String): String {
+    val cleaned = rawPath.trim().replace('\\', '/')
+    require(cleaned.isNotEmpty()) { "Path must not be blank." }
+    require(!cleaned.startsWith("-")) { "Invalid path '$rawPath'." }
+    require(!cleaned.startsWith("/") && !cleaned.matches(Regex("^[A-Za-z]:.*"))) { "Path must be relative." }
+    require(cleaned.split('/').none { it == ".." }) { "Path traversal is not allowed." }
+    return cleaned
 }
 
 /** Maps a named remote TUI key (or literal text) to the VT escape sequence sent to Ghostty/Claude. */
@@ -271,3 +468,26 @@ fun detectLanAddresses(): List<String> {
         }
     }
 }
+
+/** Parses `Self.DNSName` from `tailscale status --json`, trimming any trailing dot. */
+fun parseTailscaleDnsName(json: String): String? {
+    val root = runCatching { JsonParser.parseString(json) }.getOrNull() ?: return null
+    if (!root.isJsonObject) return null
+    val self = root.asJsonObject.getAsJsonObject("Self") ?: return null
+    val dns = self.get("DNSName")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString ?: return null
+    return dns.trim().trimEnd('.').ifEmpty { null }
+}
+
+/** Runs `tailscale status --json` with a short timeout and returns this machine's MagicDNS hostname, or null. */
+fun detectTailscaleDnsName(): String? = runCatching {
+    val process = ProcessBuilder("tailscale", "status", "--json")
+        .redirectErrorStream(true)
+        .start()
+    val out = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    if (!process.waitFor(3, TimeUnit.SECONDS)) {
+        process.destroyForcibly()
+        return null
+    }
+    if (process.exitValue() != 0) return null
+    parseTailscaleDnsName(out)
+}.getOrNull()

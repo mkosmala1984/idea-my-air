@@ -3,6 +3,7 @@ package dev.myair.editor
 import com.google.gson.Gson
 import dev.myair.store.writeAtomically
 import java.nio.file.Path
+import java.security.MessageDigest
 import kotlin.io.path.createDirectories
 
 /** A my_air_set_brief call in a transcript: a `tool_use` item, not the tool lists claude also records there. */
@@ -33,4 +34,38 @@ fun writeBriefReminderSettings(dir: Path): Path {
     return dir.resolve("brief-reminder.json").also {
         writeAtomically(it, Gson().toJson(mapOf("hooks" to mapOf("UserPromptSubmit" to listOf(mapOf("hooks" to listOf(hook)))))))
     }
+}
+
+/**
+ * Builds the single merged JSON object passed via `claude --settings`: combines the brief-reminder `UserPromptSubmit`
+ * hook (when [briefs] is true) with per-preset MCP server exclusions ([disabledMcpServers]: `disabledMcpjsonServers`
+ * for project `.mcp.json` plus `permissions.deny` rules `mcp__<server>__*` for user/plugin servers). Returns null when
+ * neither applies.
+ */
+fun sessionSettingsJson(briefs: Boolean, disabledMcpServers: List<String>): String? {
+    if (!briefs && disabledMcpServers.isEmpty()) return null
+    val root = LinkedHashMap<String, Any>()
+    if (briefs) {
+        val hook = mapOf("type" to "command", "command" to briefReminderCommand())
+        root["hooks"] = mapOf("UserPromptSubmit" to listOf(mapOf("hooks" to listOf(hook))))
+    }
+    if (disabledMcpServers.isNotEmpty()) {
+        val sorted = disabledMcpServers.distinct().sorted()
+        root["disabledMcpjsonServers"] = sorted
+        root["permissions"] = mapOf("deny" to sorted.map { "mcp__${it}__*" })
+    }
+    return Gson().toJson(root)
+}
+
+/**
+ * Writes the merged `--settings` file into [dir] and returns its path, or null when neither [briefs] nor
+ * [disabledMcpServers] is set. Keeps the fixed `brief-reminder.json` filename when no MCP servers are disabled, and
+ * uses a content-hashed filename `session-<hash8>.json` otherwise so identical configurations reuse one file safely.
+ */
+fun writeSessionSettings(dir: Path, briefs: Boolean, disabledMcpServers: List<String>): Path? {
+    if (disabledMcpServers.isEmpty()) return if (briefs) writeBriefReminderSettings(dir) else null
+    val json = sessionSettingsJson(briefs, disabledMcpServers) ?: return null
+    dir.createDirectories()
+    val hash = MessageDigest.getInstance("SHA-256").digest(json.toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
+    return dir.resolve("session-$hash.json").also { writeAtomically(it, json) }
 }

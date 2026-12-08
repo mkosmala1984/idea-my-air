@@ -172,11 +172,12 @@ class SessionTrailer(
         g.drawString(text, textX, r.y + (r.height - metrics.height) / 2 + metrics.ascent)
     }
 
-    /** Hides the part of the title that runs under the trailer starting at [x]. */
+    /** Hides the part of the title that runs under the trailer starting at [x], all the way to the viewport's right edge. */
     private fun cover(g: Graphics2D, row: Int, r: Rectangle, x: Int) {
         val gap = JBUI.scale(GAP)
+        val rightEdge = component.visibleRect.let { it.x + it.width }
         g.color = background(row)
-        g.fillRect(x - gap, r.y, right() - x + gap, r.height)
+        g.fillRect(x - gap, r.y, maxOf(0, rightEdge - (x - gap)), r.height)
     }
 
     private companion object {

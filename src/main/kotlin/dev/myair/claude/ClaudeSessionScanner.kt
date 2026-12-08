@@ -141,7 +141,7 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
     data class Transcript(
         val offset: Long, val conversation: Conversation, val messages: Messages, val environment: Environment,
         val artifacts: Map<String, Artifact>, val calls: Map<String, Call>, val background: Map<String, BackgroundTask>, val brief: Brief?,
-        val shownFrames: List<ShownFrame>,
+        val shownFrames: List<ShownFrame>, val usage: UsageState = UsageState.EMPTY,
     ) {
         internal fun next(line: Line): Transcript {
             val (pending, answers) = answered(calls.recorded(line), line)
@@ -155,6 +155,7 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
                 shownFrames = shownFrames + answers.mapNotNull { (call, item, line) ->
                     if (call == null || !CANVAS_SHOW_TOOL.matches(call.tool) || item["is_error"]?.asBoolean == true) null else shownFrame(resultText(item, line))
                 },
+                usage = usage.next(line),
             )
         }
 
@@ -165,21 +166,23 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
             val cwd = Path.of(checkNotNull(c.cwd) { "titled session without cwd: $file" })
             val lastMessage = checkNotNull(messages.last) { "titled session without a message: $file" }
             val env = environment
+            val toolCounts = mcpToolCounts(env.mcpTools)
             return ClaudeSession(
                 file.nameWithoutExtension, cwd, title, lastMessage, c.changedFiles.map(Path::of), c.prompts, brief, desktopProject ?: cwd,
                 desktop = desktopProject != null, addedDirs = env.addedDirs.map(Path::of).filter { it != cwd }, model = messages.model,
                 effort = messages.effort, artifacts = artifacts.values.toList(), background = background.values.toList(), skills = env.skills,
-                mcpServers = mcpServers(env.mcpTools),
+                mcpServers = toolCounts.keys.toList(),
                 // A transcript without an environment snapshot comes from a `claude` that wrote none: it works where it started.
                 workDir = env.workDir?.let(Path::of) ?: cwd, startBranch = c.startBranch, continuedIn = c.continuedIn,
                 lastBranch = messages.branch, asks = messages.asks, transcript = file, shownFrames = shownFrames,
+                usage = usage.toSessionUsage(), mcpToolCounts = toolCounts,
             )
         }
 
         companion object {
             val EMPTY = Transcript(
                 0, Conversation(null, null, null, null, emptyList(), emptyList(), null), Messages(null, null, null, null, false),
-                Environment(null, emptyList(), emptyList(), emptyList()), emptyMap(), emptyMap(), emptyMap(), null, emptyList(),
+                Environment(null, emptyList(), emptyList(), emptyList()), emptyMap(), emptyMap(), emptyMap(), null, emptyList(), UsageState.EMPTY,
             )
         }
     }
@@ -257,6 +260,96 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
         }
     }
 
+    /** Snapshot of one assistant message's usage, kept in [UsageState.recent] to deduplicate streaming chunks by `message.id`. */
+    data class MessageUsage(
+        val id: String,
+        val input: Long,
+        val cache5m: Long,
+        val cache1h: Long,
+        val cacheRead: Long,
+        val output: Long,
+    )
+
+    /**
+     * Incremental main-conversation usage state: cumulative token totals, latest context-window size, compaction count,
+     * and a bounded window of recent `message.id` snapshots for last-write-wins deduplication across streaming chunks.
+     */
+    data class UsageState(
+        val inputTokens: Long = 0L,
+        val cacheCreation5mTokens: Long = 0L,
+        val cacheCreation1hTokens: Long = 0L,
+        val cacheReadTokens: Long = 0L,
+        val outputTokens: Long = 0L,
+        val apiCalls: Int = 0,
+        val contextTokens: Long = 0L,
+        val compactions: Int = 0,
+        val lastCompactionPreTokens: Long? = null,
+        val compactedSinceLastReply: Boolean = false,
+        val recent: List<MessageUsage> = emptyList(),
+    ) {
+        internal fun next(line: Line): UsageState {
+            if (ASSISTANT !in line && COMPACT_BOUNDARY !in line) return this
+            return when (val event = parseUsageEvent(line.text)) {
+                null -> this
+                is UsageEvent.Compaction -> copy(
+                    compactions = compactions + 1,
+                    lastCompactionPreTokens = event.preTokens ?: lastCompactionPreTokens,
+                    compactedSinceLastReply = true,
+                )
+                is UsageEvent.Reply -> applyReply(event)
+            }
+        }
+
+        private fun applyReply(reply: UsageEvent.Reply): UsageState {
+            val id = reply.messageId
+            val existing = if (id != null) recent.firstOrNull { it.id == id } else null
+            val nextInput = inputTokens - (existing?.input ?: 0L) + reply.input
+            val nextCache5m = cacheCreation5mTokens - (existing?.cache5m ?: 0L) + reply.cache5m
+            val nextCache1h = cacheCreation1hTokens - (existing?.cache1h ?: 0L) + reply.cache1h
+            val nextCacheRead = cacheReadTokens - (existing?.cacheRead ?: 0L) + reply.cacheRead
+            val nextOutput = outputTokens - (existing?.output ?: 0L) + reply.output
+            val nextCalls = if (existing == null) apiCalls + 1 else apiCalls
+            val nextRecent = if (id == null) recent else {
+                val entry = MessageUsage(id, reply.input, reply.cache5m, reply.cache1h, reply.cacheRead, reply.output)
+                (recent.filterNot { it.id == id } + entry).takeLast(MAX_RECENT_MESSAGES)
+            }
+            val promptSize = reply.input + reply.cache5m + reply.cache1h + reply.cacheRead
+            val nextContext = if (promptSize > 0L) promptSize else contextTokens
+            val nextCompacted = if (promptSize > 0L) false else compactedSinceLastReply
+            return UsageState(
+                inputTokens = nextInput,
+                cacheCreation5mTokens = nextCache5m,
+                cacheCreation1hTokens = nextCache1h,
+                cacheReadTokens = nextCacheRead,
+                outputTokens = nextOutput,
+                apiCalls = nextCalls,
+                contextTokens = nextContext,
+                compactions = compactions,
+                lastCompactionPreTokens = lastCompactionPreTokens,
+                compactedSinceLastReply = nextCompacted,
+                recent = nextRecent,
+            )
+        }
+
+        fun toSessionUsage(): SessionUsage? = if (apiCalls == 0 && compactions == 0) null else SessionUsage(
+            inputTokens = inputTokens,
+            cacheCreation5mTokens = cacheCreation5mTokens,
+            cacheCreation1hTokens = cacheCreation1hTokens,
+            cacheReadTokens = cacheReadTokens,
+            outputTokens = outputTokens,
+            apiCalls = apiCalls,
+            contextTokens = contextTokens,
+            compactions = compactions,
+            lastCompactionPreTokens = lastCompactionPreTokens,
+            compactedSinceLastReply = compactedSinceLastReply,
+        )
+
+        companion object {
+            val EMPTY = UsageState()
+            private const val MAX_RECENT_MESSAGES = 16
+        }
+    }
+
     /**
      * A call of the main conversation whose result is not read yet: a brief or plan call counts only if the tool accepted
      * it, a shell or monitor call names its background task only in its input. Calls made in one message are all written
@@ -289,6 +382,7 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
         const val PROMPTS = 3
         private const val SAVE_INTERVAL_MS = 60_000L
         private const val ASSISTANT = "\"type\":\"assistant\""
+        private const val COMPACT_BOUNDARY = "\"subtype\":\"compact_boundary\""
         private const val SYNTHETIC = "<synthetic>"
 
         /** Substrings of every line [messageTime] may accept; they only spare parsing the lines that cannot be messages. */
@@ -458,6 +552,98 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
             if (r["opened"]?.asBoolean == true) return this
             fun field(name: String) = line.check(r[name]?.asString, "artifact result without $name")
             return this + (field("artifact_id") to Artifact(field("artifact_id"), field("title"), field("url"), Path.of(field("path"))))
+        }
+
+        /** Event extracted from a single transcript line for [UsageState]. */
+        private sealed interface UsageEvent {
+            data class Compaction(val preTokens: Long?) : UsageEvent
+            data class Reply(
+                val messageId: String?,
+                val input: Long,
+                val cache5m: Long,
+                val cache1h: Long,
+                val cacheRead: Long,
+                val output: Long,
+            ) : UsageEvent
+        }
+
+        /**
+         * Streaming parse of usage and compaction metadata from [line] without building a full JSON DOM.
+         * Skips sidechain, meta, `<synthetic>`, and API error lines.
+         */
+        private fun parseUsageEvent(line: String): UsageEvent? {
+            var type: String? = null
+            var subtype: String? = null
+            var aside = false
+            var apiError = false
+            var preTokens: Long? = null
+            var model: String? = null
+            var messageId: String? = null
+            var hasUsage = false
+            var input = 0L
+            var cacheCreateTotal: Long? = null
+            var cache5mExplicit: Long? = null
+            var cache1hExplicit: Long? = null
+            var cacheRead = 0L
+            var output = 0L
+
+            JsonReader(StringReader(line)).use { reader ->
+                reader.beginObject()
+                while (reader.hasNext()) when (reader.nextName()) {
+                    "type" -> type = reader.nextString()
+                    "subtype" -> subtype = if (reader.peek() == JsonToken.STRING) reader.nextString() else null.also { reader.skipValue() }
+                    "isMeta", "isSidechain" -> aside = reader.nextBoolean() || aside
+                    "isApiErrorMessage" -> apiError = reader.nextBoolean() || apiError
+                    "compactMetadata", "compact_metadata" -> if (reader.peek() != JsonToken.BEGIN_OBJECT) reader.skipValue() else {
+                        reader.beginObject()
+                        while (reader.hasNext()) when (reader.nextName()) {
+                            "preTokens", "pre_tokens" -> preTokens = if (reader.peek() == JsonToken.NUMBER) reader.nextLong() else null.also { reader.skipValue() }
+                            else -> reader.skipValue()
+                        }
+                        reader.endObject()
+                    }
+                    "message" -> if (reader.peek() != JsonToken.BEGIN_OBJECT) reader.skipValue() else {
+                        reader.beginObject()
+                        while (reader.hasNext()) when (reader.nextName()) {
+                            "id" -> messageId = if (reader.peek() == JsonToken.STRING) reader.nextString() else null.also { reader.skipValue() }
+                            "model" -> model = if (reader.peek() == JsonToken.STRING) reader.nextString() else null.also { reader.skipValue() }
+                            "usage" -> if (reader.peek() != JsonToken.BEGIN_OBJECT) reader.skipValue() else {
+                                hasUsage = true
+                                reader.beginObject()
+                                while (reader.hasNext()) when (reader.nextName()) {
+                                    "input_tokens" -> input = reader.nextLong()
+                                    "output_tokens" -> output = reader.nextLong()
+                                    "cache_read_input_tokens" -> cacheRead = reader.nextLong()
+                                    "cache_creation_input_tokens" -> cacheCreateTotal = reader.nextLong()
+                                    "cache_creation" -> if (reader.peek() != JsonToken.BEGIN_OBJECT) reader.skipValue() else {
+                                        reader.beginObject()
+                                        while (reader.hasNext()) when (reader.nextName()) {
+                                            "ephemeral_5m_input_tokens" -> cache5mExplicit = reader.nextLong()
+                                            "ephemeral_1h_input_tokens" -> cache1hExplicit = reader.nextLong()
+                                            else -> reader.skipValue()
+                                        }
+                                        reader.endObject()
+                                    }
+                                    else -> reader.skipValue()
+                                }
+                                reader.endObject()
+                            }
+                            else -> reader.skipValue()
+                        }
+                        reader.endObject()
+                    }
+                    else -> reader.skipValue()
+                }
+            }
+            if (aside || apiError) return null
+            if (type == "system" && subtype == "compact_boundary") return UsageEvent.Compaction(preTokens)
+            if (type == "assistant" && model != SYNTHETIC && hasUsage) {
+                val totalCreate = cacheCreateTotal ?: ((cache5mExplicit ?: 0L) + (cache1hExplicit ?: 0L))
+                val cache1h = cache1hExplicit ?: 0L
+                val cache5m = cache5mExplicit ?: (totalCreate - cache1h).coerceAtLeast(0L)
+                return UsageEvent.Reply(messageId, input, cache5m, cache1h, cacheRead, output)
+            }
+            return null
         }
 
         /**

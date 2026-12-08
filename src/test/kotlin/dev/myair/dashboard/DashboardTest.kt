@@ -6,6 +6,7 @@ import dev.myair.claude.BriefTask
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
+import dev.myair.claude.SessionUsage
 import dev.myair.claude.TaskStatus
 import dev.myair.folders.Folder
 import dev.myair.folders.Plan
@@ -433,5 +434,34 @@ class DashboardTest {
         assertEquals(1, deck.flights.reviewBlockers)
         assertEquals(2, deck.flights.waitingPlanTasks)
         assertEquals(1, deck.flights.failedScheduled)
+    }
+
+    @Test
+    fun `high or critical context usage does not move a clean merged session out of Cleanup`() {
+        val heavyUsage = SessionUsage(
+            inputTokens = 10_000,
+            cacheCreation5mTokens = 10_000,
+            cacheReadTokens = 390_000,
+            outputTokens = 5_000,
+            apiCalls = 40,
+            contextTokens = 410_000,
+            compactions = 1,
+        )
+        val mergedHeavy = session("mergedHeavy", 3).copy(usage = heavyUsage)
+        val merged = BranchFate(0, BranchFate.Merged("sha", 99))
+        val deck = dispatchDeckOf(
+            sessions = listOf(mergedHeavy),
+            live = emptyMap(),
+            settled = emptySet(),
+            unread = emptySet(),
+            folders = SessionFolders(),
+            git = mapOf("mergedHeavy" to Result.success(SessionGit(false, merged))),
+            analyses = emptyMap(),
+            failures = emptyMap(),
+            filters = DashboardFilters(days = 14),
+            now = now,
+        )
+        assertEquals(listOf("mergedHeavy"), deck.cleanup.merged.map { it.row.session.id })
+        assertTrue(deck.openWork.areas.isEmpty())
     }
 }

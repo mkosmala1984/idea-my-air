@@ -195,7 +195,7 @@ data class FolderSummary(val sessions: Int, val urgent: Urgency?, val blockers: 
  */
 fun folderSummary(node: DefaultMutableTreeNode, blockers: (Folder) -> Int = { 0 }, urgency: (ClaudeSession) -> Urgency?): FolderSummary? = when (node.userObject) {
     is ClaudeSession, is WorkDirRow, is AddedDir, is BranchRow, is BriefGroup, is BriefGoal, is BriefTaskRow, is AgentsGroup, is AgentRow, is FilesGroup, is ChangedFile -> null
-    is Folder, is Path, RecentSessions, UnfiledSessions, is MilestoneRow, is PlanTaskRow, is NoTask, is WorktreesGroup, is WorktreeRow -> {
+    is Folder, is Path, RecentSessions, UnfiledSessions, is MilestoneRow, is PlanTaskRow, is NoTask, is WorktreesGroup, is WorktreeRow, is WorkspaceItem, is WorkspaceWorktree -> {
         val sessions = groupSessions(node).distinctBy { it.id }
         FolderSummary(sessions.size, sessions.mapNotNull(urgency).minOrNull(), (node.userObject as? Folder)?.let(blockers) ?: 0)
     }
@@ -237,12 +237,18 @@ fun targetFolder(path: TreePath): String? = path.path.map { (it as DefaultMutabl
 fun nodeDir(path: TreePath): Path? = when (val item = (path.lastPathComponent as DefaultMutableTreeNode).userObject) {
     is Path -> item
     is WorktreeRow -> item.path
+    is WorkspaceItem -> item.path
+    is WorkspaceWorktree -> item.path
     is Folder, is MilestoneRow, is PlanTaskRow, is NoTask -> startFolder(path.path.map { (it as DefaultMutableTreeNode).userObject }.filterIsInstance<Folder>())?.startDir?.let(Path::of)
     else -> null
 }
 
 /** The project of a session started from the node at [path]: a worktree row's main checkout, as other worktree starts give it, else [nodeDir]. */
-fun nodeProject(path: TreePath): Path? = ((path.lastPathComponent as DefaultMutableTreeNode).userObject as? WorktreeRow)?.root ?: nodeDir(path)
+fun nodeProject(path: TreePath): Path? = when (val item = (path.lastPathComponent as DefaultMutableTreeNode).userObject) {
+    is WorktreeRow -> item.root
+    is WorkspaceWorktree -> item.workspace
+    else -> nodeDir(path)
+}
 
 /**
  * Where New Review starts from the node at [path]: a session's work dir and the branch [branchOf] says is checked out
@@ -253,6 +259,8 @@ fun reviewStart(path: TreePath, structure: SessionFolders, branchOf: (ClaudeSess
     when (val item = (path.lastPathComponent as DefaultMutableTreeNode).userObject) {
         is ClaudeSession -> branchOf(item)?.let { ReviewStart(item.workDir, it, structure.placeOf(item)) }
         is WorktreeRow -> item.branch?.let { ReviewStart(item.path, it, structure.projectFolder(item.root)?.id) }
+        is WorkspaceWorktree -> item.branch?.let { ReviewStart(item.path, it, structure.projectFolder(item.workspace)?.id) }
+        is WorkspaceItem -> ReviewStart(item.path, null, structure.projectFolder(item.path)?.id)
         is Path -> ReviewStart(item, null, structure.projectFolder(item)?.id)
         is Folder -> nodeDir(path)?.let { ReviewStart(it, null, item.id) }
         else -> null
@@ -359,7 +367,7 @@ private fun projectNodes(sessions: List<ClaudeSession>, branchOf: (Path) -> Stri
  * finds checked out there (none outside a repository, on a detached HEAD or before it is read), its brief (goal and
  * tasks) as a group, the files it wrote other than outputs as a group, and its outputs.
  */
-private fun sessionNode(session: ClaudeSession, branchOf: (Path) -> String?): DefaultMutableTreeNode {
+internal fun sessionNode(session: ClaudeSession, branchOf: (Path) -> String?): DefaultMutableTreeNode {
     fun branch(dir: Path) = listOfNotNull(branchOf(dir)?.let { node(BranchRow(session, dir, it)) })
     val (outputs, files) = session.changedFiles.partition { it.extension.lowercase() in OUTPUT_EXTENSIONS }
     val brief = session.brief?.let {

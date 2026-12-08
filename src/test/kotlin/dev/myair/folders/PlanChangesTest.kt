@@ -198,4 +198,25 @@ class PlanChangesTest {
         val deletedT2 = PlanChanges.apply(withDeps, "p", """[{"op":"delete","id":"T2"}]""", today)
         assertEquals(emptyList(), deletedT2.plan().tasks().first { it.id == "T5" }.dependsOn)
     }
+
+    @Test
+    fun `questions support optional suggested options, round-trip via JSON, and refuse blank or duplicate options`() {
+        val added = apply(
+            """[{"op":"add_question","text":"Run prod query first?","options":["Yes, US and EU","No, skip"]},{"op":"add_question","text":"Plain question"}]""",
+        )
+        val questions = added.plan().questions
+        assertEquals(listOf("Yes, US and EU", "No, skip"), questions[0].options)
+        assertEquals(emptyList(), questions[1].options)
+        // Round-trip via JSON omits empty options and keeps non-empty options
+        val json = added.toJson()
+        assertEquals(added, SessionFolders.parse(json))
+        assertEquals(added.plan(), PlanFilesStore.parsePlan(PlanFilesStore.serializePlan(added.plan())))
+        // Update options
+        val updated = PlanChanges.apply(added, "p", """[{"op":"update","id":"Q2","options":["Option A","Option B"]}]""", today)
+        assertEquals(listOf("Option A", "Option B"), updated.plan().questions[1].options)
+        // Blank, multiline, or duplicate options are refused
+        assertThrows<IllegalArgumentException> { apply("""[{"op":"add_question","text":"Q?","options":["  "]}]""") }
+        assertThrows<IllegalArgumentException> { apply("""[{"op":"add_question","text":"Q?","options":["line1\nline2"]}]""") }
+        assertThrows<IllegalArgumentException> { apply("""[{"op":"add_question","text":"Q?","options":["Same","Same"]}]""") }
+    }
 }

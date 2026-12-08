@@ -186,7 +186,7 @@ class FoldersMcpToolset : McpToolset {
         val cwd = if (repo == null) sessionProject else withContext(Dispatchers.IO) { expected { createWorktree(repo, checkNotNull(start.base), branch, id, running) } }
         withContext(Dispatchers.EDT) {
             repo?.let { rememberBase(it, checkNotNull(start.base)) }
-            if (canvas == null) ClaudeSessionOpener.startNew(project, sessionProject, cwd, id, args, plan, folderId, sessionProfile)
+            if (canvas == null) ClaudeSessionOpener.startNew(project, sessionProject, cwd, id, args, plan, folderId, sessionProfile, start.disabledMcpServers)
             else expected {
                 // Checked again: the worktree may have taken a while.
                 require(CanvasService.getInstance().canvas(canvas).manager == null) { "the canvas of '$folder' got a manager meanwhile" }
@@ -282,13 +282,13 @@ class FoldersMcpToolset : McpToolset {
             "{\"op\":\"update\",\"id\":\"T4\",\"title\":\"...\",\"description\":\"...\",\"status\":\"waiting\",\"next\":\"...\",\"dependsOn\":[...],\"refs\":[...]} (milestone takes title, description, status open|done), " +
             "{\"op\":\"move\",\"id\":\"T4\",\"milestone\":\"M2\",\"index\":0}, {\"op\":\"delete\",\"id\":\"T4\"}, " +
             "{\"op\":\"set_constraints\",\"constraints\":\"...\"}, " +
-            "{\"op\":\"add_question\",\"text\":\"...\",\"session\":\"<id>\"} (Q<n>, open question for the user), " +
+            "{\"op\":\"add_question\",\"text\":\"...\",\"session\":\"<id>\",\"options\":[\"...\"]} (Q<n>, open question for the user; options optional suggested answers), " +
             "{\"op\":\"add_decision\",\"text\":\"...\",\"session\":\"<id>\"} (D<n>, status active), " +
             "{\"op\":\"add_requirement\",\"text\":\"...\",\"eval\":\"assert|code|questions|judge\",\"tasks\":[\"T2\"],\"index\":0}, " +
             "{\"op\":\"add_evidence\",\"id\":\"R1\",\"evidence\":\"test <Class> › <name>|commit <sha>|checked: ...|not done: ...\"}, " +
             "{\"op\":\"set_review\",\"status\":\"not_done|in_progress|done\",\"commit\":\"<sha>\"}, " +
             "{\"op\":\"add_blocker\",\"text\":\"...\"}. " +
-            "update/delete accept R<n>, D<n> (text, status active|revoked), Q<n> (text, resolved), B<n> (text, resolved) too. " +
+            "update/delete accept R<n>, D<n> (text, status active|revoked), Q<n> (text, resolved, options), B<n> (text, resolved) too. " +
             "Returns a compact report (progress, created/updated/deleted ids) by default; pass full true for the whole plan.",
     )
     suspend fun my_air_plan_apply(

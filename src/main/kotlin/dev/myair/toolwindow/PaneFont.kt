@@ -12,6 +12,7 @@ import javax.swing.JComponent
 /** Points added to the fonts of the session lists and the context pane, shared by every window of the IDE. */
 object PaneFont {
     private const val KEY = "dev.myair.fontSize"
+    private const val BASE_FONT_KEY = "dev.myair.paneFont.base"
     val RANGE = -4..12
     private val TOPIC = Topic.create("My Air font size", Runnable::class.java)
 
@@ -30,9 +31,20 @@ object PaneFont {
     /** [font] grown by [points]. */
     fun grow(font: Font): Font = font.deriveFont(font.size2D + JBUIScale.scale(points.toFloat()))
 
-    /** Grows the font of [root] and of every component in it; for freshly built components, as it adds to what they have. */
-    fun growAll(root: JComponent) {
-        if (points == 0) return
-        UIUtil.uiTraverser(root).filter(JComponent::class.java).forEach { it.font = grow(it.font) }
+    /** Grows the font of [root] and of every component in it; remembers each component's base font so reused components do not compound across rebuilds. */
+    fun growAll(root: JComponent) = applyDelta(root, JBUIScale.scale(points.toFloat()))
+
+    internal fun applyDelta(root: JComponent, delta: Float) {
+        UIUtil.uiTraverser(root).filter(JComponent::class.java).forEach { c ->
+            val base = c.getClientProperty(BASE_FONT_KEY) as? Font
+            if (base == null) {
+                if (delta == 0f) return@forEach
+                val font = c.font ?: return@forEach
+                c.putClientProperty(BASE_FONT_KEY, font)
+                c.font = font.deriveFont(font.size2D + delta)
+            } else {
+                c.font = if (delta == 0f) base else base.deriveFont(base.size2D + delta)
+            }
+        }
     }
 }

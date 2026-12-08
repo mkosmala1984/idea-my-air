@@ -20,10 +20,12 @@ import dev.myair.MyAirConfigurable
 import dev.myair.claude.ClaudeSession
 import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.NEW_SESSION_ICON
+import dev.myair.editor.PlanStart
 import dev.myair.editor.projectBase
 import dev.myair.planview.startAsPlan
 import dev.myair.prompt.modelLabel
 import dev.myair.prompt.showPromptPopup
+import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.Profile
 import dev.myair.store.ProfileStore
 import dev.myair.store.DEFAULT_PROFILE
@@ -40,15 +42,31 @@ import java.util.UUID
  * a missing directory is reported instead. With [planName] the session starts as the manager of a new plan of that name,
  * in a plan tab ([startAsPlan]), rather than in a session tab.
  */
-fun startPreset(project: Project, preset: Preset, where: RelativePoint, prompt: String? = null, branch: String? = null, planName: String? = null) {
+fun startPreset(
+    project: Project,
+    preset: Preset,
+    where: RelativePoint,
+    prompt: String? = null,
+    branch: String? = null,
+    planName: String? = null,
+    sessionProject: Path? = null,
+    folderId: String? = null,
+    planStart: PlanStart? = null,
+) {
     require(branch == null || preset.worktree) { "new branch $branch without a worktree" }
     val profile = presetProfile(preset, ProfileStore.getInstance()).getOrElse { return Messages.showErrorDialog(project, it.message, "Cannot Start Session") }
     val dir = preset.dir(projectBase(project))
     if (!allExist(project, preset, dir)) return
+    val targetProject = sessionProject ?: dir
     val open: (Path, String, List<String>) -> Unit =
-        if (planName == null) { cwd, id, args -> ClaudeSessionOpener.startNew(project, dir, cwd, id, args, profile = profile) }
-        else { cwd, id, args -> startAsPlan(project, planName, dir, cwd, id, args, profile) }
-    if (preset.worktree) startInWorktree(project, dir, preset.base, preset.claudeArgs(prompt), where, branch = branch, open = open)
+        if (planName == null) { cwd, id, args ->
+            ClaudeSessionOpener.startNew(
+                project, targetProject, cwd, id, args,
+                plan = planStart, folderId = folderId, profile = profile, disabledMcpServers = preset.disabledMcpServers,
+            )
+        }
+        else { cwd, id, args -> startAsPlan(project, planName, targetProject, cwd, id, args, profile) }
+    if (preset.worktree) startInWorktree(project, dir, preset.base, preset.claudeArgs(prompt), where, plan = planStart, branch = branch, folderId = folderId, open = open)
     else open(dir, UUID.randomUUID().toString(), preset.claudeArgs(prompt))
 }
 
@@ -61,9 +79,8 @@ internal fun presetProfile(preset: Preset, profiles: ProfileStore): Result<Profi
  * its model, effort and added directories; the first message names [session] ([continuationPrompt]).
  */
 fun continueSession(project: Project, session: ClaudeSession, workTree: Path) {
-    val preset = presetOf(session, session.title).copy(worktree = false)
-    if (!allExist(project, preset, workTree)) return
-    ClaudeSessionOpener.startNew(project, session.project, workTree, args = preset.claudeArgs(continuationPrompt(session)), profile = ProfileStore.getInstance().byName(session.profile))
+    val target = continueTargetOf(session, ClaudeSessionsService.getInstance().folders, workTree)
+    startContinueTarget(project, target, continuationPrompt(session))
 }
 
 /** Whether [dir] and [preset]'s added directories all exist; the missing ones are reported. */
@@ -85,6 +102,7 @@ fun Preset.summary() = listOfNotNull(
     project ?: "the project's directory",
     if (!worktree) null else "worktree off ${base ?: "a branch picked at start"}",
     addDirs.takeIf { it.isNotEmpty() }?.joinToString(", ", "also ") { it },
+    disabledMcpServers.takeIf { it.isNotEmpty() }?.joinToString(", ", "without MCP: ") { it },
     promptHead()?.let { "starts with \"$it\"" },
     "opens the composer".takeIf { askMore },
 ).joinToString("; ")

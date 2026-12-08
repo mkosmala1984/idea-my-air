@@ -97,8 +97,7 @@ fun parseWorktrees(porcelain: String): List<Worktree> = porcelain.trim().split(R
  * `.worktreeinclude`. Every such undecided server is added to `disabledMcpjsonServers`; decided ones stay as they are.
  */
 fun declineProjectMcpServers(worktree: Path) {
-    val servers = generateSequence(worktree.toAbsolutePath()) { it.parent }.map { it.resolve(".mcp.json") }.filter { it.exists() }
-        .flatMap { JsonParser.parseString(it.readText()).asJsonObject.getAsJsonObject("mcpServers")?.keySet().orEmpty() }.toSet()
+    val servers = discoverProjectMcpServers(worktree).toSet()
     val file = worktree.resolve(".claude/settings.local.json")
     val settings = if (file.exists()) JsonParser.parseString(file.readText()).asJsonObject else JsonObject()
     fun names(key: String) = settings.getAsJsonArray(key)?.map { it.asString }.orEmpty()
@@ -108,6 +107,18 @@ fun declineProjectMcpServers(worktree: Path) {
     file.parent.createDirectories()
     file.writeText(GsonBuilder().setPrettyPrinting().create().toJson(settings))
 }
+
+/** Sorted MCP server names declared in `.mcp.json` files at or above [dir]. */
+fun discoverProjectMcpServers(dir: Path): List<String> = generateSequence(dir.toAbsolutePath()) { it.parent }
+    .map { it.resolve(".mcp.json") }
+    .filter { it.exists() }
+    .flatMap { file ->
+        runCatching { JsonParser.parseString(file.readText()).asJsonObject.getAsJsonObject("mcpServers")?.keySet().orEmpty() }
+            .getOrDefault(emptySet())
+    }
+    .distinct()
+    .sorted()
+    .toList()
 
 /** Copies [files], relative to [mainRoot], to the same relative paths in [worktree]. */
 fun copyIncluded(mainRoot: Path, worktree: Path, files: List<String>) {

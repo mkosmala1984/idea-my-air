@@ -8,7 +8,11 @@ import dev.myair.claude.BackgroundLiveTelemetry
 import dev.myair.claude.BackgroundTask
 import dev.myair.claude.Brief
 import dev.myair.claude.ClaudeSession
+import dev.myair.claude.ContextMeter
+import dev.myair.claude.SessionUsage
 import dev.myair.claude.SkillOrigin
+import dev.myair.claude.contextMeter
+import dev.myair.claude.subagentTokens
 import dev.myair.folders.Milestone
 import dev.myair.folders.PlanTask
 import dev.myair.folders.SessionFolders
@@ -41,6 +45,7 @@ data class SessionContext(
     val addedDirs: List<AddedDirBranch>, val brief: Brief?, val files: List<Path>, val outputs: List<Path>, val artifacts: List<Artifact>,
     val background: List<BackgroundTask>, val live: Boolean, val cwdExists: Boolean, val git: GitState?, val commits: List<Commit>, val gitError: String?,
     val mcpServers: List<String>, val skills: List<String>,
+    val meter: ContextMeter? = null, val usage: SessionUsage? = null, val subagentTokens: Long = 0L, val mcpToolCounts: Map<String, Int> = emptyMap(),
 )
 
 /** A directory added to a session, with the [branch] checked out in it (null outside a repository) or why git could not tell ([error]). */
@@ -69,6 +74,7 @@ fun contextOf(session: ClaudeSession, cwdExists: Boolean, live: Boolean, read: G
         session.changedFiles.filter { it.extension.lowercase() in OUTPUT_EXTENSIONS }.reversed(), session.artifacts,
         session.background.sortedWith(BACKGROUND_ORDER),
         live, cwdExists, git, read?.commits.orEmpty(), read?.state?.exceptionOrNull()?.let { it.message.orEmpty() }, session.mcpServers, session.skills,
+        contextMeter(session), session.usage, subagentTokens(session), session.mcpToolCounts,
     )
 }
 
@@ -108,12 +114,27 @@ fun updateState(origin: SkillOrigin, zone: ZoneId): String? = when (origin.lates
     else -> "update available: ${origin.installed} → ${origin.latest}"
 }
 
-private val MODEL_ID = Regex("""claude-([a-z]+)((?:-\d{1,2})+)(?:-\d{8})?""")
+private val MODEL_ID = Regex("""claude-([a-z]+)((?:-\d{1,2})+)(?:-\d{8})?(\[1m])?""", RegexOption.IGNORE_CASE)
 
-/** `claude-opus-5-5` as `Opus 5.5`, a date suffix dropped; an id of another form as it is. */
+/** `claude-opus-5-5` as `Opus 5.5`, `claude-opus-4-6[1m]` as `Opus 4.6 · 1M`, a date suffix dropped; an id of another form as it is. */
 fun modelName(id: String): String = MODEL_ID.matchEntire(id)?.let { m ->
-    m.groupValues[1].replaceFirstChar { it.uppercase() } + " " + m.groupValues[2].drop(1).replace('-', '.')
+    val base = m.groupValues[1].replaceFirstChar { it.uppercase() } + " " + m.groupValues[2].drop(1).replace('-', '.')
+    if (m.groupValues[3].isNotEmpty()) "$base · 1M" else base
 } ?: id
+
+/** Concise one-line summary of the session's static context footprint (MCP servers/tools, skills, added dirs), or null when all empty. */
+fun contextFootprint(mcpServers: List<String>, mcpToolCounts: Map<String, Int>, skills: List<String>, addedDirs: List<AddedDirBranch>): String? {
+    val parts = buildList {
+        if (mcpServers.isNotEmpty()) {
+            val tools = mcpToolCounts.values.sum()
+            val toolsPart = if (tools > 0) " ($tools tools)" else ""
+            add("MCP: ${mcpServers.size} server${if (mcpServers.size == 1) "" else "s"}$toolsPart")
+        }
+        if (skills.isNotEmpty()) add("Skills: ${skills.size}")
+        if (addedDirs.isNotEmpty()) add("Added dirs: ${addedDirs.size}")
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
 
 /** Filter choices for the Background card in Session Context. */
 enum class BackgroundFilter(val label: String) {

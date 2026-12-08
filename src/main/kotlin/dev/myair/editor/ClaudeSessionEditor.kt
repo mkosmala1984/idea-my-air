@@ -18,8 +18,13 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
+import dev.myair.actions.distillAndContinue
+import dev.myair.actions.showContinueMenu
 import dev.myair.claude.ClaudeSession
 import dev.myair.service.ClaudeSessionsService
+import dev.myair.toolwindow.TURN_INTO_PLAN_TOOLTIP
+import dev.myair.toolwindow.canTurnIntoPlan
+import dev.myair.toolwindow.turnIntoPlan
 import java.awt.BorderLayout
 import java.beans.PropertyChangeListener
 import javax.swing.JComponent
@@ -36,7 +41,15 @@ class ClaudeSessionEditorProvider : FileEditorProvider, DumbAware {
 /** A session tab: a header naming its session above its [SessionPane], which a tab restored on startup checks before starting. */
 class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtualFile) : UserDataHolderBase(), FileEditor, SessionPaneHost {
     override val pane = SessionPane(project, file, checkFirst = file.restored).also { Disposer.register(this, it) }
-    private val header = SessionHeader(listOf(SessionFontHeaderAction(), ToggleRepliesHeaderAction(pane), NewSessionHereAction(project, file))) { updateHeader() }
+    private val header = SessionHeader(
+        listOf(
+            SessionFontHeaderAction(),
+            ToggleRepliesHeaderAction(pane),
+            TurnIntoPlanHeaderAction(project, file),
+            DistillContinueHeaderAction(project, file),
+            NewSessionHereAction(project, file),
+        ),
+    ) { updateHeader() }
     private val root = JPanel(BorderLayout()).apply {
         add(header, BorderLayout.NORTH)
         add(pane.component, BorderLayout.CENTER)
@@ -64,6 +77,48 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
     override fun addPropertyChangeListener(listener: PropertyChangeListener) {}
     override fun removePropertyChangeListener(listener: PropertyChangeListener) {}
     override fun dispose() {}
+}
+
+/**
+ * In a session tab's header: creates a new plan folder where this session shows and hands management of it to this session
+ * ([turnIntoPlan]); disabled while the session is not listed yet, lies in a plan, review or canvas folder, or already manages one.
+ */
+private class TurnIntoPlanHeaderAction(private val project: Project, private val file: ClaudeSessionVirtualFile) :
+    DumbAwareAction("Turn into Plan...", TURN_INTO_PLAN_TOOLTIP, AllIcons.Nodes.Target) {
+    private fun session() = ClaudeSessionsService.getInstance().listed.firstOrNull { it.id == file.sessionId }
+
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        val session = session()
+        e.presentation.isEnabled = session != null && canTurnIntoPlan(session)
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val session = session() ?: return
+        turnIntoPlan(project, session)
+    }
+}
+
+/**
+ * In a session tab's header: distills the current session into a compact Haiku handoff and continues in a fresh session
+ * (or offers immediate start / raw transcript pointer via popup).
+ */
+private class DistillContinueHeaderAction(private val project: Project, private val file: ClaudeSessionVirtualFile) :
+    DumbAwareAction("Distill & Continue...", "Generate a compact Haiku handoff and continue in a fresh session", CONTINUE_SESSION_ICON) {
+    private fun session() = ClaudeSessionsService.getInstance().sessions.firstOrNull { it.id == file.sessionId }
+
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        val session = session()
+        e.presentation.isEnabled = session != null && session.transcript != null && session.workDir.isDirectory()
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val session = session() ?: return
+        val comp = e.inputEvent?.component as? JComponent
+        if (comp != null) showContinueMenu(project, session, session.workDir, comp)
+        else distillAndContinue(project, session, session.workDir, openInComposer = true)
+    }
 }
 
 /**

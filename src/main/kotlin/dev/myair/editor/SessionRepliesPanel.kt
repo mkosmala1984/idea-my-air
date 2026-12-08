@@ -16,6 +16,8 @@ import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
+import com.intellij.ui.SimpleColoredComponent
+import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
@@ -25,8 +27,10 @@ import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import dev.myair.claude.ReplyChunk
 import dev.myair.claude.ReplyTurn
 import dev.myair.claude.TranscriptReplies
+import dev.myair.claude.queryWords
 import dev.myair.planview.CardPage
 import dev.myair.planview.CodeshapeContext
 import dev.myair.planview.PAGE
@@ -48,16 +52,20 @@ import dev.myair.toolwindow.shortAge
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.awt.Graphics
 import java.awt.datatransfer.StringSelection
 import java.nio.file.Path
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import javax.swing.BorderFactory
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.ScrollPaneConstants
 import javax.swing.event.DocumentEvent
+import javax.swing.text.DefaultHighlighter
 
 /** Which side of the terminal the replies panel docks to; persisted across tabs and restarts. */
 enum class RepliesSide {
@@ -389,20 +397,24 @@ private class RepliesListPage(parent: Disposable) : CardPage(parent) {
         val age = turn.timestamp?.let { shortAge(it, now) }
         val fullTime = turn.timestamp?.atZone(ZoneId.systemDefault())?.format(TIME_FORMAT)
 
+        val words = queryWords(filter)
         val numberLabel = JBLabel("#${turn.index}").apply {
             font = JBFont.label().asBold()
         }
-        val titleLabel = JBLabel(turn.preview.ifEmpty { "(empty reply)" }).apply {
-            minimumSize = Dimension(0, 0)
+        val titleLabel = if (turn.preview.isEmpty()) {
+            JBLabel("(empty reply)").apply { minimumSize = Dimension(0, 0) }
+        } else {
+            highlightedLabel(turn.preview, words)
         }
         val promptLine = turn.prompt?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
         val titleBlock: JComponent = if (promptLine == null) {
             titleLabel
         } else {
+            val commentAttr = SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, JBUI.CurrentTheme.ContextHelp.FOREGROUND)
             JPanel(VerticalLayout(JBUI.scale(2))).apply {
                 isOpaque = false
                 add(titleLabel)
-                add(commentLabel("↳ $promptLine").apply { minimumSize = Dimension(0, 0) })
+                add(highlightedLabel(promptLine, words, prefix = "↳ ", base = commentAttr))
             }
         }
 
@@ -451,30 +463,108 @@ private class RepliesListPage(parent: Disposable) : CardPage(parent) {
     }
 
     private fun replyBody(turn: ReplyTurn, raw: Boolean): JComponent {
-        val body: JComponent = if (raw) {
-            JBTextArea(turn.text).apply {
-                isEditable = false
-                isOpaque = false
-                lineWrap = true
-                wrapStyleWord = true
-                font = JBUI.Fonts.create("Monospaced", JBFont.label().size)
-                border = JBUI.Borders.empty(6, 4, 2, 4)
-            }
-        } else {
-            val html = if (codeshape) codeshapeHtml(turn.text, codeshapeColors, codeshapeContext) else markdownHtml(turn.text, colors)
-            panel {
-                row {
-                    text(html, MAX_LINE_LENGTH_WORD_WRAP).selectable()
+        val words = queryWords(filter)
+        val sections = replySections(turn.chunks, ZoneId.systemDefault())
+        val content = JPanel(VerticalLayout(0)).apply {
+            isOpaque = false
+            sections.forEachIndexed { i, section ->
+                val label = section.label
+                if (label != null) {
+                    add(timestampDivider(label, isFirst = i == 0))
+                } else if (i > 0) {
+                    add(hairlineDivider())
                 }
-            }.apply {
-                isOpaque = false
-                border = JBUI.Borders.empty(4, 4, 0, 4)
+                add(sectionBody(section.text, raw, words))
             }
         }
         return JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.compound(JBUI.Borders.customLineTop(JBColor.border()), JBUI.Borders.emptyTop(4))
-            add(body, BorderLayout.CENTER)
+            add(content, BorderLayout.CENTER)
+        }
+    }
+
+    private fun sectionBody(text: String, raw: Boolean, words: List<String>): JComponent = if (raw) {
+        JBTextArea(text).apply {
+            isEditable = false
+            isOpaque = false
+            lineWrap = true
+            wrapStyleWord = true
+            font = JBUI.Fonts.create("Monospaced", JBFont.label().size)
+            border = JBUI.Borders.empty(4, 4, 2, 4)
+            if (words.isNotEmpty()) {
+                val painter = DefaultHighlighter.DefaultHighlightPainter(SEARCH_HIGHLIGHT_BG)
+                for (range in findMatchRanges(text, words)) {
+                    highlighter.addHighlight(range.first, range.last + 1, painter)
+                }
+            }
+        }
+    } else {
+        val rawHtml = if (codeshape) codeshapeHtml(text, codeshapeColors, codeshapeContext) else markdownHtml(text, colors)
+        val html = if (words.isEmpty()) rawHtml else highlightHtml(rawHtml, words, searchHighlightBgHex(), searchHighlightFgHex())
+        panel {
+            row {
+                text(html, MAX_LINE_LENGTH_WORD_WRAP).selectable()
+            }
+        }.apply {
+            isOpaque = false
+            border = JBUI.Borders.empty(2, 4, 0, 4)
+        }
+    }
+
+    private fun timestampDivider(label: String, isFirst: Boolean): JComponent = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+        isOpaque = false
+        border = JBUI.Borders.empty(if (isFirst) 2 else 10, 4, 2, 4)
+        add(commentLabel(label).apply { font = JBFont.small() }, BorderLayout.WEST)
+        add(hairline(), BorderLayout.CENTER)
+    }
+
+    private fun hairlineDivider(): JComponent = JPanel(BorderLayout()).apply {
+        isOpaque = false
+        border = JBUI.Borders.empty(8, 4, 4, 4)
+        add(hairline(), BorderLayout.CENTER)
+    }
+
+    private fun hairline(): JComponent = object : JComponent() {
+        init {
+            isOpaque = false
+            preferredSize = Dimension(0, JBUI.scale(1))
+        }
+
+        override fun paintComponent(g: Graphics) {
+            g.color = JBColor.border()
+            val y = height / 2
+            g.drawLine(0, y, width, y)
+        }
+    }
+
+    private fun highlightedLabel(
+        text: String,
+        words: List<String>,
+        prefix: String = "",
+        base: SimpleTextAttributes = SimpleTextAttributes.REGULAR_ATTRIBUTES,
+    ): JComponent {
+        val ranges = findMatchRanges(text, words)
+        if (ranges.isEmpty()) {
+            return JBLabel("$prefix$text").apply {
+                if (base.fgColor != null) foreground = base.fgColor
+                minimumSize = Dimension(0, 0)
+            }
+        }
+        val matchAttr = SimpleTextAttributes(SEARCH_HIGHLIGHT_BG, SEARCH_HIGHLIGHT_FG, null, SimpleTextAttributes.STYLE_OPAQUE)
+        return SimpleColoredComponent().apply {
+            isOpaque = false
+            ipad = JBUI.emptyInsets()
+            myBorder = null
+            minimumSize = Dimension(0, 0)
+            if (prefix.isNotEmpty()) append(prefix, base)
+            var cursor = 0
+            for (range in ranges) {
+                if (range.first > cursor) append(text.substring(cursor, range.first), base)
+                append(text.substring(range.first, range.last + 1), matchAttr)
+                cursor = range.last + 1
+            }
+            if (cursor < text.length) append(text.substring(cursor), base)
         }
     }
 
@@ -486,5 +576,40 @@ private class RepliesListPage(parent: Disposable) : CardPage(parent) {
         const val CARD_ARC = 12
         const val BUTTON_PLACE = "MyAirReplyCard"
         val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+    }
+}
+
+/** One timestamped slice of an expanded [ReplyTurn]: [label] shows date + time on the first/new day, time only otherwise. */
+internal data class ReplySection(val label: String?, val text: String)
+
+private val SECTION_DATE_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+private val SECTION_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+/**
+ * Groups consecutive [chunks] that arrived in the same second into one [ReplySection], and formats each section's
+ * timestamp with the full date on the first section or whenever the calendar date changes, and time-only otherwise.
+ */
+internal fun replySections(chunks: List<ReplyChunk>, zone: ZoneId): List<ReplySection> {
+    if (chunks.isEmpty()) return emptyList()
+    val groups = mutableListOf<Pair<Instant?, MutableList<String>>>()
+    for (chunk in chunks) {
+        val bucket = chunk.timestamp?.truncatedTo(ChronoUnit.SECONDS)
+        val last = groups.lastOrNull()
+        if (last != null && last.first == bucket) {
+            last.second.add(chunk.text)
+        } else {
+            groups.add(bucket to mutableListOf(chunk.text))
+        }
+    }
+    var lastDate: LocalDate? = null
+    return groups.map { (ts, texts) ->
+        val label = ts?.let {
+            val zdt = it.atZone(zone)
+            val date = zdt.toLocalDate()
+            val formatted = if (date != lastDate) zdt.format(SECTION_DATE_TIME_FORMAT) else zdt.format(SECTION_TIME_FORMAT)
+            lastDate = date
+            formatted
+        }
+        ReplySection(label, texts.joinToString("\n\n"))
     }
 }

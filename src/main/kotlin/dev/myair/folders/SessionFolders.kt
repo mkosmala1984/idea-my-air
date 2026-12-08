@@ -325,9 +325,9 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
         plan.copy(decisions = plan.decisions.map { if (it.id == id) change(it) else it })
     }
 
-    /** Adds question `Q<n>` dated [today], raised in [session] when one is named. */
-    fun addQuestion(folderId: String, text: String, today: LocalDate, session: String? = null) = editPlan(folderId) { plan ->
-        plan.allocate('Q').let { (id, p) -> p.copy(questions = p.questions + PlanQuestion(id, today.toString(), text, session)) }
+    /** Adds question `Q<n>` dated [today], raised in [session] when one is named, with optional suggested [options]. */
+    fun addQuestion(folderId: String, text: String, today: LocalDate, session: String? = null, options: List<String> = emptyList()) = editPlan(folderId) { plan ->
+        plan.allocate('Q').let { (id, p) -> p.copy(questions = p.questions + PlanQuestion(id, today.toString(), text, session, options = options)) }
     }
 
     fun editQuestion(folderId: String, id: String, change: (PlanQuestion) -> PlanQuestion) = if (!hasEntry(folderId, id, "Q")) this else editPlan(folderId) { plan ->
@@ -409,6 +409,7 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
             .registerTypeAdapter(Plan::class.java, PlanSerializer)
             .registerTypeAdapter(PlanTask::class.java, PlanTaskSerializer)
             .registerTypeAdapter(Decision::class.java, DecisionSerializer)
+            .registerTypeAdapter(PlanQuestion::class.java, PlanQuestionSerializer)
             .create()
             .toJson(linkedMapOf("version" to version, "nextId" to nextId, "folders" to folders, "unfiled" to unfiled))
     }
@@ -536,8 +537,12 @@ data class SessionFolders(val folders: List<Folder> = emptyList(), val nextId: I
             )
         }
 
-        private fun question(json: JsonObject) = json.only(setOf("id", "date", "text", "session", "resolved")).let {
-            PlanQuestion(json.field("id").asString, json.field("date").asString, json.field("text").asString, json.get("session")?.asString, json.field("resolved").asBoolean)
+        private fun question(json: JsonObject) = json.only(setOf("id", "date", "text", "session", "resolved", "options")).let {
+            PlanQuestion(
+                json.field("id").asString, json.field("date").asString, json.field("text").asString,
+                json.get("session")?.asString, json.field("resolved").asBoolean,
+                json.get("options")?.asJsonArray?.map { it.asString }.orEmpty(),
+            )
         }
 
         private fun review(json: JsonObject) = json.only(setOf("status", "commit", "date", "blockers")).let {
@@ -594,6 +599,18 @@ internal object PlanSerializer : JsonSerializer<Plan> {
         if (plan.requirements.isNotEmpty()) add("requirements", context.serialize(plan.requirements))
         plan.review?.let { add("review", context.serialize(it)) }
         if (plan.next.isNotEmpty()) add("next", context.serialize(plan.next))
+    }
+}
+
+/** A question as Gson writes it, leaving out `options` while empty. */
+internal object PlanQuestionSerializer : JsonSerializer<PlanQuestion> {
+    override fun serialize(question: PlanQuestion, type: Type, context: JsonSerializationContext) = JsonObject().apply {
+        addProperty("id", question.id)
+        addProperty("date", question.date)
+        addProperty("text", question.text)
+        question.session?.let { addProperty("session", it) }
+        addProperty("resolved", question.resolved)
+        if (question.options.isNotEmpty()) add("options", context.serialize(question.options))
     }
 }
 

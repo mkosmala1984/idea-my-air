@@ -9,13 +9,16 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.startup.ProjectActivity
 import dev.myair.MyAirSettings
+import dev.myair.actions.FileChange
 import dev.myair.actions.Git
 import dev.myair.actions.GitFailure
 import dev.myair.actions.createWorktree
+import dev.myair.actions.lineCount
 import dev.myair.actions.rememberBase
 import dev.myair.actions.runningDirs
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.SessionStatus
+import dev.myair.claude.contextMeter
 import dev.myair.claude.isAtOrUnder
 import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.ClaudeSessionVirtualFile
@@ -25,19 +28,31 @@ import dev.myair.editor.SessionTerminals
 import dev.myair.editor.projectBase
 import dev.myair.mcp.firstMessage
 import dev.myair.mcp.sessionStartPreset
+import dev.myair.planview.QuestionDraft
+import dev.myair.planview.formatQuestionAnswers
+import dev.myair.planview.newestFirst
+import dev.myair.planview.openFirst
+import dev.myair.prompt.IMAGES_KEPT
+import dev.myair.prompt.PASTED_IMAGES
+import dev.myair.prompt.pruneImages
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.DEFAULT_PROFILE
+import dev.myair.store.Homes
+import dev.myair.store.PlanManagerStore
 import dev.myair.store.Preset
 import dev.myair.store.PresetStore
 import dev.myair.store.Profile
 import dev.myair.store.ProfileStore
 import dev.myair.tabs.SessionHosts
+import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import kotlin.io.path.isDirectory
+import kotlin.io.path.isRegularFile
 
 /** Starts [RemoteService] when a project opens if Remote Control is enabled in settings. */
 class RemoteStartup : ProjectActivity {
@@ -152,7 +167,17 @@ class RemoteService : Disposable, RemoteBackend {
         val sessionToFolder = HashMap<String, String>()
         fun collectFolders(list: List<dev.myair.folders.Folder>, parentId: String?) {
             for (f in list) {
-                folderDtos.add(RemoteFolderDto(id = f.id, name = f.name, parentId = parentId, boundDirs = f.dirs))
+                val plan = f.plan
+                folderDtos.add(
+                    RemoteFolderDto(
+                        id = f.id,
+                        name = f.name,
+                        parentId = parentId,
+                        boundDirs = f.dirs,
+                        hasPlan = plan != null,
+                        openQuestions = plan?.questions?.count { !it.resolved } ?: 0,
+                    ),
+                )
                 for (item in f.items) sessionToFolder[item.id] = f.id
                 collectFolders(f.folders, f.id)
             }
@@ -182,6 +207,22 @@ class RemoteService : Disposable, RemoteBackend {
             val openInIde = s.id in openSessionIds
             val runningOutside = liveEntry != null && liveEntry.job == null && !openInIde
             val brief = s.brief
+            val bgTasks = s.background.map { t ->
+                val bgStatus = when {
+                    t.end != null -> t.end.status.name
+                    liveEntry != null -> "RUNNING"
+                    else -> "STOPPED"
+                }
+                RemoteBackgroundTaskDto(
+                    id = t.id,
+                    kind = t.kind.name,
+                    description = t.description,
+                    status = bgStatus,
+                    summary = t.end?.summary,
+                    model = t.model,
+                )
+            }.sortedBy { if (it.status == "RUNNING") 0 else 1 }
+            val meter = contextMeter(s)
             RemoteSessionDto(
                 id = s.id,
                 title = s.title,
@@ -203,6 +244,13 @@ class RemoteService : Disposable, RemoteBackend {
                 briefDone = brief?.done ?: 0,
                 briefTotal = brief?.tasks?.size ?: 0,
                 folderId = sessionToFolder[s.id],
+                backgroundTasks = bgTasks,
+                contextTokens = meter?.contextTokens,
+                contextWindow = meter?.window?.capacity,
+                contextPercent = meter?.percent,
+                contextLevel = meter?.level?.name,
+                cacheHitPercent = meter?.cacheHitPercent,
+                estimatedCostUsd = meter?.estimatedCostUsd,
             )
         }
 
@@ -358,6 +406,13 @@ class RemoteService : Disposable, RemoteBackend {
         RemoteActionResponse(ok = true, sessionId = sessionId, message = "Settled")
     }
 
+    override fun setPinned(sessionId: String, pinned: Boolean): RemoteActionResponse = runOnEdt {
+        val service = ClaudeSessionsService.getInstance()
+        service.updatePins { if (pinned) it.pin(listOf(sessionId)) else it.unpin(listOf(sessionId)) }
+        broadcastStateChanged()
+        RemoteActionResponse(ok = true, sessionId = sessionId, message = if (pinned) "Pinned" else "Unpinned")
+    }
+
     override fun startSession(request: StartRemoteSessionRequest): RemoteActionResponse {
         val sessionProject = Path.of(request.projectDir).normalize()
         if (!sessionProject.isDirectory()) {
@@ -412,6 +467,7 @@ class RemoteService : Disposable, RemoteBackend {
                 args = prepared.args,
                 folderId = request.folderId,
                 profile = prepared.profile,
+                disabledMcpServers = prepared.start.disabledMcpServers,
             )
         }
         broadcastStateChanged()
@@ -433,6 +489,146 @@ class RemoteService : Disposable, RemoteBackend {
         } catch (e: GitFailure) {
             throw RemoteApiException(422, "git_error", e.message ?: "Not a git repository.")
         }
+    }
+
+    override fun uploadImage(request: UploadImageRequest): UploadImageResponse {
+        val saved = saveRemoteImage(request, PASTED_IMAGES)
+        ApplicationManager.getApplication().executeOnPooledThread {
+            runCatching { pruneImages(PASTED_IMAGES, Instant.now() - IMAGES_KEPT) }
+        }
+        return saved
+    }
+
+    override fun gitStatus(sessionId: String): RemoteGitStatusResponse {
+        val cwd = runOnEdt { findSessionOrThrow(sessionId).cwd }
+        if (!cwd.isDirectory()) {
+            return RemoteGitStatusResponse(available = false, problem = "Working directory no longer exists.")
+        }
+        val state = try {
+            Git.state(cwd)
+        } catch (e: GitFailure) {
+            return RemoteGitStatusResponse(available = false, problem = e.message ?: "Git error.")
+        } catch (e: Exception) {
+            return RemoteGitStatusResponse(available = false, problem = e.message ?: "Failed to read git state.")
+        } ?: return RemoteGitStatusResponse(available = false, problem = "Not a git repository.")
+
+        val files = state.changes.orEmpty().map { fc ->
+            RemoteGitFileDto(
+                path = fc.path,
+                kind = fc.kind.name,
+                added = fc.added,
+                removed = fc.removed,
+                stage = fc.stage.name,
+            )
+        }
+        return RemoteGitStatusResponse(
+            available = true,
+            branch = state.branch,
+            base = state.base,
+            files = files,
+            uncommittedCount = state.uncommitted.orEmpty().size,
+            added = state.added,
+            removed = state.removed,
+            problem = state.problem,
+        )
+    }
+
+    override fun gitDiff(sessionId: String, relativePath: String, scope: String): RemoteGitDiffResponse {
+        val cwd = runOnEdt { findSessionOrThrow(sessionId).cwd }
+        val state = try {
+            Git.state(cwd)
+        } catch (e: GitFailure) {
+            throw RemoteApiException(422, "git_error", e.message ?: "Git error.")
+        } ?: throw RemoteApiException(422, "not_git_repo", "Directory is not a git repository.")
+
+        val change = state.changes.orEmpty().firstOrNull { it.path == relativePath }
+        val rawDiff = if (change?.kind == FileChange.Kind.UNTRACKED) {
+            val file = state.root.resolve(relativePath).normalize()
+            if (!file.startsWith(state.root.normalize()) || !file.isRegularFile()) {
+                throw RemoteApiException(404, "file_not_found", "File '$relativePath' not found.")
+            }
+            val bytes = Files.readAllBytes(file)
+            if (bytes.isNotEmpty() && lineCount(bytes) == 0) {
+                "Binary file $relativePath (${bytes.size} bytes)"
+            } else {
+                val text = bytes.toString(Charsets.UTF_8)
+                buildString {
+                    append("--- /dev/null\n+++ b/$relativePath\n")
+                    for (line in text.lines()) {
+                        append('+').append(line).append('\n')
+                    }
+                }
+            }
+        } else {
+            val baseRef = if (scope == "branch" && state.mergeBase != null) state.mergeBase else "HEAD"
+            try {
+                Git.run(state.root, "diff", "--no-color", baseRef, "--", relativePath)
+            } catch (e: GitFailure) {
+                throw RemoteApiException(422, "git_error", e.message ?: "git diff failed.")
+            }
+        }
+
+        val truncated = rawDiff.length > MAX_DIFF_CHARS
+        val body = if (truncated) rawDiff.substring(0, MAX_DIFF_CHARS) + "\n… (diff truncated)" else rawDiff
+        return RemoteGitDiffResponse(path = relativePath, diff = body, truncated = truncated)
+    }
+
+    override fun folderPlan(folderId: String): RemotePlanResponse {
+        val managerId = runCatching {
+            PlanManagerStore(Homes.myAir.resolve("plan-managers.json")).read().byFolder[folderId]?.session
+        }.getOrNull()
+        return runOnEdt {
+            val folder = ClaudeSessionsService.getInstance().folders.find(folderId)
+                ?: throw RemoteApiException(404, "folder_not_found", "Folder '$folderId' not found.")
+            val plan = folder.plan
+                ?: throw RemoteApiException(404, "no_plan", "Folder '${folder.name}' does not have a plan.")
+            RemotePlanResponse(
+                folderId = folder.id,
+                folderName = folder.name,
+                description = plan.description,
+                milestones = plan.milestones.map { m ->
+                    RemotePlanMilestoneDto(
+                        id = m.id,
+                        title = m.title,
+                        done = m.done,
+                        tasks = m.tasks.map { t ->
+                            RemotePlanTaskDto(id = t.id, title = t.title, status = t.status.label, next = t.next)
+                        },
+                    )
+                },
+                questions = openFirst(plan.questions).map { q ->
+                    RemotePlanQuestionDto(
+                        id = q.id,
+                        date = q.date,
+                        text = q.text,
+                        resolved = q.resolved,
+                        options = q.options,
+                    )
+                },
+                decisions = newestFirst(plan.decisions).map { d ->
+                    RemotePlanDecisionDto(id = d.id, date = d.date, text = d.text, status = d.status.label)
+                },
+                managerSessionId = managerId,
+            )
+        }
+    }
+
+    override fun answerPlanQuestions(folderId: String, request: AnswerPlanQuestionsRequest): RemoteActionResponse {
+        val managerId = runCatching {
+            PlanManagerStore(Homes.myAir.resolve("plan-managers.json")).read().byFolder[folderId]?.session
+        }.getOrNull()
+        val message = runOnEdt {
+            val folder = ClaudeSessionsService.getInstance().folders.find(folderId)
+                ?: throw RemoteApiException(404, "folder_not_found", "Folder '$folderId' not found.")
+            val plan = folder.plan
+                ?: throw RemoteApiException(404, "no_plan", "Folder '${folder.name}' does not have a plan.")
+            val drafts = request.answers.mapValues { (_, v) -> QuestionDraft(customText = v) }
+            formatQuestionAnswers(plan.questions, drafts)
+                ?: throw RemoteApiException(400, "no_matching_questions", "None of the supplied question ids match open questions in this plan.")
+        }
+        val targetSessionId = request.sessionId ?: managerId
+            ?: throw RemoteApiException(409, "no_target_session", "No plan manager or target session is available to receive answers.")
+        return reply(targetSessionId, message)
     }
 
     private fun findSessionOrThrow(sessionId: String): ClaudeSession =
@@ -496,6 +692,7 @@ class RemoteService : Disposable, RemoteBackend {
     companion object {
         private const val REPLY_READY_TIMEOUT_MS = 15_000L
         private const val FRESH_OPEN_GRACE_MS = 3_500L
+        private const val MAX_DIFF_CHARS = 64_000
 
         fun getInstance(): RemoteService = ApplicationManager.getApplication().getService(RemoteService::class.java)
     }

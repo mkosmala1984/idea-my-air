@@ -85,6 +85,7 @@ class PlanFilesStore(
             .registerTypeAdapter(Plan::class.java, PlanSerializer)
             .registerTypeAdapter(PlanTask::class.java, PlanTaskSerializer)
             .registerTypeAdapter(Decision::class.java, DecisionSerializer)
+            .registerTypeAdapter(PlanQuestion::class.java, PlanQuestionSerializer)
             .create()
 
         fun serializePlan(plan: Plan): String = GSON.toJson(plan, Plan::class.java)

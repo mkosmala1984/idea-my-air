@@ -49,6 +49,10 @@ class BriefTest {
         assertTrue("content" in rejected("Goal", "[${task(" ")}]"))
         assertTrue("content" in rejected("Goal", "[${task("x".repeat(121))}]"))
         assertTrue("done" in rejected("Goal", "[${task("x", "done")}]"))
+        assertTrue("content" in rejected("Goal", """[{"status":"pending"}]"""))
+        assertTrue("status" in rejected("Goal", """[{"content":"x"}]"""))
+        assertTrue("content" in rejected("Goal", """[{"content":null,"status":"pending"}]"""))
+        assertTrue("object" in rejected("Goal", """["x"]"""))
     }
 
     @Test

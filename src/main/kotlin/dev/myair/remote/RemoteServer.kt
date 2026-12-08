@@ -3,15 +3,19 @@ package dev.myair.remote
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import dev.myair.http.API_TOKEN_HEADER
+import dev.myair.store.Homes
 import java.io.Closeable
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.URLDecoder
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import kotlin.io.path.isRegularFile
 
 /**
  * Operations exposed by [RemoteServer]. Kept as an interface so [RemoteServer] and its HTTP/SSE contract
@@ -26,8 +30,14 @@ interface RemoteBackend {
     fun sendKeys(sessionId: String, sequence: String): RemoteActionResponse
     fun markSeen(sessionId: String): RemoteActionResponse
     fun settle(sessionId: String): RemoteActionResponse
+    fun setPinned(sessionId: String, pinned: Boolean): RemoteActionResponse
     fun startSession(request: StartRemoteSessionRequest): RemoteActionResponse
     fun branches(projectDir: String): ProjectBranchesResponse
+    fun uploadImage(request: UploadImageRequest): UploadImageResponse
+    fun gitStatus(sessionId: String): RemoteGitStatusResponse
+    fun gitDiff(sessionId: String, relativePath: String, scope: String): RemoteGitDiffResponse
+    fun folderPlan(folderId: String): RemotePlanResponse
+    fun answerPlanQuestions(folderId: String, request: AnswerPlanQuestionsRequest): RemoteActionResponse
 }
 
 /**
@@ -147,9 +157,14 @@ class RemoteServer(
         val req = parsePairRequest(body)
         val cookieId = auth.pair(req.token)
             ?: throw RemoteApiException(401, "invalid_token", "Invalid pairing token.")
+        val secureSuffix = if (exchange.requestHeaders.getFirst("X-Forwarded-Proto")?.equals("https", ignoreCase = true) == true) {
+            "; Secure"
+        } else {
+            ""
+        }
         exchange.responseHeaders.add(
             "Set-Cookie",
-            "$REMOTE_SESSION_COOKIE=$cookieId; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000",
+            "$REMOTE_SESSION_COOKIE=$cookieId; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000$secureSuffix",
         )
         sendJson(exchange, 200, RemoteActionResponse(ok = true, message = "Paired"))
     }
@@ -172,8 +187,15 @@ class RemoteServer(
                 val req = parseStartRemoteSessionRequest(readBody(exchange))
                 sendJson(exchange, 200, backend.startSession(req))
             }
+            method == "POST" && subPath == "images" -> {
+                val req = parseUploadImageRequest(readBody(exchange))
+                sendJson(exchange, 200, backend.uploadImage(req))
+            }
             subPath.startsWith("sessions/") -> {
                 handleSessionApi(exchange, method, subPath.removePrefix("sessions/"))
+            }
+            subPath.startsWith("folders/") -> {
+                handleFolderApi(exchange, method, subPath.removePrefix("folders/"))
             }
             else -> {
                 sendJson(exchange, 404, RemoteErrorResponse("not_found", "Unknown endpoint: $method /api/remote/$subPath"))
@@ -218,8 +240,47 @@ class RemoteServer(
             method == "POST" && action == "settle" -> {
                 sendJson(exchange, 200, backend.settle(sessionId))
             }
+            method == "POST" && action == "pin" -> {
+                val req = parsePinRequest(readBody(exchange))
+                sendJson(exchange, 200, backend.setPinned(sessionId, req.pinned))
+            }
+            method == "GET" && action == "git" -> {
+                sendJson(exchange, 200, backend.gitStatus(sessionId))
+            }
+            method == "GET" && action == "git/diff" -> {
+                val query = parseQuery(exchange.requestURI.rawQuery)
+                val rawPath = query["path"]?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalArgumentException("Query parameter 'path' is required.")
+                val cleanPath = validateRelativeRepoPath(rawPath)
+                val scope = query["scope"]?.lowercase()?.takeIf { it in setOf("uncommitted", "branch") } ?: "branch"
+                sendJson(exchange, 200, backend.gitDiff(sessionId, cleanPath, scope))
+            }
             else -> {
                 sendJson(exchange, 404, RemoteErrorResponse("not_found", "Unknown session action: $method $action"))
+            }
+        }
+    }
+
+    private fun handleFolderApi(exchange: HttpExchange, method: String, rest: String) {
+        val slash = rest.indexOf('/')
+        if (slash <= 0) {
+            sendJson(exchange, 404, RemoteErrorResponse("not_found", "Unknown folder endpoint: /api/remote/folders/$rest"))
+            return
+        }
+        val folderId = URLDecoder.decode(rest.substring(0, slash), Charsets.UTF_8)
+        val action = rest.substring(slash + 1)
+        if (folderId.isBlank()) throw IllegalArgumentException("Folder id is blank.")
+
+        when {
+            method == "GET" && action == "plan" -> {
+                sendJson(exchange, 200, backend.folderPlan(folderId))
+            }
+            method == "POST" && action == "plan/answers" -> {
+                val req = parseAnswerPlanQuestionsRequest(readBody(exchange))
+                sendJson(exchange, 200, backend.answerPlanQuestions(folderId, req))
+            }
+            else -> {
+                sendJson(exchange, 404, RemoteErrorResponse("not_found", "Unknown folder action: $method $action"))
             }
         }
     }
@@ -306,7 +367,27 @@ class RemoteServer(
 
     companion object {
         private fun defaultResourceLoader(relativePath: String): ByteArray? =
-            RemoteServer::class.java.classLoader.getResourceAsStream("remote-web/$relativePath")?.use { it.readBytes() }
+            loadWithDiskOverride(Homes.myAir.resolve("remote-web"), relativePath) { path ->
+                RemoteServer::class.java.classLoader.getResourceAsStream("remote-web/$path")?.use { it.readBytes() }
+            }
+
+        /**
+         * Serves [relativePath] from [overrideDir] when `<overrideDir>/index.html` exists (for live UI updates without
+         * rebuilding/restarting the IDE plugin), otherwise delegates to [bundled].
+         */
+        internal fun loadWithDiskOverride(
+            overrideDir: Path,
+            relativePath: String,
+            bundled: (String) -> ByteArray?,
+        ): ByteArray? {
+            val base = overrideDir.normalize()
+            if (base.resolve("index.html").isRegularFile()) {
+                val target = base.resolve(relativePath).normalize()
+                if (!target.startsWith(base) || !target.isRegularFile()) return null
+                return Files.readAllBytes(target)
+            }
+            return bundled(relativePath)
+        }
 
         internal fun parseQuery(rawQuery: String?): Map<String, String> {
             if (rawQuery.isNullOrBlank()) return emptyMap()

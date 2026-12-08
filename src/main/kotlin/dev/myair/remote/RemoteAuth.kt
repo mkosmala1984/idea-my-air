@@ -59,5 +59,12 @@ class RemoteAuth(
             val encoded = URLEncoder.encode(token, Charsets.UTF_8)
             return "http://$host:$port/#pair=$encoded"
         }
+
+        /** Builds a pairing URL from an explicit base URL (e.g. `https://my-pc.tail1234.ts.net`). */
+        fun pairingUrlFromBase(baseUrl: String, token: String): String {
+            val clean = baseUrl.trim().trimEnd('/')
+            val encoded = URLEncoder.encode(token, Charsets.UTF_8)
+            return "$clean/#pair=$encoded"
+        }
     }
 }

@@ -1,6 +1,7 @@
 package dev.myair.toolwindow
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.RecentProjectsManagerBase
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.ide.util.treeView.TreeState
 import com.intellij.openapi.actionSystem.ActionManager
@@ -15,6 +16,7 @@ import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindow
@@ -50,6 +52,7 @@ import dev.myair.reviewview.NewReviewAction
 import dev.myair.reviewview.ReviewOpener
 import dev.myair.actions.openInIdeaAction
 import dev.myair.actions.openInTerminalAction
+import dev.myair.actions.DistillContinueAction
 import dev.myair.actions.PresetsGroup
 import dev.myair.actions.SameSettingsAction
 import dev.myair.actions.SaveAsPresetAction
@@ -77,6 +80,7 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.nio.file.Path
 import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
 import java.time.Instant
 import javax.swing.DropMode
 import javax.swing.JComponent
@@ -95,7 +99,12 @@ import javax.swing.tree.TreePath
 
 class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : SimpleToolWindowPanel(true, true) {
     private val service = ClaudeSessionsService.getInstance()
-    private var foldersMode = PropertiesComponent.getInstance().getBoolean(FOLDERS_MODE)
+    private var viewMode: SessionsViewMode = viewModeFrom(
+        PropertiesComponent.getInstance().getValue(VIEW_MODE),
+        PropertiesComponent.getInstance().getBoolean(FOLDERS_MODE),
+    )
+    private val foldersMode get() = viewMode == SessionsViewMode.FOLDERS
+    private val inboxMode get() = viewMode == SessionsViewMode.INBOX
     private var showSettled = PropertiesComponent.getInstance().getBoolean(SHOW_SETTLED)
     /** The tree hides sessions whose last message is this many days old or older; 0 hides none. */
     private var maxAgeDays = PropertiesComponent.getInstance().getInt(MAX_AGE_DAYS, 0)
@@ -133,6 +142,14 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
     private var gone: Set<Path> = emptySet()
     /** The number of [readBranches] calls; only the latest read lands. */
     private var branchReads = 0
+    /** User-selected IntelliJ IDEA project paths for Browse Workspaces; null means default (open IDEA projects). */
+    private var selectedWorkspaces: Set<Path>? = parseSelectedWorkspaces(PropertiesComponent.getInstance().getValue(INBOX_WORKSPACES))
+    /** All discovered IDEA projects (open + recent + saved), read off the EDT by [readWorkspaces]. */
+    private var allWorkspaceChoices: List<WorkspaceChoice> = emptyList()
+    /** Git worktrees per visible IDEA workspace path, read off the EDT by [readWorkspaces]. */
+    private var workspaceWorktrees: Map<Path, List<WorkspaceWorktree>> = emptyMap()
+    private var workspacesLoaded = false
+    private var workspaceReads = 0
     private val tree = DropLineTree().apply {
         isRootVisible = false
         // Double-click opens a session, so it must not also expand its changed files.
@@ -143,6 +160,19 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         // The room above the first row the design leaves.
         border = JBUI.Borders.emptyTop(4)
     }
+    private val inboxFoldersTree = DropLineTree().apply {
+        isRootVisible = false
+        toggleClickCount = 0
+        cellRenderer = SessionRenderer({ service.live[it.id] }, ::isSettled, ::isUnread, ::density, branches::get) { it in gone }
+        allowSpinner()
+        dropMode = DropMode.ON_OR_INSERT
+    }
+    private val inboxWorkspacesTree = DropLineTree().apply {
+        isRootVisible = false
+        toggleClickCount = 0
+        cellRenderer = SessionRenderer({ service.live[it.id] }, ::isSettled, ::isUnread, ::density, branches::get) { it in gone }
+        allowSpinner()
+    }
     private val pinned: TrailerList = TrailerList().apply {
         cellRenderer = PinnedRenderer({ service.live[it.id] }, ::isSettled, ::isUnread, service::branchOf, ::pinnedLayout, ::pinnedBackground) { repaint() }
         allowSpinner()
@@ -150,6 +180,8 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
     /** The pinned list's rows for the font and [density]; set by [applyFontSize]. */
     private lateinit var pinnedLayout: PinnedLayout
     private val lists = JPanel(BorderLayout())
+    private val mainContent = JPanel(CardLayout())
+    private val inboxPanel: InboxPanel
     /** The height, in unscaled pixels, the user dragged the pinned list's lower edge to; 0 until dragged, [PINNED_MAX_SHARE] of the panel then. */
     private var pinnedMax = PropertiesComponent.getInstance().getInt(PINNED_MAX, 0)
     /** The pinned list as high as dragged to ([pinnedMax]), else as its rows, scrolling beyond ([pinnedHeight]); hidden when loaded and empty. */
@@ -198,7 +230,10 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
     }
     private val filter = SearchTextField(false).apply {
         addDocumentListener(object : DocumentAdapter() {
-            override fun textChanged(e: DocumentEvent) = render()
+            override fun textChanged(e: DocumentEvent) {
+                renderPinned()
+                render()
+            }
         })
     }
     /** A search of the conversations' text: for [query] as the index stood at [generation] ([ClaudeSessionsService.indexGeneration]). */
@@ -213,45 +248,97 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
     private val top = JPanel(CardLayout())
 
     init {
-        // Both take their tooltips from the renderer, which sets one per session row.
-        listOf(tree, pinned).forEach(ToolTipManager.sharedInstance()::registerComponent)
+        // All session lists and trees take their tooltips from their renderers.
+        listOf(tree, pinned, inboxFoldersTree, inboxWorkspacesTree).forEach(ToolTipManager.sharedInstance()::registerComponent)
         tree.transferHandler = FolderDrop(tree, service, ::canEditFolders)
+        inboxFoldersTree.transferHandler = FolderDrop(inboxFoldersTree, service) { service.foldersError == null }
+        fun installTrailerAndBars(target: DropLineTree) {
+            target.trailer = SessionTrailer(
+                target, { target.getClosestRowForLocation(it.x, it.y) }, target::getRowBounds,
+                { (target.getPathForRow(it).lastPathComponent as DefaultMutableTreeNode).userObject as? ClaudeSession },
+                { folderSummary(target.getPathForRow(it).lastPathComponent as DefaultMutableTreeNode, { f -> reviewBlockers(f, ReviewService.getInstance().reviews) ?: 0 }) { s -> urgencyOf(service.live[s.id], isUnread(s)) } },
+                { DefaultTreeUI.getBackground(target, target.getPathForRow(it), it, target.isRowSelected(it)) ?: target.background }, trailerButtons, ::density,
+            )
+            target.activeRows = {
+                (0 until target.rowCount).filter { sessionAt(target.getPathForRow(it))?.id == activeId }.map(target::getRowBounds)
+            }
+        }
+        installTrailerAndBars(tree)
+        installTrailerAndBars(inboxFoldersTree)
+        installTrailerAndBars(inboxWorkspacesTree)
         tree.addTreeExpansionListener(object : TreeExpansionListener {
             override fun treeExpanded(event: TreeExpansionEvent) = rememberState()
             override fun treeCollapsed(event: TreeExpansionEvent) = rememberState()
         })
-        tree.trailer = SessionTrailer(
-            tree, { tree.getClosestRowForLocation(it.x, it.y) }, tree::getRowBounds,
-            { (tree.getPathForRow(it).lastPathComponent as DefaultMutableTreeNode).userObject as? ClaudeSession },
-            { folderSummary(tree.getPathForRow(it).lastPathComponent as DefaultMutableTreeNode, { f -> reviewBlockers(f, ReviewService.getInstance().reviews) ?: 0 }) { s -> urgencyOf(service.live[s.id], isUnread(s)) } },
-            { DefaultTreeUI.getBackground(tree, tree.getPathForRow(it), it, tree.isRowSelected(it)) ?: tree.background }, trailerButtons, ::density,
-        )
+        inboxFoldersTree.addTreeExpansionListener(object : TreeExpansionListener {
+            override fun treeExpanded(event: TreeExpansionEvent) = rememberTreeState(inboxFoldersTree, inboxFoldersStateKey())
+            override fun treeCollapsed(event: TreeExpansionEvent) = rememberTreeState(inboxFoldersTree, inboxFoldersStateKey())
+        })
+        inboxWorkspacesTree.addTreeExpansionListener(object : TreeExpansionListener {
+            override fun treeExpanded(event: TreeExpansionEvent) = rememberTreeState(inboxWorkspacesTree, inboxWorkspacesStateKey())
+            override fun treeCollapsed(event: TreeExpansionEvent) = rememberTreeState(inboxWorkspacesTree, inboxWorkspacesStateKey())
+        })
         pinned.trailer = SessionTrailer(
             pinned, pinned::locationToIndex, { pinned.getCellBounds(it, it) }, { pinned.model.getElementAt(it) }, { null },
             ::pinnedBackground, trailerButtons, ::density, { pinnedLayout.firstLine(it) },
         )
-        tree.activeRows = {
-            (0 until tree.rowCount).filter { sessionAt(tree.getPathForRow(it))?.id == activeId }.map(tree::getRowBounds)
-        }
         pinned.activeRows = { activePinnedRow()?.let { listOf(pinned.getCellBounds(it, it)) }.orEmpty() }
+        inboxPanel = InboxPanel(
+            parentDisposable = toolWindow.disposable,
+            liveOf = { service.live[it.id] },
+            isPinned = { it.id in service.pins.sessions },
+            isSettled = ::isSettled,
+            isUnread = ::isUnread,
+            branchOf = service::branchOf,
+            density = ::density,
+            singleClick = { singleClick },
+            activeId = { activeId },
+            onOpenSession = { ClaudeSessionOpener.open(project, it) },
+            onTogglePin = { s -> service.updatePins { PIN.change(it, listOf(s.id), s.id !in PIN.marked(it)) } },
+            onSettle = { s -> service.updatePins { SETTLE.change(it, listOf(s.id), s.id !in SETTLE.marked(it)) } },
+            onUndoSettle = { undo ->
+                service.updatePins { pins ->
+                    pins.unsettle(listOf(undo.sessionId)).let { if (undo.wasPinned) it.pin(listOf(undo.sessionId)) else it }
+                }
+            },
+            onSessionPopup = ::showSingleSessionPopup,
+            onChooseWorkspaces = ::chooseWorkspaces,
+            foldersTree = inboxFoldersTree,
+            workspacesTree = inboxWorkspacesTree,
+        )
         lists.add(JPanel(BorderLayout()).apply {
             add(pinnedPane, BorderLayout.CENTER)
             add(pinnedEdge, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         lists.add(ScrollPaneFactory.createScrollPane(tree), BorderLayout.CENTER)
-        setContent(lists)
+        mainContent.add(lists, CLASSIC_CARD)
+        mainContent.add(inboxPanel, INBOX_CARD)
+        (mainContent.layout as CardLayout).show(mainContent, if (inboxMode) INBOX_CARD else CLASSIC_CARD)
+        setContent(mainContent)
         applyFontSize()
         val refresh = object : DumbAwareAction("Refresh", null, AllIcons.Actions.Refresh) {
-            override fun actionPerformed(e: AnActionEvent) = service.refresh()
-        }
-        val mode = object : ToggleAction("Folders", "Arrange sessions in your own folders", AllIcons.Nodes.Folder), DumbAware {
-            override fun getActionUpdateThread() = ActionUpdateThread.EDT
-            override fun isSelected(e: AnActionEvent) = foldersMode
-            override fun setSelected(e: AnActionEvent, state: Boolean) {
-                foldersMode = state
-                PropertiesComponent.getInstance().setValue(FOLDERS_MODE, state)
-                render()
+            override fun actionPerformed(e: AnActionEvent) {
+                service.refresh()
+                if (inboxMode) readWorkspaces()
             }
+        }
+        fun modeOption(title: String, description: String, icon: javax.swing.Icon, target: SessionsViewMode) =
+            object : ToggleAction(title, description, icon), DumbAware {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                override fun isSelected(e: AnActionEvent) = viewMode == target
+                override fun setSelected(e: AnActionEvent, state: Boolean) {
+                    if (state) setViewMode(target)
+                }
+            }
+        val inboxOption = modeOption("Inbox", "Zero-Shift Inbox with Browse folders and Browse workspaces", AllIcons.Actions.ListFiles, SessionsViewMode.INBOX)
+        val foldersOption = modeOption("Folders", "Arrange sessions in your own folders", AllIcons.Nodes.Folder, SessionsViewMode.FOLDERS)
+        val projectsOption = modeOption("Projects", "Group sessions by project directory", AllIcons.Nodes.Module, SessionsViewMode.PROJECTS)
+        val chooseWorkspacesAction = object : DumbAwareAction("Choose Workspaces...", "Pick which IntelliJ IDEA projects show under Browse workspaces", AllIcons.Nodes.Folder) {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) {
+                e.presentation.isEnabledAndVisible = inboxMode
+            }
+            override fun actionPerformed(e: AnActionEvent) = chooseWorkspaces()
         }
         val showAll = object : ToggleAction("Show All Sessions", "Show settled sessions in the list and the tree too", AllIcons.Actions.Show), DumbAware {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
@@ -278,51 +365,58 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             override fun setSelected(e: AnActionEvent, state: Boolean) {
                 workTreeOnly = state
                 PropertiesComponent.getInstance(project).setValue(WORK_TREE_ONLY, state)
+                renderPinned()
                 render()
             }
         }
-        val editing = FolderEditing(project, tree, service)
-        val newFolder = FolderAction("New Folder", AllIcons.Actions.NewFolder, ::foldersMode, ::canEditFolders, editing::newFolder)
-        val rename = FolderAction("Rename...", null, ::foldersMode, { canEditFolders() && editing.canRename() }, editing::rename)
-        val delete = FolderAction("Delete...", AllIcons.Actions.GC, ::foldersMode, { canEditFolders() && editing.canRename() }, editing::delete)
-        delete.registerCustomShortcutSet(CommonShortcuts.getDelete(), tree)
-        fun on(test: (Any?) -> Boolean) = { foldersMode && test(editing.selected()) }
-        val planActions = listOf(
-            FolderAction("Open Plan", AllIcons.Nodes.Target, on { editing.selectedPlanFolder() != null }, { true }) { PlanOpener.open(project, editing.selectedPlanFolder()!!.id) },
-            FolderAction("Open Review", AllIcons.Actions.Preview, on { it is Folder && it.id in ReviewService.getInstance().reviews }, { true }) { ReviewOpener.open(project, editing.selectedFolder()!!.id) },
-            FolderAction("Open Canvas", CANVAS_ICON, on { it is Folder && it.id in CanvasService.getInstance().canvases }, { true }) { CanvasOpener.open(project, editing.selectedFolder()!!.id) },
-            FolderAction("New Plan...", AllIcons.Nodes.Target, ::foldersMode, { canEditFolders() && editing.canNewPlan() }, editing::newPlan),
-            FolderAction("Make Folder a Plan", null, on { it is Folder && editing.canAddPlan() }, ::canEditFolders, editing::addPlan),
-            FolderAction("Remove Plan", null, on { it is Folder && it.plan != null }, { canEditFolders() && editing.canRemovePlan() }, editing::removePlan),
-            FolderAction("Bind Directory...", null, on { it is Folder }, ::canEditFolders, editing::bindDirectory),
-            FolderAction("Unbind Directory...", null, on { it is Folder && it.dirs.isNotEmpty() }, ::canEditFolders, editing::unbindDirectory),
-            FolderAction("Set Working Directory...", null, on { it is Folder }, ::canEditFolders, editing::setWorkingDirectory),
-            FolderAction("Clear Working Directory", null, on { it is Folder && it.workdir != null }, ::canEditFolders, editing::clearWorkingDirectory),
-            FolderAction("Add Milestone...", AllIcons.Nodes.Bookmark, on { (it is Folder && it.plan != null) || it is MilestoneRow }, ::canEditFolders, editing::addMilestone),
-            FolderAction("Add Task...", AllIcons.General.Add, on { it is MilestoneRow || it is PlanTaskRow }, ::canEditFolders, editing::addTask),
-            FolderAction("Mark Milestone Done", AllIcons.Actions.Checked, on { it is MilestoneRow && !it.milestone.done }, ::canEditFolders) { editing.setMilestoneDone(true) },
-            FolderAction("Reopen Milestone", null, on { it is MilestoneRow && it.milestone.done }, ::canEditFolders) { editing.setMilestoneDone(false) },
-            editing.statusGroup(on { it is PlanTaskRow }, ::canEditFolders),
-            FolderAction("Edit Next Step...", null, on { it is PlanTaskRow }, ::canEditFolders, editing::editNext),
-            FolderAction("Edit Description...", AllIcons.Actions.Edit, on { (it is Folder && it.plan != null) || it is MilestoneRow || it is PlanTaskRow }, ::canEditFolders, editing::editDescription),
-        )
-        val inTree = { tree.selectionPaths.orEmpty().mapNotNull { (it.lastPathComponent as DefaultMutableTreeNode).userObject as? ClaudeSession } }
-        val selectedDir = { tree.selectionPaths?.singleOrNull()?.let(::nodeDir) }
-        val selectedItem = { (tree.selectionPaths?.singleOrNull()?.lastPathComponent as? DefaultMutableTreeNode)?.userObject }
-        val selectedOpenDir = { tree.selectionPaths?.singleOrNull()?.let(::openDir) }
-        PopupHandler.installPopupMenu(
-            tree,
-            DefaultActionGroup(
-                NewSessionInDirAction("New Claude Session", false, selectedDir, { tree.selectionPaths?.singleOrNull()?.let(::nodeProject) }, editing::selectedPlanStart) { editing.selectedFolder()?.id },
-                NewSessionInDirAction("New Claude Session in Worktree...", true, { selectedDir().takeUnless { selectedItem() is WorktreeRow } }, selectedDir, editing::selectedPlanStart) { editing.selectedFolder()?.id },
-                NewReviewAction({ tree.selectionPaths?.singleOrNull()?.let { reviewStart(it, service.folders) { s -> service.heads[s.workDir]?.branch } } }) { service.foldersError == null },
-                NewCanvasAction({ tree.selectionPath?.let(::targetFolder) }, ::foldersMode, ::canEditFolders),
-                openInIdeaAction(selectedOpenDir), openInTerminalAction(selectedOpenDir), Separator.getInstance(),
-                pinAction(service, inTree), settleAction(service, inTree), Separator.getInstance(), SameSettingsAction(inTree), SaveAsPresetAction(inTree), ShowChangesVsBaseAction(inTree), TurnIntoPlanAction(inTree), AddCanvasAction(inTree),
-                Separator.getInstance(), newFolder, rename, delete, Separator.getInstance(), *planActions.toTypedArray(),
-            ),
-            "ClaudeSessionsPopup",
-        )
+        fun installFolderTreePopup(target: DropLineTree, showFolderActions: () -> Boolean, editable: () -> Boolean): FolderAction {
+            val ed = FolderEditing(project, target, service)
+            val nf = FolderAction("New Folder", AllIcons.Actions.NewFolder, showFolderActions, editable, ed::newFolder)
+            val rn = FolderAction("Rename...", null, showFolderActions, { editable() && ed.canRename() }, ed::rename)
+            val del = FolderAction("Delete...", AllIcons.Actions.GC, showFolderActions, { editable() && ed.canRename() }, ed::delete)
+            del.registerCustomShortcutSet(CommonShortcuts.getDelete(), target)
+            fun on(test: (Any?) -> Boolean) = { showFolderActions() && test(ed.selected()) }
+            val plans = listOf(
+                FolderAction("Open Plan", AllIcons.Nodes.Target, on { ed.selectedPlanFolder() != null }, { true }) { PlanOpener.open(project, ed.selectedPlanFolder()!!.id) },
+                FolderAction("Open Review", AllIcons.Actions.Preview, on { it is Folder && it.id in ReviewService.getInstance().reviews }, { true }) { ReviewOpener.open(project, ed.selectedFolder()!!.id) },
+                FolderAction("Open Canvas", CANVAS_ICON, on { it is Folder && it.id in CanvasService.getInstance().canvases }, { true }) { CanvasOpener.open(project, ed.selectedFolder()!!.id) },
+                FolderAction("New Plan...", AllIcons.Nodes.Target, showFolderActions, { editable() && ed.canNewPlan() }, ed::newPlan),
+                FolderAction("Make Folder a Plan", null, on { it is Folder && ed.canAddPlan() }, editable, ed::addPlan),
+                FolderAction("Remove Plan", null, on { it is Folder && it.plan != null }, { editable() && ed.canRemovePlan() }, ed::removePlan),
+                FolderAction("Bind Directory...", null, on { it is Folder }, editable, ed::bindDirectory),
+                FolderAction("Unbind Directory...", null, on { it is Folder && it.dirs.isNotEmpty() }, editable, ed::unbindDirectory),
+                FolderAction("Set Working Directory...", null, on { it is Folder }, editable, ed::setWorkingDirectory),
+                FolderAction("Clear Working Directory", null, on { it is Folder && it.workdir != null }, editable, ed::clearWorkingDirectory),
+                FolderAction("Add Milestone...", AllIcons.Nodes.Bookmark, on { (it is Folder && it.plan != null) || it is MilestoneRow }, editable, ed::addMilestone),
+                FolderAction("Add Task...", AllIcons.General.Add, on { it is MilestoneRow || it is PlanTaskRow }, editable, ed::addTask),
+                FolderAction("Mark Milestone Done", AllIcons.Actions.Checked, on { it is MilestoneRow && !it.milestone.done }, editable) { ed.setMilestoneDone(true) },
+                FolderAction("Reopen Milestone", null, on { it is MilestoneRow && it.milestone.done }, editable) { ed.setMilestoneDone(false) },
+                ed.statusGroup(on { it is PlanTaskRow }, editable),
+                FolderAction("Edit Next Step...", null, on { it is PlanTaskRow }, editable, ed::editNext),
+                FolderAction("Edit Description...", AllIcons.Actions.Edit, on { (it is Folder && it.plan != null) || it is MilestoneRow || it is PlanTaskRow }, editable, ed::editDescription),
+            )
+            val sessions = { target.selectionPaths.orEmpty().mapNotNull { (it.lastPathComponent as DefaultMutableTreeNode).userObject as? ClaudeSession } }
+            val dir = { target.selectionPaths?.singleOrNull()?.let(::nodeDir) }
+            val item = { (target.selectionPaths?.singleOrNull()?.lastPathComponent as? DefaultMutableTreeNode)?.userObject }
+            val openD = { target.selectionPaths?.singleOrNull()?.let(::openDir) }
+            PopupHandler.installPopupMenu(
+                target,
+                DefaultActionGroup(
+                    NewSessionInDirAction("New Claude Session", false, dir, { target.selectionPaths?.singleOrNull()?.let(::nodeProject) }, ed::selectedPlanStart) { ed.selectedFolder()?.id },
+                    NewSessionInDirAction("New Claude Session in Worktree...", true, { dir().takeUnless { item() is WorktreeRow || item() is WorkspaceWorktree } }, dir, ed::selectedPlanStart) { ed.selectedFolder()?.id },
+                    NewReviewAction({ target.selectionPaths?.singleOrNull()?.let { reviewStart(it, service.folders) { s -> service.heads[s.workDir]?.branch } } }) { service.foldersError == null },
+                    NewCanvasAction({ target.selectionPath?.let(::targetFolder) }, showFolderActions, editable),
+                    openInIdeaAction(openD), openInTerminalAction(openD), Separator.getInstance(),
+                    pinAction(service, sessions), settleAction(service, sessions), Separator.getInstance(), DistillContinueAction(sessions), SameSettingsAction(sessions), SaveAsPresetAction(sessions), ShowChangesVsBaseAction(sessions), TurnIntoPlanAction(sessions), AddCanvasAction(sessions),
+                    Separator.getInstance(), nf, rn, del, Separator.getInstance(), *plans.toTypedArray(),
+                ),
+                "ClaudeSessionsPopup",
+            )
+            return nf
+        }
+        val newFolder = installFolderTreePopup(tree, ::foldersMode, ::canEditFolders)
+        installFolderTreePopup(inboxFoldersTree, { true }, { service.foldersError == null })
+        installFolderTreePopup(inboxWorkspacesTree, { false }, { false })
         // A plain list keeps its selection on a right click, so the row under the pointer is selected first.
         val remove = object : DumbAwareAction("Remove from List", "Unpin; a running session comes back when it waits for you again", AllIcons.General.Remove) {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
@@ -337,7 +431,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         remove.registerCustomShortcutSet(CommonShortcuts.getDelete(), pinned)
         val inList = { pinned.selectedValuesList }
         val pinnedPopup = DefaultActionGroup(
-            pinAction(service, inList), settleAction(service, inList), remove, Separator.getInstance(), SameSettingsAction(inList), SaveAsPresetAction(inList), ShowChangesVsBaseAction(inList), TurnIntoPlanAction(inList), AddCanvasAction(inList),
+            pinAction(service, inList), settleAction(service, inList), remove, Separator.getInstance(), DistillContinueAction(inList), SameSettingsAction(inList), SaveAsPresetAction(inList), ShowChangesVsBaseAction(inList), TurnIntoPlanAction(inList), AddCanvasAction(inList),
         )
         pinned.addMouseListener(object : PopupHandler() {
             override fun invokePopup(comp: Component, x: Int, y: Int) {
@@ -371,7 +465,10 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         val options = DefaultActionGroup("View Options", true).apply {
             templatePresentation.icon = AllIcons.Actions.Properties
             addAll(
-                mode, showAll, clickToOpen, follow, Separator.create("Hide Sessions Older Than"),
+                Separator.create("View Mode"),
+                inboxOption, foldersOption, projectsOption, chooseWorkspacesAction,
+                Separator.getInstance(),
+                showAll, clickToOpen, follow, Separator.create("Hide Sessions Older Than"),
                 MaxAge(3), MaxAge(7), MaxAge(14), MaxAge(30), Separator.create("Sessions in Recent"),
                 *RECENT_COUNTS.map(::RecentCountOption).toTypedArray(), Separator.create("Density"),
                 *Density.entries.map(::DensityOption).toTypedArray(), Separator.getInstance(),
@@ -395,7 +492,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         }
         search.registerCustomShortcutSet(CommonShortcuts.getFind(), this)
         fun bar(place: String, vararg actions: AnAction) =
-            ActionManager.getInstance().createActionToolbar(place, DefaultActionGroup(*actions), true).apply { targetComponent = tree }.component
+            ActionManager.getInstance().createActionToolbar(place, DefaultActionGroup(*actions), true).apply { targetComponent = this@SessionsPanel }.component
         val actions = JPanel(BorderLayout()).apply {
             add(bar("ClaudeSessions", withPrompt, newSession, newSessionInWorktree, PresetsGroup(), newFolder, dashboard, scheduled), BorderLayout.CENTER)
             add(bar("ClaudeSessionsView", workTree, options, search), BorderLayout.EAST)
@@ -417,12 +514,17 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         }, SEARCH_CARD)
         toolbar = top
         // With a single click the first click of a double-click has already toggled a group row, so the second must not.
-        onOpen(tree, tree.trailer, ::openSelected) {
-            val node = tree.selectionPath?.lastPathComponent as? DefaultMutableTreeNode
-            if (singleClick && node != null && sessionOf(node.userObject) == null && !node.isLeaf) true else openSelected()
+        fun wireTreeClicks(target: DropLineTree) {
+            onOpen(target, target.trailer, { openSelectedIn(target) }) {
+                val node = target.selectionPath?.lastPathComponent as? DefaultMutableTreeNode
+                if (singleClick && node != null && sessionOf(node.userObject) == null && !node.isLeaf) true else openSelectedIn(target)
+            }
+            onClick(target, target.trailer, { target.getRowForLocation(it.x, it.y) >= 0 }) { clickTreeIn(target) }
         }
+        wireTreeClicks(tree)
+        wireTreeClicks(inboxFoldersTree)
+        wireTreeClicks(inboxWorkspacesTree)
         onOpen(pinned, pinned.trailer, { pinned.selectedValue?.let { ClaudeSessionOpener.open(project, it) } != null })
-        onClick(tree, tree.trailer, { tree.getRowForLocation(it.x, it.y) >= 0 }, ::clickTree)
         onClick(pinned, pinned.trailer, { p -> pinned.locationToIndex(p).let { it >= 0 && pinned.getCellBounds(it, it).contains(p) } }) {
             pinned.selectedValuesList.singleOrNull()?.let { ClaudeSessionOpener.open(project, it) }
         }
@@ -430,6 +532,10 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         val ages = Timer(60_000) {
             updateTree()
             pinned.repaint()
+            if (inboxMode) {
+                inboxPanel.repaintAll()
+                readWorkspaces()
+            }
         }
         ages.start()
         Disposer.register(toolWindow.disposable) { ages.stop() }
@@ -439,11 +545,20 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             updateTree()
         }
         // A review folder's row paints its blocker count, which a triage in the review tab changes alone.
-        ReviewService.getInstance().subscribe(toolWindow.disposable) { tree.repaint() }
+        ReviewService.getInstance().subscribe(toolWindow.disposable) {
+            tree.repaint()
+            inboxFoldersTree.repaint()
+            inboxWorkspacesTree.repaint()
+        }
         // A folder's row has the canvas icon once its canvas.json is read, which may land after the structure.
-        CanvasService.getInstance().subscribe(toolWindow.disposable) { tree.repaint() }
+        CanvasService.getInstance().subscribe(toolWindow.disposable) {
+            tree.repaint()
+            inboxFoldersTree.repaint()
+            inboxWorkspacesTree.repaint()
+        }
         renderPinned()
         render()
+        if (inboxMode) readWorkspaces()
         ActiveSession.getInstance(project).subscribe(toolWindow.disposable, ::activeChanged)
         activeChanged()
         val base = projectBase(project)
@@ -452,6 +567,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             ApplicationManager.getApplication().invokeLater({
                 windowRoot = root
                 rootRead = true
+                renderPinned()
                 render()
             }, project.disposed)
         }
@@ -463,7 +579,78 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         if (on) filter.textEditor.requestFocusInWindow()
         else {
             filter.text = ""
-            tree.requestFocusInWindow()
+            if (!inboxMode) tree.requestFocusInWindow()
+        }
+    }
+
+    private fun setViewMode(target: SessionsViewMode) {
+        if (viewMode == target) return
+        viewMode = target
+        PropertiesComponent.getInstance().setValue(VIEW_MODE, target.name)
+        if (target != SessionsViewMode.INBOX) {
+            PropertiesComponent.getInstance().setValue(FOLDERS_MODE, target == SessionsViewMode.FOLDERS)
+        }
+        (mainContent.layout as CardLayout).show(mainContent, if (inboxMode) INBOX_CARD else CLASSIC_CARD)
+        renderPinned()
+        render()
+        if (inboxMode) readWorkspaces()
+    }
+
+    private fun showSingleSessionPopup(session: ClaudeSession, comp: Component, x: Int, y: Int) {
+        val single = { listOf(session) }
+        val remove = object : DumbAwareAction("Remove from List", "Unpin; a running session comes back when it waits for you again", AllIcons.General.Remove) {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun actionPerformed(e: AnActionEvent) {
+                service.updatePins { it.remove(single(), service.live) }
+            }
+        }
+        val group = DefaultActionGroup(
+            pinAction(service, single), settleAction(service, single), remove, Separator.getInstance(),
+            DistillContinueAction(single), SameSettingsAction(single), SaveAsPresetAction(single), ShowChangesVsBaseAction(single),
+            TurnIntoPlanAction(single), AddCanvasAction(single),
+        )
+        ActionManager.getInstance().createActionPopupMenu("ClaudePinnedPopup", group).component.show(comp, x, y)
+    }
+
+    /** Discovers open and recent IDEA projects off the EDT, then opens [WorkspaceChooserDialog]. */
+    private fun chooseWorkspaces() {
+        val open = ProjectManager.getInstance().openProjects.mapNotNull { it.basePath }
+        val recent = RecentProjectsManagerBase.getInstanceEx().getRecentPaths()
+        val saved = selectedWorkspaces?.map { it.toString() }.orEmpty()
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val choices = workspaceChoices(open, recent, saved) { it.isDirectory() }
+            ApplicationManager.getApplication().invokeLater({
+                val current = visibleWorkspaces(choices, selectedWorkspaces).mapTo(LinkedHashSet()) { it.path }
+                val dialog = WorkspaceChooserDialog(project, choices, current)
+                if (dialog.showAndGet()) {
+                    val chosen = dialog.selectedWorkspaces()
+                    selectedWorkspaces = chosen
+                    PropertiesComponent.getInstance().setValue(INBOX_WORKSPACES, serializeSelectedWorkspaces(chosen))
+                    readWorkspaces()
+                }
+            }, project.disposed)
+        }
+    }
+
+    /** Reads IDEA workspaces and their Git worktrees off the EDT and refreshes Browse workspaces when changed. */
+    private fun readWorkspaces() {
+        val open = ProjectManager.getInstance().openProjects.mapNotNull { it.basePath }
+        val recent = RecentProjectsManagerBase.getInstanceEx().getRecentPaths()
+        val selected = selectedWorkspaces
+        val saved = selected?.map { it.toString() }.orEmpty()
+        val read = ++workspaceReads
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val choices = workspaceChoices(open, recent, saved) { it.isDirectory() }
+            val visible = visibleWorkspaces(choices, selected)
+            val wtMap = visible.associate { it.path to discoverWorkspaceWorktrees(it.path) }
+            ApplicationManager.getApplication().invokeLater({
+                if (read != workspaceReads) return@invokeLater
+                val changed = !workspacesLoaded || choices != allWorkspaceChoices || wtMap != workspaceWorktrees
+                allWorkspaceChoices = choices
+                workspaceWorktrees = wtMap
+                workspacesLoaded = true
+                if (changed && inboxMode) renderInboxTrees(filter.text.trim(), treeFilter(filter.text.trim()))
+            }, project.disposed)
         }
     }
 
@@ -477,6 +664,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         pinnedLayout = PinnedLayout(font, density, pinned::getFontMetrics)
         pinned.fixedCellHeight = pinnedLayout.height
         fitPinned()
+        inboxPanel.applyFont(font)
     }
 
     /** Lays the panel out again for [pinnedPane]'s height; the scroll pane is a validate root, so the panel above it is revalidated. */
@@ -575,6 +763,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         }
         tree.repaint()
         pinned.repaint()
+        if (inboxMode) inboxPanel.repaintAll()
     }
 
     /**
@@ -610,11 +799,16 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         pinned.setListData(items.toTypedArray())
         pinned.selectedIndices = items.indices.filter { items[it].id in selected }.toIntArray()
         fitPinned()
+        val inboxFilter = treeFilter(filter.text.trim())
+        val inboxItems = if (inboxFilter != null) items.filter(inboxFilter) else items
+        inboxPanel.updateInbox(inboxSections(inboxItems, service.live, service.unread))
     }
 
     /** Statuses alone only repaint, which keeps expansion and selection; anything else rebuilds the model. */
     private fun updateTree() = if (snapshot() != shown) render() else {
         tree.repaint()
+        inboxFoldersTree.repaint()
+        inboxWorkspacesTree.repaint()
         readBranches()
     }
 
@@ -626,10 +820,13 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
      * with every refresh of the tree, so a checkout or a removal shows within the minute of [updateTree]'s timer.
      */
     private fun readBranches() {
-        val dirs = (tree.model.root as DefaultMutableTreeNode).depthFirstEnumeration().toList().flatMap {
+        val roots = if (inboxMode) listOf(inboxFoldersTree, inboxWorkspacesTree) else listOf(tree)
+        val dirs = roots.flatMap { (it.model.root as DefaultMutableTreeNode).depthFirstEnumeration().toList() }.flatMap {
             when (val item = (it as DefaultMutableTreeNode).userObject) {
                 is Folder -> (item.dirs + listOfNotNull(item.workdir)).map(Path::of)
                 is Path -> listOf(item)
+                is WorkspaceItem -> listOf(item.path)
+                is WorkspaceWorktree -> listOf(item.path)
                 is WorkDirRow -> listOf(item.session.workDir)
                 is AddedDir -> listOf(item.path)
                 else -> emptyList()
@@ -659,7 +856,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
 
     // The heads, since a checkout changes what the work tree filter and a search by branch keep.
     private fun snapshot() = listOf(
-        service.loaded, foldersMode, showSettled, treeSessions(), service.pins.settled, service.folders, service.foldersError, service.heads,
+        service.loaded, viewMode, showSettled, treeSessions(), service.pins.settled, service.folders, service.foldersError, service.heads,
     )
 
     /** The work tree the tree is narrowed to: [windowRoot] while [workTreeOnly] is on, else null. */
@@ -697,6 +894,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             ApplicationManager.getApplication().invokeLater({
                 if (requested != ask) return@invokeLater
                 found = query to hits
+                renderPinned()
                 render()
             }, project.disposed)
         }
@@ -726,29 +924,30 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
 
     private fun canEditFolders() = foldersMode && service.foldersError == null
 
-    private fun openSelected(): Boolean {
-        val path = tree.selectionPath ?: return false
+    private fun openSelectedIn(target: DropLineTree): Boolean {
+        val path = target.selectionPath ?: return false
         val item = (path.lastPathComponent as DefaultMutableTreeNode).userObject
         val session = sessionOf(item)
         when {
             session != null -> ClaudeSessionOpener.open(project, session)
             item is ChangedFile -> openFile(project, item.path)
             item is AgentRow -> dev.myair.editor.BackgroundTaskOpener.open(project, item.session, item.task)
-            else -> toggle(path)
+            else -> toggleIn(target, path)
         }
         return true
     }
 
-    private fun toggle(path: TreePath) = if (tree.isExpanded(path)) tree.collapsePath(path) else tree.expandPath(path)
+    private fun toggleIn(target: DropLineTree, path: TreePath) =
+        if (target.isExpanded(path)) target.collapsePath(path) else target.expandPath(path)
 
     /** A single click ([singleClick]): opens what a session row opens, and expands or collapses a row that has children. */
-    private fun clickTree() {
-        val path = tree.selectionPaths?.singleOrNull() ?: return
+    private fun clickTreeIn(target: DropLineTree) {
+        val path = target.selectionPaths?.singleOrNull() ?: return
         val node = path.lastPathComponent as DefaultMutableTreeNode
         val session = sessionOf(node.userObject)
         when {
             session != null -> ClaudeSessionOpener.open(project, session)
-            !node.isLeaf -> toggle(path)
+            !node.isLeaf -> toggleIn(target, path)
         }
     }
 
@@ -766,17 +965,25 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
     /** The narrowed tree keeps its own state, so turning the filter off brings back the tree as it was. */
     private fun stateKey() = "$TREE_STATE." + (if (foldersMode) "folders" else "projects") + if (workTreeRoot() != null) ".workTree" else ""
 
-    private fun state() = stateKey().let { key -> states.getOrPut(key) { treeStateOf(PropertiesComponent.getInstance().getValue(key)) } }
+    private fun inboxFoldersStateKey() = "$TREE_STATE.inboxFolders" + if (workTreeRoot() != null) ".workTree" else ""
+
+    private fun inboxWorkspacesStateKey() = "$TREE_STATE.inboxWorkspaces" + if (workTreeRoot() != null) ".workTree" else ""
+
+    private fun treeStateFor(key: String) = states.getOrPut(key) { treeStateOf(PropertiesComponent.getInstance().getValue(key)) }
+
+    private fun state() = treeStateFor(stateKey())
 
     /**
      * Takes what the user expanded or collapsed as the tree's state; not during a search, which expands the tree down to the sessions, so
      * closing it brings back the tree as it was before.
      */
-    private fun rememberState() {
+    private fun rememberState() = rememberTreeState(tree, stateKey())
+
+    private fun rememberTreeState(target: DropLineTree, key: String) {
         if (rendering || filter.text.isNotBlank()) return
-        val state = TreeState.createOn(tree)
-        states[stateKey()] = state
-        PropertiesComponent.getInstance().setValue(stateKey(), treeStateXml(state))
+        val state = TreeState.createOn(target)
+        states[key] = state
+        PropertiesComponent.getInstance().setValue(key, treeStateXml(state))
     }
 
     /**
@@ -812,23 +1019,71 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             )
             // Before the state, which selects (none) only when nothing is selected.
             tree.selectionPaths = pathsOf(tree.model.root as DefaultMutableTreeNode, selected).toTypedArray()
-            if (query.isNotEmpty()) expandAboveSessions(tree.model.root as DefaultMutableTreeNode) else state().applyTo(tree)
+            if (query.isNotEmpty()) expandAboveSessions(tree, tree.model.root as DefaultMutableTreeNode) else state().applyTo(tree)
         } finally {
             rendering = false
         }
+        if (inboxMode) renderInboxTrees(query, filter)
         pendingReveal?.let(::reveal)
         readBranches()
     }
 
+    private fun renderInboxTrees(query: String, activeFilter: ((ClaudeSession) -> Boolean)?) {
+        val sessions = treeSessions()
+        val foldersRoot = if (service.foldersError != null) DefaultMutableTreeNode() else
+            foldersTree(service.folders, sessions, branches::get, { worktrees[it].orEmpty() }, recentCount, activeFilter)
+        val visibleWs = visibleWorkspaces(allWorkspaceChoices, selectedWorkspaces)
+            .map { WorkspaceItem(it.path, it.name, it.open) }
+        val wsRoot = workspacesTree(visibleWs, { workspaceWorktrees[it].orEmpty() }, sessions, branches::get, activeFilter)
+
+        val foldersSel = rowKeys(inboxFoldersTree.selectionPaths)
+        val wsSel = rowKeys(inboxWorkspacesTree.selectionPaths)
+        inboxFoldersTree.dragEnabled = service.foldersError == null
+        inboxFoldersTree.drop = null
+        inboxWorkspacesTree.dragEnabled = false
+        inboxWorkspacesTree.drop = null
+        rendering = true
+        try {
+            inboxFoldersTree.model = DefaultTreeModel(foldersRoot)
+            inboxFoldersTree.selectionPaths = pathsOf(foldersRoot, foldersSel).toTypedArray()
+            if (query.isNotEmpty()) expandAboveSessions(inboxFoldersTree, foldersRoot)
+            else treeStateFor(inboxFoldersStateKey()).applyTo(inboxFoldersTree)
+
+            inboxWorkspacesTree.model = DefaultTreeModel(wsRoot)
+            inboxWorkspacesTree.selectionPaths = pathsOf(wsRoot, wsSel).toTypedArray()
+            if (query.isNotEmpty()) expandAboveSessions(inboxWorkspacesTree, wsRoot)
+            else treeStateFor(inboxWorkspacesStateKey()).applyTo(inboxWorkspacesTree)
+        } finally {
+            rendering = false
+        }
+
+        val folderSessions = groupSessions(foldersRoot).distinctBy { it.id }
+        val folderUrgency = folderSessions.mapNotNull { urgencyOf(service.live[it.id], isUnread(it)) }.minOrNull()
+        inboxPanel.updateFoldersMeta(folderSessions.size, folderUrgency, service.foldersError, forceExpand = query.isNotEmpty())
+
+        val wsSessions = groupSessions(wsRoot).distinctBy { it.id }
+        val wsUrgency = wsSessions.mapNotNull { urgencyOf(service.live[it.id], isUnread(it)) }.minOrNull()
+        inboxPanel.updateWorkspacesMeta(
+            sessionCount = wsSessions.size,
+            urgency = wsUrgency,
+            visibleCount = visibleWs.size,
+            totalCount = allWorkspaceChoices.size,
+            loaded = workspacesLoaded,
+            forceExpand = query.isNotEmpty(),
+        )
+    }
+
     /** Expands every node above the session rows, so a search shows all matches without opening what lies under them. */
-    private fun expandAboveSessions(node: DefaultMutableTreeNode) {
+    private fun expandAboveSessions(target: DropLineTree, node: DefaultMutableTreeNode) {
         if (node.userObject is ClaudeSession) return
-        tree.expandPath(TreePath(node.path))
-        node.children().asSequence().forEach { expandAboveSessions(it as DefaultMutableTreeNode) }
+        target.expandPath(TreePath(node.path))
+        node.children().asSequence().forEach { expandAboveSessions(target, it as DefaultMutableTreeNode) }
     }
 
     companion object {
+        private const val VIEW_MODE = "dev.myair.viewMode"
         private const val FOLDERS_MODE = "dev.myair.foldersMode"
+        private const val INBOX_WORKSPACES = "dev.myair.inbox.workspaces"
         private const val SHOW_SETTLED = "dev.myair.showSettled"
         private const val MAX_AGE_DAYS = "dev.myair.maxAgeDays"
         private const val RECENT_COUNT_KEY = "dev.myair.recentCount"
@@ -846,6 +1101,8 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         private const val IN_CONVERSATIONS = "dev.myair.searchConversations"
         private const val TOOLBAR_CARD = "toolbar"
         private const val SEARCH_CARD = "search"
+        private const val CLASSIC_CARD = "classic"
+        private const val INBOX_CARD = "inbox"
         private const val LOADING = "Loading sessions..."
         /** A tree row at the label font, taller than the platform's for the design's spacing. */
     }

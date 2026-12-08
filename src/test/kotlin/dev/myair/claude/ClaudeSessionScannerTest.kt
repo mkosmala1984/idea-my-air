@@ -732,4 +732,94 @@ class ClaudeSessionScannerTest {
         file.writeText(user("\"short\"") + "\n")
         assertEquals("short", scanner.scan().single().title)
     }
+
+    private fun assistantUsage(
+        msgId: String?,
+        model: String = "claude-opus-4-6",
+        input: Long = 0L,
+        cacheCreate: Long = 0L,
+        cacheRead: Long = 0L,
+        output: Long = 0L,
+        cache1h: Long? = null,
+        sidechain: Boolean = false,
+        apiError: Boolean = false,
+        at: String = "2026-10-24T10:01:00Z",
+    ): String {
+        val idPart = msgId?.let { """"id":"$it",""" }.orEmpty()
+        val cacheBreakdown = cache1h?.let {
+            ""","cache_creation":{"ephemeral_5m_input_tokens":${(cacheCreate - it).coerceAtLeast(0L)},"ephemeral_1h_input_tokens":$it}"""
+        }.orEmpty()
+        val errPart = if (apiError) """"isApiErrorMessage":true,""" else ""
+        return """{"parentUuid":"p","isSidechain":$sidechain,$errPart"type":"assistant","message":{${idPart}"model":"$model","role":"assistant","content":[],"usage":{"input_tokens":$input,"cache_creation_input_tokens":$cacheCreate,"cache_read_input_tokens":$cacheRead,"output_tokens":$output$cacheBreakdown}},$cwdLine,"sessionId":"s1","timestamp":"$at"}"""
+    }
+
+    @Test
+    fun `usage aggregates main-conversation tokens, deduplicates streaming chunks by message id across incremental scans, and tracks compactions`() {
+        val file = write(
+            "s1",
+            user("\"prompt\""),
+            // Streaming chunk 1 of msg_1
+            assistantUsage("msg_1", input = 1000, cacheCreate = 4000, cacheRead = 5000, output = 10, cache1h = 1000),
+            // Sidechain, synthetic, and API error replies must not count
+            assistantUsage("msg_sub", input = 9999, output = 999, sidechain = true),
+            assistantUsage("msg_syn", model = "<synthetic>", input = 9999, output = 999),
+            assistantUsage("msg_err", input = 9999, output = 999, apiError = true),
+        )
+        val first = ClaudeSessionScanner.read(file, ClaudeSessionScanner.Transcript.EMPTY)
+        val u1 = first.toSession(file)!!.usage!!
+        assertEquals(1, u1.apiCalls)
+        assertEquals(1000L, u1.inputTokens)
+        assertEquals(3000L, u1.cacheCreation5mTokens)
+        assertEquals(1000L, u1.cacheCreation1hTokens)
+        assertEquals(5000L, u1.cacheReadTokens)
+        assertEquals(10L, u1.outputTokens)
+        assertEquals(10_000L, u1.contextTokens)
+
+        // Streaming chunk 2 of msg_1 arrives in a later incremental scan: last-write-wins without double-counting.
+        file.appendText(
+            assistantUsage("msg_1", input = 1000, cacheCreate = 4000, cacheRead = 5000, output = 250, cache1h = 1000) + "\n" +
+                assistantUsage("msg_2", input = 500, cacheCreate = 1500, cacheRead = 10_000, output = 300) + "\n",
+        )
+        val second = ClaudeSessionScanner.read(file, first)
+        val u2 = second.toSession(file)!!.usage!!
+        assertEquals(2, u2.apiCalls)
+        assertEquals(1500L, u2.inputTokens)
+        assertEquals(4500L, u2.cacheCreation5mTokens)
+        assertEquals(1000L, u2.cacheCreation1hTokens)
+        assertEquals(15_000L, u2.cacheReadTokens)
+        assertEquals(550L, u2.outputTokens)
+        assertEquals(12_000L, u2.contextTokens)
+
+        // Compaction boundary sets compactedSinceLastReply and records preTokens until next assistant reply.
+        file.appendText("""{"type":"system","subtype":"compact_boundary","isSidechain":false,"compactMetadata":{"trigger":"auto","preTokens":180000},$cwdLine,"timestamp":"2026-10-24T10:05:00Z"}""" + "\n")
+        val compacted = ClaudeSessionScanner.read(file, second)
+        val u3 = compacted.toSession(file)!!.usage!!
+        assertEquals(1, u3.compactions)
+        assertEquals(180_000L, u3.lastCompactionPreTokens)
+        assertTrue(u3.compactedSinceLastReply)
+
+        // Next assistant reply clears compactedSinceLastReply and updates contextTokens to the post-compaction size.
+        file.appendText(assistantUsage("msg_3", input = 200, cacheCreate = 800, cacheRead = 20_000, output = 100) + "\n")
+        val afterCompact = ClaudeSessionScanner.read(file, compacted)
+        val u4 = afterCompact.toSession(file)!!.usage!!
+        assertFalse(u4.compactedSinceLastReply)
+        assertEquals(21_000L, u4.contextTokens)
+        assertEquals(3, u4.apiCalls)
+
+        // Survives scan-cache round trip.
+        val saved = ClaudeSessionScanner.Saved(dir.resolve("cache/usage-cache.json"), "b1")
+        saved.write(mapOf(file to afterCompact))
+        assertEquals(mapOf(file to afterCompact), saved.load())
+    }
+
+    @Test
+    fun `mcpToolCounts tracks tool counts per active MCP server`() {
+        val file = write(
+            "s1",
+            user("\"prompt\""),
+            toolsDelta(listOf("mcp__idea__a", "mcp__idea__b", "mcp__figma__shot", "mcp__slack__authenticate")),
+        )
+        val session = ClaudeSessionScanner(dir).scan().single()
+        assertEquals(mapOf("figma" to 1, "idea" to 2), session.mcpToolCounts)
+    }
 }

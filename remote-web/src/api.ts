@@ -1,10 +1,14 @@
 import type {
   ProjectBranchesResponse,
   RemoteActionResponse,
+  RemoteGitDiffResponse,
+  RemoteGitStatusResponse,
+  RemotePlanResponse,
   RemoteState,
   ScreenSnapshotResponse,
   StartSessionPayload,
   TranscriptFeedResponse,
+  UploadImageResponse,
 } from "./types";
 
 export class ApiError extends Error {
@@ -95,6 +99,14 @@ export async function settleSession(sessionId: string): Promise<RemoteActionResp
   return request<RemoteActionResponse>(`/api/remote/sessions/${id}/settle`, { method: "POST" });
 }
 
+export async function setSessionPinned(sessionId: string, pinned: boolean): Promise<RemoteActionResponse> {
+  const id = encodeURIComponent(sessionId);
+  return request<RemoteActionResponse>(`/api/remote/sessions/${id}/pin`, {
+    method: "POST",
+    body: JSON.stringify({ pinned }),
+  });
+}
+
 export async function startNewSession(payload: StartSessionPayload): Promise<RemoteActionResponse> {
   return request<RemoteActionResponse>("/api/remote/sessions/start", {
     method: "POST",
@@ -104,6 +116,67 @@ export async function startNewSession(payload: StartSessionPayload): Promise<Rem
 
 export async function fetchBranches(projectDir: string): Promise<ProjectBranchesResponse> {
   return request<ProjectBranchesResponse>(`/api/remote/projects/branches?dir=${encodeURIComponent(projectDir)}`);
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      resolve(result);
+    };
+    reader.onerror = () => reject(new Error("Failed to read image file"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function uploadImage(file: File): Promise<UploadImageResponse> {
+  const dataBase64 = await readFileAsBase64(file);
+  const mimeType = file.type || "image/png";
+  return request<UploadImageResponse>("/api/remote/images", {
+    method: "POST",
+    body: JSON.stringify({
+      filename: file.name || null,
+      mimeType,
+      dataBase64,
+    }),
+  });
+}
+
+export async function fetchGitStatus(sessionId: string): Promise<RemoteGitStatusResponse> {
+  const id = encodeURIComponent(sessionId);
+  return request<RemoteGitStatusResponse>(`/api/remote/sessions/${id}/git`);
+}
+
+export async function fetchGitDiff(
+  sessionId: string,
+  relativePath: string,
+  scope: "branch" | "uncommitted" = "branch",
+): Promise<RemoteGitDiffResponse> {
+  const id = encodeURIComponent(sessionId);
+  return request<RemoteGitDiffResponse>(
+    `/api/remote/sessions/${id}/git/diff?path=${encodeURIComponent(relativePath)}&scope=${scope}`,
+  );
+}
+
+export async function fetchFolderPlan(folderId: string): Promise<RemotePlanResponse> {
+  const id = encodeURIComponent(folderId);
+  return request<RemotePlanResponse>(`/api/remote/folders/${id}/plan`);
+}
+
+export async function answerPlanQuestions(
+  folderId: string,
+  answers: Record<string, string>,
+  sessionId?: string | null,
+): Promise<RemoteActionResponse> {
+  const id = encodeURIComponent(folderId);
+  return request<RemoteActionResponse>(`/api/remote/folders/${id}/plan/answers`, {
+    method: "POST",
+    body: JSON.stringify({
+      answers,
+      ...(sessionId ? { sessionId } : {}),
+    }),
+  });
 }
 
 export function connectEvents(onUpdate: () => void, onStatus: (connected: boolean) => void): () => void {

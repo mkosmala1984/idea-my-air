@@ -37,4 +37,29 @@ class SessionHeaderTest {
         assertEquals("work", headerText(session(null).copy(profile = "work"), null).profile)
         assertNull(headerText(session(null), null).profile)
     }
+
+    @Test
+    fun `header meter formats fill percentage, warning levels and compacted state`() {
+        assertNull(headerMeter(session(null)))
+
+        val normal = session(null).copy(
+            model = "claude-opus-4-6",
+            usage = dev.myair.claude.SessionUsage(inputTokens = 10_000, cacheReadTokens = 80_000, outputTokens = 2_000, apiCalls = 3, contextTokens = 90_000),
+        )
+        val normalMeter = headerMeter(normal)!!
+        assertEquals("90k/450k (20%)", normalMeter.text)
+        assertEquals(dev.myair.claude.ContextLevel.NORMAL, normalMeter.level)
+        assert("Cache hit: 89%" in normalMeter.tooltip)
+
+        val critical = normal.copy(usage = normal.usage!!.copy(contextTokens = 380_000))
+        val critMeter = headerMeter(critical)!!
+        assertEquals("⚠ 380k/450k (84%)", critMeter.text)
+        assertEquals(dev.myair.claude.ContextLevel.CRITICAL, critMeter.level)
+        assert("Distill &amp; Continue" in critMeter.tooltip)
+
+        val compacted = normal.copy(usage = normal.usage.copy(compactions = 1, lastCompactionPreTokens = 390_000, compactedSinceLastReply = true))
+        val compactMeter = headerMeter(compacted)!!
+        assertEquals("Compacted · 450k", compactMeter.text)
+        assertEquals(dev.myair.claude.ContextLevel.NORMAL, compactMeter.level)
+    }
 }

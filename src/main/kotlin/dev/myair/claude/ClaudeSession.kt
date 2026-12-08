@@ -34,6 +34,10 @@ data class ClaudeSession(
     val profile: String = DEFAULT_PROFILE,
     /** The canvas frames the main conversation added with `my_air_canvas_show`, in call order: how a frame learns its author. */
     val shownFrames: List<ShownFrame> = emptyList(),
+    /** Main-conversation token usage and context-window state scanned from the transcript; null before any reply/compaction. */
+    val usage: SessionUsage? = null,
+    /** Number of active MCP tools per server (matching [mcpServers]); empty when none are offered. */
+    val mcpToolCounts: Map<String, Int> = emptyMap(),
 ) {
     /**
      * Case-insensitive substring match on the title, the cwd, [startBranch] or [branch], the branch checked out where it
@@ -58,10 +62,15 @@ fun queryWords(query: String): List<String> = query.split(' ').filter { it.isNot
 private val AUTH_TOOLS = setOf("authenticate", "complete_authentication")
 
 /** The servers of MCP [tools] (`mcp__<server>__<tool>`), sorted, but those offering only [AUTH_TOOLS]. */
-fun mcpServers(tools: Collection<String>): List<String> = tools
+fun mcpServers(tools: Collection<String>): List<String> = mcpToolCounts(tools).keys.toList()
+
+/** Sorted map of MCP server name to tool count from [tools] (`mcp__<server>__<tool>`), excluding auth-only servers. */
+fun mcpToolCounts(tools: Collection<String>): Map<String, Int> = tools
     .map { name -> name.split("__", limit = 3).also { check(it.size == 3 && it[0] == "mcp") { "not an MCP tool: $name" } } }
     .groupBy({ it[1] }, { it[2] })
-    .filterValues { !AUTH_TOOLS.containsAll(it) }.keys.sorted()
+    .filterValues { !AUTH_TOOLS.containsAll(it) }
+    .entries.sortedBy { it.key }
+    .associate { it.key to it.value.size }
 
 /** Frame [frame] of the canvas folder [folder] (an id), as the result of a `my_air_canvas_show` call names it. */
 data class ShownFrame(val folder: String, val frame: String)

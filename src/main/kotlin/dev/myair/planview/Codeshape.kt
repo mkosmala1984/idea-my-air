@@ -9,6 +9,7 @@ import java.nio.file.Path
 
 /** Semantic colours and editor font family [codeshapeHtml] paints with; colours are `#rrggbb`. */
 data class CodeshapeColors(
+    val text: String = "#24292f",
     val guide: String,
     val heading: String,
     val conjunction: String,
@@ -20,29 +21,31 @@ data class CodeshapeColors(
     val codeBg: String,
     val codeFg: String,
     val jiraFg: String = "#1d4ed8",
-    val jiraBg: String = "#dbeafe",
+    val jiraBg: String = "#eff6ff",
     val branchFg: String = "#047857",
-    val branchBg: String = "#d1fae5",
+    val branchBg: String = "#ecfdf5",
     val fontFamily: String = "JetBrains Mono",
 ) {
     companion object {
-        private val GUIDE = JBColor(0xD0D4DC, 0x3A3D44)
-        private val HEADING = JBColor(0x7C3AED, 0xA78BFA)
+        private val TEXT = JBColor(0x24292F, 0xD4D8E0)
+        private val GUIDE = JBColor(0xD8DCE4, 0x353840)
+        private val HEADING = JBColor(0x6D28D9, 0xA78BFA)
         private val CONJUNCTION = JBColor(0x7C3AED, 0xA78BFA)
         private val NEGATION = JBColor(0xBE185D, 0xF472B6)
         private val UNCERTAINTY = JBColor(0xB45309, 0xFBBF24)
-        private val NUMBER = JBColor(0xC2410C, 0xFB923C)
+        private val NUMBER = JBColor(0xB45309, 0xFB923C)
         private val QUOTE = JBColor(0x15803D, 0x4ADE80)
         private val COMMENT = JBColor(0x6B7280, 0x7A7E85)
-        private val CODE_BG = JBColor(0xE6E8EC, 0x2F3238)
-        private val CODE_FG = JBColor(0x0F766E, 0x5EEAD4)
+        private val CODE_BG = JBColor(0xF1F3F6, 0x2B2E34)
+        private val CODE_FG = JBColor(0x0969DA, 0x79C0FF)
         private val JIRA_FG = JBColor(0x1D4ED8, 0x60A5FA)
-        private val JIRA_BG = JBColor(0xDBEAFE, 0x1E3A5F)
+        private val JIRA_BG = JBColor(0xEFF6FF, 0x1B314E)
         private val BRANCH_FG = JBColor(0x047857, 0x34D399)
-        private val BRANCH_BG = JBColor(0xD1FAE5, 0x133A2E)
+        private val BRANCH_BG = JBColor(0xECFDF5, 0x133329)
 
         /** Read from the current theme, so a panel built after a theme change takes the new one. */
         fun current() = CodeshapeColors(
+            text = hex(TEXT),
             guide = hex(GUIDE),
             heading = hex(HEADING),
             conjunction = hex(CONJUNCTION),
@@ -117,20 +120,20 @@ fun codeshapeHtml(markdown: String, colors: CodeshapeColors, context: CodeshapeC
     if (blocks.isEmpty()) return ""
     val out = StringBuilder()
     val family = escapeHtml(colors.fontFamily.replace("'", ""))
-    out.append("<div style=\"font-family:'$family',monospace;font-size:100%\">")
+    out.append("<div style=\"font-family:'$family',monospace;font-size:100%;color:${colors.text}\">")
     for (block in blocks) {
         when (block) {
-            CodeshapeBlock.Blank -> out.append("<div style=\"height:6px\"></div>")
+            CodeshapeBlock.Blank -> out.append("<div style=\"height:10px\"></div>")
             is CodeshapeBlock.Heading -> {
                 val hashes = "#".repeat(block.level)
                 val size = HEADING_PCT[block.level] ?: 100
-                out.append("<div style=\"font-size:${size}%;font-weight:bold;margin-top:4px;margin-bottom:2px\">")
+                out.append("<div style=\"font-size:${size}%;font-weight:bold;margin-top:6px;margin-bottom:3px\">")
                 out.append("<span style=\"color:${colors.heading}\">$hashes</span> ")
                 out.append(highlightInline(block.text, colors, context))
                 out.append("</div>")
             }
             is CodeshapeBlock.CodeBlock -> {
-                out.append("<pre style=\"background-color:${colors.codeBg};padding:6px 8px;margin-top:4px;margin-bottom:4px\">")
+                out.append("<pre style=\"background-color:${colors.codeBg};padding:8px 10px;margin-top:6px;margin-bottom:6px\">")
                 out.append(escapeHtml(block.code))
                 out.append("</pre>")
             }
@@ -151,12 +154,12 @@ fun codeshapeHtml(markdown: String, colors: CodeshapeColors, context: CodeshapeC
 private fun appendIndentedLine(out: StringBuilder, indent: Int, htmlContent: String, guideColor: String) {
     val depth = indent.coerceAtMost(MAX_INDENT)
     if (depth == 0) {
-        out.append("<div style=\"margin:0;padding:1px 0\">").append(htmlContent).append("</div>")
+        out.append("<div style=\"margin:0;padding:2px 0\">").append(htmlContent).append("</div>")
         return
     }
     repeat(depth) { level ->
-        val marginLeft = if (level == 0) 4 else 2
-        out.append("<div style=\"margin:0 0 0 ${marginLeft}px;padding:1px 0 1px 10px;border-left:1px solid $guideColor\">")
+        val marginLeft = if (level == 0) 6 else 4
+        out.append("<div style=\"margin:0 0 0 ${marginLeft}px;padding:2px 0 2px 12px;border-left:1px solid $guideColor\">")
     }
     out.append(htmlContent)
     repeat(depth) { out.append("</div>") }
@@ -464,14 +467,14 @@ internal fun highlightInline(text: String, colors: CodeshapeColors, context: Cod
     while (i < text.length) {
         val ch = text[i]
 
-        // 1. Inline code: `...`
+        // 1. Inline code: `...` — clean tinted text without heavy background boxes
         if (ch == '`') {
             val end = text.indexOf('`', i + 1)
             if (end != -1) {
                 val code = text.substring(i + 1, end)
-                out.append("<code style=\"background-color:${colors.codeBg};color:${colors.codeFg};padding:0 2px\">")
+                out.append("<span style=\"color:${colors.codeFg}\">")
                 out.append(escapeHtml(code))
-                out.append("</code>")
+                out.append("</span>")
                 i = end + 1
                 continue
             }
@@ -589,9 +592,9 @@ private fun highlightComment(text: String, colors: CodeshapeColors, context: Cod
             val end = text.indexOf('`', i + 1)
             if (end != -1) {
                 val code = text.substring(i + 1, end)
-                out.append("<code style=\"background-color:${colors.codeBg};color:${colors.codeFg};font-style:normal;padding:0 2px\">")
+                out.append("<span style=\"color:${colors.codeFg};font-style:normal\">")
                 out.append(escapeHtml(code))
-                out.append("</code>")
+                out.append("</span>")
                 i = end + 1
                 continue
             }
@@ -750,9 +753,9 @@ private val ABBREVIATIONS = setOf(
 
 private val CONJUNCTIONS = setOf(
     // English
-    "and", "or", "but", "so", "because", "although", "though", "while", "whereas", "unless", "if", "then", "else", "otherwise", "yet",
-    // Polish
-    "i", "oraz", "lub", "albo", "ale", "lecz", "więc", "zatem", "bo", "ponieważ", "żeby", "aby", "chociaż", "choć", "natomiast", "jednak", "jeśli", "jeżeli", "gdy",
+    "and", "or", "but", "so", "because", "although", "though", "while", "whereas", "unless", "otherwise", "yet",
+    // Polish (omit single-letter "i" to avoid visual clutter on every Polish sentence)
+    "oraz", "lub", "albo", "ale", "lecz", "więc", "zatem", "bo", "ponieważ", "żeby", "aby", "chociaż", "choć", "natomiast", "jednak", "jeśli", "jeżeli",
 )
 
 private val CLAUSE_BREAK_CONJUNCTIONS = setOf(

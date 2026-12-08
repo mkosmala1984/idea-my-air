@@ -2,14 +2,18 @@ package dev.myair.remote
 
 import dev.myair.http.API_TOKEN_HEADER
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -18,6 +22,8 @@ class RemoteServerTest {
         val replies = CopyOnWriteArrayList<Pair<String, String>>()
         val keys = CopyOnWriteArrayList<Pair<String, String>>()
         val opened = CopyOnWriteArrayList<String>()
+        val pinned = CopyOnWriteArrayList<Pair<String, Boolean>>()
+        val planAnswers = CopyOnWriteArrayList<Pair<String, AnswerPlanQuestionsRequest>>()
 
         override fun state() = RemoteStateResponse(
             generatedAtEpochMs = 1000L,
@@ -76,8 +82,34 @@ class RemoteServerTest {
 
         override fun markSeen(sessionId: String) = RemoteActionResponse(true, sessionId)
         override fun settle(sessionId: String) = RemoteActionResponse(true, sessionId)
+        override fun setPinned(sessionId: String, pinned: Boolean): RemoteActionResponse {
+            this.pinned.add(sessionId to pinned)
+            return RemoteActionResponse(true, sessionId)
+        }
         override fun startSession(request: StartRemoteSessionRequest) = RemoteActionResponse(true, "new-id", "Started")
         override fun branches(projectDir: String) = ProjectBranchesResponse(projectDir, "main", listOf("main", "dev"))
+        override fun uploadImage(request: UploadImageRequest) = UploadImageResponse(true, "E:/img.png", "@E:/img.png")
+        override fun gitStatus(sessionId: String) = RemoteGitStatusResponse(
+            available = true,
+            branch = "main",
+            base = "main",
+            files = listOf(RemoteGitFileDto("src/App.kt", "MODIFIED", 3, 1, "UNCOMMITTED")),
+            uncommittedCount = 1,
+            added = 3,
+            removed = 1,
+        )
+        override fun gitDiff(sessionId: String, relativePath: String, scope: String) =
+            RemoteGitDiffResponse(relativePath, "+added line\n-removed line", truncated = false)
+        override fun folderPlan(folderId: String) = RemotePlanResponse(
+            folderId = folderId,
+            folderName = "Remote",
+            questions = listOf(RemotePlanQuestionDto("Q1", "2026-12-03", "Use Tailscale?", false, listOf("Yes", "No"))),
+            managerSessionId = "s-1",
+        )
+        override fun answerPlanQuestions(folderId: String, request: AnswerPlanQuestionsRequest): RemoteActionResponse {
+            planAnswers.add(folderId to request)
+            return RemoteActionResponse(true, request.sessionId ?: "s-1", "Sent")
+        }
     }
 
     @Test
@@ -147,6 +179,67 @@ class RemoteServerTest {
             assertEquals(200, keysRes.statusCode())
             assertEquals(listOf("s-1" to "\r"), backend.keys)
 
+            // Image upload, git status/diff, and folder plan/answers
+            val imgRes = client.send(
+                HttpRequest.newBuilder(URI("$base/api/remote/images"))
+                    .header("Cookie", cookiePair)
+                    .POST(HttpRequest.BodyPublishers.ofString("""{"mimeType":"image/png","dataBase64":"AQID"}"""))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            assertEquals(200, imgRes.statusCode())
+            assertTrue("@E:/img.png" in imgRes.body())
+
+            val gitRes = client.send(
+                HttpRequest.newBuilder(URI("$base/api/remote/sessions/s-1/git")).header("Cookie", cookiePair).GET().build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            assertEquals(200, gitRes.statusCode())
+            assertTrue("src/App.kt" in gitRes.body())
+
+            val diffRes = client.send(
+                HttpRequest.newBuilder(URI("$base/api/remote/sessions/s-1/git/diff?path=src/App.kt&scope=branch"))
+                    .header("Cookie", cookiePair).GET().build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            assertEquals(200, diffRes.statusCode())
+            assertTrue("+added line" in diffRes.body())
+
+            val badDiffRes = client.send(
+                HttpRequest.newBuilder(URI("$base/api/remote/sessions/s-1/git/diff?path=../secret"))
+                    .header("Cookie", cookiePair).GET().build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            assertEquals(400, badDiffRes.statusCode())
+
+            val planRes = client.send(
+                HttpRequest.newBuilder(URI("$base/api/remote/folders/f-1/plan")).header("Cookie", cookiePair).GET().build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            assertEquals(200, planRes.statusCode())
+            assertTrue("Use Tailscale?" in planRes.body())
+
+            val ansRes = client.send(
+                HttpRequest.newBuilder(URI("$base/api/remote/folders/f-1/plan/answers"))
+                    .header("Cookie", cookiePair)
+                    .POST(HttpRequest.BodyPublishers.ofString("""{"answers":{"Q1":"Yes"}}"""))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            assertEquals(200, ansRes.statusCode())
+            assertEquals(1, backend.planAnswers.size)
+            assertEquals("Yes", backend.planAnswers[0].second.answers["Q1"])
+
+            val pinRes = client.send(
+                HttpRequest.newBuilder(URI("$base/api/remote/sessions/s-1/pin"))
+                    .header("Cookie", cookiePair)
+                    .POST(HttpRequest.BodyPublishers.ofString("""{"pinned":true}"""))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            assertEquals(200, pinRes.statusCode())
+            assertEquals(listOf("s-1" to true), backend.pinned)
+
             // SSE stream receives connected + broadcasted state event
             val sseRes = client.send(
                 HttpRequest.newBuilder(URI("$base/api/remote/events")).header("Cookie", cookiePair).GET().build(),
@@ -163,5 +256,19 @@ class RemoteServerTest {
                 assertEquals("""data: {"version":2}""", reader.readLine())
             }
         }
+    }
+
+    @Test
+    fun `loadWithDiskOverride serves from override dir when index exists and falls back otherwise`(@TempDir tempDir: Path) {
+        val bundled = mapOf("index.html" to "bundled-index".toByteArray(), "app.js" to "bundled-js".toByteArray())
+
+        // Without index.html on disk -> falls back to bundled
+        assertEquals("bundled-index", RemoteServer.loadWithDiskOverride(tempDir, "index.html", bundled::get)?.decodeToString())
+
+        // With index.html on disk -> serves live disk files and does not mix in stale bundled assets
+        Files.writeString(tempDir.resolve("index.html"), "live-index")
+        assertEquals("live-index", RemoteServer.loadWithDiskOverride(tempDir, "index.html", bundled::get)?.decodeToString())
+        assertNull(RemoteServer.loadWithDiskOverride(tempDir, "app.js", bundled::get))
+        assertNull(RemoteServer.loadWithDiskOverride(tempDir, "../secret.txt", bundled::get))
     }
 }
