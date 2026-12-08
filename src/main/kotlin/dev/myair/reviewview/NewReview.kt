@@ -19,6 +19,7 @@ import dev.myair.actions.declineProjectMcpServers
 import dev.myair.actions.dirName
 import dev.myair.actions.parseBranches
 import dev.myair.actions.popupPoint
+import dev.myair.bots.BotService
 import dev.myair.canvas.CanvasService
 import dev.myair.folders.ChangeSource
 import dev.myair.folders.SessionFolders
@@ -42,11 +43,11 @@ data class ReviewPlace(val parent: String?, val plan: String?)
  * [canvases] it is or lies in, as a review lies in neither; then beside the plan folder that place is or lies in, linked
  * to it, since a plan folder holds no review.
  */
-fun reviewParent(structure: SessionFolders, reviews: Set<String>, place: String?, canvases: Set<String> = emptySet()): ReviewPlace {
+fun reviewParent(structure: SessionFolders, reviews: Set<String>, place: String?, canvases: Set<String> = emptySet(), bots: Set<String> = emptySet()): ReviewPlace {
     if (place == null) return ReviewPlace(null, null)
     require(structure.find(place) != null) { "folder $place is gone" }
     fun parentOf(id: String) = structure.ancestry(id).dropLast(1).lastOrNull()?.id
-    val holder = structure.ancestry(place).firstOrNull { it.id in reviews || it.id in canvases }
+    val holder = structure.ancestry(place).firstOrNull { it.id in reviews || it.id in canvases || it.id in bots }
     val outside = if (holder == null) place else parentOf(holder.id)
     val plan = outside?.let(structure::planFolderAt) ?: return ReviewPlace(outside, null)
     return ReviewPlace(parentOf(plan.id), plan.id)
@@ -109,12 +110,13 @@ fun startReview(project: Project, branch: String, dirHint: Path, place: String?,
         val service = ClaudeSessionsService.getInstance()
         val reviews = ReviewService.getInstance().reviews.keys
         val canvases = CanvasService.getInstance().canvases.keys
-        val target = reviewParent(service.folders, reviews, place, canvases)
+        val bots = BotService.getInstance().bots.keys
+        val target = reviewParent(service.folders, reviews, place, canvases, bots)
         val id = UUID.randomUUID().toString()
         val manager = PlanManager(UUID.randomUUID().toString(), dir, main, profile.name)
         ReviewService.getInstance().create(id, BranchReview(branch, base, dir, pr, target.plan, manager, null, emptyList(), emptyList(), emptyList(), emptyList(), emptyMap()))
         service.updateFolders(ChangeSource.UI) { structure ->
-            check(reviewParent(structure, reviews, place, canvases) == target) { "the place of the review of $branch changed meanwhile" }
+            check(reviewParent(structure, reviews, place, canvases, bots) == target) { "the place of the review of $branch changed meanwhile" }
             structure.createFolder(target.parent, id, reviewFolderName(structure, target.parent, branch)).assign(manager.session, id)
         }
         ReviewOpener.open(project, id)

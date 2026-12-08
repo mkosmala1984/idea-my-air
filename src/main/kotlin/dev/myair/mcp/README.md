@@ -30,6 +30,14 @@ The My Air tools offered to agents through the IDE's MCP server. They cover find
   - `my_air_canvas_get(folder, frame)`
   - `my_air_canvas_apply(folder, changes, full)`
   - `my_air_canvas_language(components?)`
+- `BotMcpToolset.kt`, `class BotMcpToolset : McpToolset`, each tool naming the bot folder by its id, else its path (`withBot`):
+  - `my_air_bot_get(folder)`
+  - `my_air_bot_soul_update(folder, content)`
+  - `my_air_bot_memory_update(folder, mode, content)`
+  - `my_air_bot_triggers_apply(folder, changes, full)`
+  - `my_air_bot_run_now(folder, trigger, prompt)`
+  - `my_air_bot_spawn_worker(folder, prompt, worktree, base, branch, model, effort)`
+- `BotJson.kt`: `botGetJson(...)`, `botApplyJson(...)`, `botFileUpdatedJson(...)`.
 - `CanvasJson.kt`: `resolveCanvasFolder(structure, canvases, folder)`, `data class CanvasCheck(...)`, `data class CanvasSnapshot(file, note)`, `canvasShowJson(...)`, `canvasGetJson(...)`, `canvasApplyJson(...)`.
 - `SessionSearch.kt`:
   - `data class SessionPage(total, offset, sessions, snippets)`

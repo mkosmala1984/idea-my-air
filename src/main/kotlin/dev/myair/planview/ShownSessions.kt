@@ -4,6 +4,8 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.vfs.VirtualFile
 import dev.myair.editor.ClaudeSessionVirtualFile
 import dev.myair.folders.SessionFolders
+import dev.myair.botview.BotTabs
+import dev.myair.botview.BotVirtualFile
 import dev.myair.canvasview.CanvasTabs
 import dev.myair.canvasview.CanvasVirtualFile
 import dev.myair.reviewview.ReviewTabs
@@ -28,6 +30,7 @@ fun sessionFileOf(file: VirtualFile?): ClaudeSessionVirtualFile? = when (file) {
     is PlanVirtualFile -> PlanFiles.getInstance().manager(file.folderId)?.takeIf { hasPlan(ClaudeSessionsService.getInstance().folders, file.folderId) }
     is ReviewVirtualFile -> ReviewTabs.getInstance().tabs.manager(file.folderId)?.takeIf { ClaudeSessionsService.getInstance().folders.find(file.folderId) != null }
     is CanvasVirtualFile -> CanvasTabs.getInstance().tabs.manager(file.folderId)?.takeIf { ClaudeSessionsService.getInstance().folders.find(file.folderId) != null }
+    is BotVirtualFile -> BotTabs.getInstance().tabs.manager(file.folderId)?.takeIf { ClaudeSessionsService.getInstance().folders.find(file.folderId) != null }
     else -> null
 }
 
@@ -36,4 +39,4 @@ fun shownSessionFiles(editors: FileEditorManager): List<ClaudeSessionVirtualFile
 
 /** The tab that shows [file]: its plan's, review's or canvas's tab for a manager, which is never opened itself, else the file. */
 fun tabFileOf(file: ClaudeSessionVirtualFile): VirtualFile =
-    PlanFiles.getInstance().planOf(file) ?: ReviewTabs.getInstance().reviewOf(file) ?: CanvasTabs.getInstance().canvasOf(file) ?: file
+    PlanFiles.getInstance().planOf(file) ?: ReviewTabs.getInstance().reviewOf(file) ?: CanvasTabs.getInstance().canvasOf(file) ?: BotTabs.getInstance().botOf(file) ?: file

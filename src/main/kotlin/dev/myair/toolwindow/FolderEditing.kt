@@ -23,6 +23,7 @@ import dev.myair.editor.confirmed
 import dev.myair.planview.PlanFiles
 import dev.myair.review.ReviewService
 import dev.myair.folders.inReviewOrCanvas
+import dev.myair.bots.BotService
 import dev.myair.canvas.CanvasService
 import dev.myair.reviewview.ReviewTabs
 import dev.myair.canvasview.CanvasTabs
@@ -76,7 +77,7 @@ class FolderEditing(private val project: Project, private val tree: JTree, priva
     fun canNewPlan() = tree.selectionPath?.let(::targetFolder)?.let { service.folders.planFolderAt(it) == null && !inReviewOrCanvas(it) } ?: true
 
     private fun inReviewOrCanvas(id: String) =
-        inReviewOrCanvas(service.folders, ReviewService.getInstance().reviews.keys, CanvasService.getInstance().canvases.keys, id)
+        inReviewOrCanvas(service.folders, ReviewService.getInstance().reviews.keys, CanvasService.getInstance().canvases.keys, id, BotService.getInstance().bots.keys)
 
     /** Renames the selected folder, milestone or task. */
     fun rename() {

@@ -39,6 +39,7 @@ object FolderChanges {
     fun apply(
         structure: SessionFolders, changes: String, scanned: Set<String>, projects: Set<String>,
         reviews: Set<String> = emptySet(), canvases: Set<String> = emptySet(), newId: () -> String = { UUID.randomUUID().toString() },
+        bots: Set<String> = emptySet(),
     ): Applied {
         val list = try {
             JsonParser.parseString(changes)
@@ -50,6 +51,7 @@ object FolderChanges {
         val after = list.asJsonArray.withIndex().fold(structure) { folders, (i, change) ->
             try {
                 applyOne(folders, change, scanned, projects, newId) { id ->
+                    require(id !in bots) { "'${folders.pathOf(id)}' is a bot folder" }
                     require(id !in reviews && id !in canvases && id !in made) { "'${folders.pathOf(id)}' is a review or canvas folder" }
                     made += id
                 }
@@ -58,7 +60,7 @@ object FolderChanges {
             }
         }
         val added = made.filterTo(mutableSetOf()) { after.find(it) != null }
-        refuseKindPlacement(structure, after, reviews, canvases, added)
+        refuseKindPlacement(structure, after, reviews, canvases, added, bots)
         return Applied(after, added)
     }
 

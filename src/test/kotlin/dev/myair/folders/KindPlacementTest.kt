@@ -49,4 +49,17 @@ class KindPlacementTest {
         assertEquals(listOf(true, true, true, false, false, false), listOf("c", "inC", "r", "p", "inP", "o").map { inReviewOrCanvas(nested, reviews, canvases, it) })
         assertEquals(false, inReviewOrCanvas(nested, emptySet(), emptySet(), "inC"))
     }
+
+    @Test
+    fun `a bot folder holds no plan, review, canvas or bot folder and lies in none`() {
+        val withBots = base.createFolder(null, "b", "Bot: a").createFolder(null, "b2", "Bot: b")
+        val bots = setOf("b", "b2")
+        assertEquals("'Bot: a/plan' would be a plan in bot folder 'Bot: a', which holds no plan", placementProblem(withBots, withBots.moveFolder("p", "b", 0), reviews, canvases, bots = bots))
+        assertEquals("review folder 'Bot: a/Review: x' would lie in bot folder 'Bot: a'", placementProblem(withBots, withBots.moveFolder("r", "b", 0), reviews, canvases, bots = bots))
+        assertEquals("canvas folder 'Bot: a/Canvas: a' would lie in bot folder 'Bot: a'", placementProblem(withBots, withBots.moveFolder("c", "b", 0), reviews, canvases, bots = bots))
+        assertEquals("bot folder 'Bot: a/Bot: b' would lie in bot folder 'Bot: a'", placementProblem(withBots, withBots.moveFolder("b2", "b", 0), reviews, canvases, bots = bots))
+        assertEquals("bot folder 'plan/Bot: a' would lie in plan folder 'plan'", placementProblem(withBots, withBots.moveFolder("b", "p", 0), reviews, canvases, bots = bots))
+        assertNull(placementProblem(withBots, withBots.moveFolder("b", "o", 0), reviews, canvases, bots = bots))
+        assertEquals(true, inReviewOrCanvas(withBots, reviews, canvases, "b", bots))
+    }
 }

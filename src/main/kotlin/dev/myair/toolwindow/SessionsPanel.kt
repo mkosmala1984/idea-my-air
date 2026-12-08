@@ -42,7 +42,11 @@ import com.intellij.openapi.application.ApplicationManager
 import dev.myair.planview.PlanOpener
 import dev.myair.actions.Git
 import dev.myair.actions.NewSessionInDirAction
+import dev.myair.bots.BotService
+import dev.myair.botview.BotOpener
+import dev.myair.botview.NewBotAction
 import dev.myair.canvas.CanvasService
+import dev.myair.editor.BOT_ICON
 import dev.myair.canvasview.CanvasOpener
 import dev.myair.canvasview.AddCanvasAction
 import dev.myair.canvasview.NewCanvasAction
@@ -380,6 +384,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
                 FolderAction("Open Plan", AllIcons.Nodes.Target, on { ed.selectedPlanFolder() != null }, { true }) { PlanOpener.open(project, ed.selectedPlanFolder()!!.id) },
                 FolderAction("Open Review", AllIcons.Actions.Preview, on { it is Folder && it.id in ReviewService.getInstance().reviews }, { true }) { ReviewOpener.open(project, ed.selectedFolder()!!.id) },
                 FolderAction("Open Canvas", CANVAS_ICON, on { it is Folder && it.id in CanvasService.getInstance().canvases }, { true }) { CanvasOpener.open(project, ed.selectedFolder()!!.id) },
+                FolderAction("Open Bot", BOT_ICON, on { it is Folder && it.id in BotService.getInstance().bots }, { true }) { BotOpener.open(project, ed.selectedFolder()!!.id) },
                 FolderAction("New Plan...", AllIcons.Nodes.Target, showFolderActions, { editable() && ed.canNewPlan() }, ed::newPlan),
                 FolderAction("Make Folder a Plan", null, on { it is Folder && ed.canAddPlan() }, editable, ed::addPlan),
                 FolderAction("Remove Plan", null, on { it is Folder && it.plan != null }, { editable() && ed.canRemovePlan() }, ed::removePlan),
@@ -406,6 +411,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
                     NewSessionInDirAction("New Claude Session in Worktree...", true, { dir().takeUnless { item() is WorktreeRow || item() is WorkspaceWorktree } }, dir, ed::selectedPlanStart) { ed.selectedFolder()?.id },
                     NewReviewAction({ target.selectionPaths?.singleOrNull()?.let { reviewStart(it, service.folders) { s -> service.heads[s.workDir]?.branch } } }) { service.foldersError == null },
                     NewCanvasAction({ target.selectionPath?.let(::targetFolder) }, showFolderActions, editable),
+                    NewBotAction({ target.selectionPath?.let(::targetFolder) }, showFolderActions, editable),
                     openInIdeaAction(openD), openInTerminalAction(openD), Separator.getInstance(),
                     pinAction(service, sessions), settleAction(service, sessions), Separator.getInstance(), DistillContinueAction(sessions), SameSettingsAction(sessions), SaveAsPresetAction(sessions), ShowChangesVsBaseAction(sessions), TurnIntoPlanAction(sessions), AddCanvasAction(sessions),
                     Separator.getInstance(), nf, rn, del, Separator.getInstance(), *plans.toTypedArray(),
@@ -552,6 +558,11 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         }
         // A folder's row has the canvas icon once its canvas.json is read, which may land after the structure.
         CanvasService.getInstance().subscribe(toolWindow.disposable) {
+            tree.repaint()
+            inboxFoldersTree.repaint()
+            inboxWorkspacesTree.repaint()
+        }
+        BotService.getInstance().subscribe(toolWindow.disposable) {
             tree.repaint()
             inboxFoldersTree.repaint()
             inboxWorkspacesTree.repaint()

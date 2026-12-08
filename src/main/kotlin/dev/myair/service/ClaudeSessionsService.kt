@@ -14,6 +14,7 @@ import com.intellij.openapi.project.ProjectManager
 import dev.myair.actions.Git
 import dev.myair.planview.PlanFiles
 import dev.myair.planview.shownSessionFiles
+import dev.myair.bots.BotService
 import dev.myair.review.ReviewService
 import dev.myair.canvas.CanvasService
 import dev.myair.folders.refuseKindPlacement
@@ -169,7 +170,10 @@ class ClaudeSessionsService : Disposable {
                 // Before the check below: a session the user looked at changes the board and nothing else.
                 val unreadChanged = updateBoard(scanned, current, pinned.settled)
                 // On every refresh, changed or not: an idle detached session changes nothing, yet its time runs out.
-                SessionTerminals.getInstance().retireIdle(current, scanned.associateBy { it.id }, Instant.now(), ScheduledRuns.getInstance().held(unread))
+                SessionTerminals.getInstance().retireIdle(
+                    current, scanned.associateBy { it.id }, Instant.now(),
+                    ScheduledRuns.getInstance().held(unread) + BotService.getInstance().held(unread),
+                )
                 val next = State(scanned, current, pinned, read, error, heads, unscanned)
                 if (loaded && !unreadChanged && next == state) return@invokeLater
                 if (failure != null && error != foldersError) thisLogger().error("Cannot read ${structure.file}", failure)
@@ -244,7 +248,8 @@ class ClaudeSessionsService : Disposable {
         check(foldersError == null) { "folders cannot change while ${structure.file} is unreadable: $foldersError" }
         val reviews = ReviewService.getInstance().onDiskIds
         val canvases = CanvasService.getInstance().onDiskIds
-        state = state.copy(folders = structure.update(source) { before -> op(before).also { refuseKindPlacement(before, it, reviews, canvases) } })
+        val bots = BotService.getInstance().onDiskIds
+        state = state.copy(folders = structure.update(source) { before -> op(before).also { refuseKindPlacement(before, it, reviews, canvases, bots = bots) } })
         changed()
     }
 
@@ -275,6 +280,7 @@ class ClaudeSessionsService : Disposable {
         // After carryOver, which a failing review write must not skip.
         if (switched.isNotEmpty()) ReviewService.getInstance().moveManagers(switched)
         if (switched.isNotEmpty()) CanvasService.getInstance().moveManagers(switched)
+        if (switched.isNotEmpty()) BotService.getInstance().moveManagers(switched)
     }
 
     override fun dispose() {

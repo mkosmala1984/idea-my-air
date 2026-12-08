@@ -284,7 +284,7 @@ class Drop(val change: (SessionFolders) -> SessionFolders, val path: TreePath, v
  * the drop shows that spot, not the pointer's, since [RecentSessions] always comes before the folders and [UnfiledSessions] after them. Nothing drops on or into [RecentSessions] or a [WorktreesGroup]. A project
  * lands the same way, as a new folder named after its directory and bound to it.
  */
-fun dropChange(structure: SessionFolders, reviews: Set<String>, dragged: List<Any>, path: TreePath, childIndex: Int, canvases: Set<String> = emptySet()): Drop? {
+fun dropChange(structure: SessionFolders, reviews: Set<String>, dragged: List<Any>, path: TreePath, childIndex: Int, canvases: Set<String> = emptySet(), bots: Set<String> = emptySet()): Drop? {
     val target = path.lastPathComponent as DefaultMutableTreeNode
     // Recent sessions and worktrees are views of the others: nothing is filed into them.
     if (path.path.any { (it as DefaultMutableTreeNode).userObject.let { item -> item == RecentSessions || item is WorktreesGroup } }) return null
@@ -309,7 +309,7 @@ fun dropChange(structure: SessionFolders, reviews: Set<String>, dragged: List<An
         is Folder -> {
             val current = structure.find(moved.id) ?: return null
             if (current.subtree().any { it.id == parentId } || structure.nameTaken(parentId, moved.name, except = moved.id) || !structure.canHold(parentId, current) ||
-                placementProblem(structure, structure.moveFolder(moved.id, parentId, 0), reviews, canvases) != null) return null
+                placementProblem(structure, structure.moveFolder(moved.id, parentId, 0), reviews, canvases, bots = bots) != null) return null
             { index -> { it.moveFolder(moved.id, parentId, index) } }
         }
         else -> {

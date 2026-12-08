@@ -27,6 +27,7 @@ fun appendedSystemPrompt(briefs: Boolean, filing: Boolean): String = listOfNotNu
         " keep status and next step current with my_air_plan_apply (delete/move only after user approval), and change manager with my_air_plan_set_manager only when asked.",
     "Review folders use my_air_review_get, my_air_review_apply (change finding states only on user's word) and my_air_review_report (called once by a reviewer run).",
     "Canvas folders (kind canvas) render OpenUI via my_air_canvas_show after reading my_air_canvas_language; use my_air_canvas_set_manager only when asked.",
+    "Bot folders (kind bot) carry SOUL.md, MEMORY.md and triggers managed via my_air_bot_get, my_air_bot_soul_update, my_air_bot_memory_update, my_air_bot_triggers_apply, my_air_bot_run_now and my_air_bot_spawn_worker.",
     if (!briefs) null else "Call the my_air_set_brief tool once you understand the user's first request, and again whenever the " +
         "goal changes or a task starts or finishes.",
     if (!filing) null else "File and title this session through my_air_set_brief without asking: give title (at most " +

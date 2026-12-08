@@ -19,6 +19,8 @@ import dev.myair.MyAirSettings
 import dev.myair.review.ReviewService
 import dev.myair.folders.inReviewOrCanvas
 import dev.myair.review.managedReviewFolder
+import dev.myair.bots.BotService
+import dev.myair.bots.managedBotFolder
 import dev.myair.canvas.CanvasService
 import dev.myair.canvas.managedCanvasFolder
 import dev.myair.service.ClaudeSessionsService
@@ -34,9 +36,10 @@ import java.util.UUID
 private fun canTurn(folders: SessionFolders, session: ClaudeSession): Boolean {
     val reviews = ReviewService.getInstance().reviews
     val canvases = CanvasService.getInstance().canvases
+    val bots = BotService.getInstance().bots
     val place = folders.placeOf(session)
-    return (place == null || folders.planFolderAt(place) == null && !inReviewOrCanvas(folders, reviews.keys, canvases.keys, place)) &&
-        managedReviewFolder(reviews, session.id) == null && managedCanvasFolder(canvases, session.id) == null
+    return (place == null || folders.planFolderAt(place) == null && !inReviewOrCanvas(folders, reviews.keys, canvases.keys, place, bots.keys)) &&
+        managedReviewFolder(reviews, session.id) == null && managedCanvasFolder(canvases, session.id) == null && managedBotFolder(bots, session.id) == null
 }
 
 const val TURN_INTO_PLAN_TOOLTIP = "A new plan in this session's folder, managed by this session"
