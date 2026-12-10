@@ -176,4 +176,28 @@ class PromptChoicesTest {
         assertEquals("work", choiceOf(review.copy(profile = "work")).profile)
         assertEquals("default", choiceOf(review).profile)
     }
+
+    @Test
+    fun `fanOut enforces separate worktrees, clears plan and existing, and resets on presets without variants`() {
+        val multi = Preset("Multi", variants = listOf(Variant("opus", "high"), Variant("sonnet", "medium")))
+        val enabled = choiceOf(multi).copy(plan = true, existing = true).withFanOut(true)
+        assertEquals(true, enabled.fanOut)
+        assertEquals(true, enabled.worktree)
+        assertEquals(false, enabled.existing)
+        assertEquals(false, enabled.plan)
+        assertEquals(true, enabled.toLast().fanOut)
+
+        val restored = restore(listOf(DEFAULT_PRESET, multi), LastChoice("Multi", null, null, worktree = false, plan = true, fanOut = true))
+        assertEquals(true, restored.fanOut)
+        assertEquals(true, restored.worktree)
+        assertEquals(false, restored.plan)
+
+        // Preset without variants ignores stored fanOut.
+        val noVariants = restore(presets, LastChoice("Review", null, null, worktree = false, fanOut = true))
+        assertEquals(false, noVariants.fanOut)
+
+        assertThrows<IllegalArgumentException> { choiceOf(DEFAULT_PRESET).withFanOut(true) }
+        assertThrows<IllegalArgumentException> { Choice(multi, "opus", "high", worktree = false, fanOut = true) }
+        assertThrows<IllegalArgumentException> { Choice(multi, "opus", "high", worktree = true, plan = true, fanOut = true) }
+    }
 }

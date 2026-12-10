@@ -11,8 +11,8 @@ look to name a new worktree branch. The start itself happens in `dev.myair.actio
 
 ## Interface
 
-- `ContinueOrigin(preset, prompt, sessionProject, cwd, folderId, planStart)` and `PromptPanel(project, started, from: Preset? = null, continueOrigin: ContinueOrigin? = null)`: the composer, opened on configuration `from` with its prompt typed in when given, or prefilled for `Distill & Continue` without clobbering the user's draft or `LAST` choices. Its public `prompt: JBTextArea` takes the focus.
-- `showPromptPopup(project, from)` and `showContinuePopup(project, origin)`: the composer in a popup; `NewSessionWithPromptAction`, a configuration with `askMore`, and `Distill & Continue` open it.
+- `ContinueOrigin(preset, prompt, sessionProject, cwd, folderId, planStart)` and `PromptPanel(project, started, from: Preset? = null, continueOrigin: ContinueOrigin? = null, initialFanOut: Boolean = false)`: the composer, opened on configuration `from` with its prompt typed in when given (or prefilled for `Distill & Continue` without clobbering the user's draft or `LAST` choices). When the selected preset defines `variants`, a `Variants` chip offers single-variant mode or multi-select fan-out (all or a subset of variants) via `actions.startVariantFanOut`, restricting workspace mode to a new worktree (or new branch prefix) and disabling Plan mode. Its public `prompt: JBTextArea` takes the focus.
+- `showPromptPopup(project, from, initialFanOut = false)` and `showContinuePopup(project, origin)`: the composer in a popup; `NewSessionWithPromptAction`, a configuration with `askMore`, `Run All Variants`, and `Distill & Continue` open it.
 - `PromptEmptyState : EditorEmptyStateComponentProvider`, registered in `plugin.xml` as `editorEmptyStateComponentProvider`.
 - `NewSessionWithPromptAction`, registered in `plugin.xml` as `dev.myair.NewSessionWithPrompt`.
 - `showNewBranchPopup(project, dir, base, chosen: (branch, prompt?) -> Unit)`: called by `actions.startInWorktree`'s branch popup.
@@ -21,8 +21,8 @@ look to name a new worktree branch. The start itself happens in `dev.myair.actio
 - `suggestInBackground(component, dir, text, done)`: runs `actions.suggestBranchName` on a pooled thread and hands the result to `done` on the EDT, in the component's modality.
 - `PromptChoices.kt` (pure, covered by tests):
   - `DEFAULT_MODEL = "opus"`, `DEFAULT_EFFORT = "medium"`, `DEFAULT_PRESET = Preset("Default")`
-  - `Choice(preset, model, effort, worktree, newBranch, project, existing, plan, profile)` with `toPreset(base, existingDir = null)`; `project` replaces the configuration's directory, null keeping it, `existingDir` replaces both; `profile` becomes the preset's, left out for `default`
-  - `choiceOf(preset)`, `LastChoice` (the same choices, each nullable, the configuration by name), `Draft(text, choice, base)`, `Choice.toLast()`
+  - `Choice(preset, model, effort, worktree, newBranch, project, existing, plan, profile, fanOut = false)` with `withFanOut(enabled)` and `toPreset(base, existingDir = null)`; `project` replaces the configuration's directory, null keeping it, `existingDir` replaces both; `profile` becomes the preset's, left out for `default`
+  - `choiceOf(preset)`, `LastChoice` (the same choices, each nullable, the configuration by name, including `fanOut`), `Draft(text, choice, base)`, `Choice.toLast()`
   - `opening(presets, last, draft)`, `restore(presets, last)`, `branchTag(...)`, `modelLabel(model)`
   - `openingMessage(preset)`, `switchedMessage(text, from, to)`, `projectChoices(own, open, recent, exists)`, `LastChoice.present(exists)`, `dirName(dir)`
 - `PastedImages.kt`: `PASTED_IMAGES` (`~/.my-air/images`), `IMAGES_KEPT` (30 days), `pruneImages(dir, cutoff)`, `pastedMentions(content, dir)`, `mention(path)`.
@@ -30,7 +30,7 @@ look to name a new worktree branch. The start itself happens in `dev.myair.actio
 
 ## Invariants
 
-- `Choice` requires `effort in EFFORTS`, `newBranch` only with `worktree`, and not both `worktree` and `existing`.
+- `Choice` requires `effort in EFFORTS`, `newBranch` only with `worktree`, not both `worktree` and `existing`, and `fanOut` only with `worktree && !existing && !plan`.
   `toPreset` requires `existingDir` exactly when `existing`. `Draft` requires a non-blank `text`.
 - `restore` keeps the last configuration while one of that name exists, else falls back to the first preset, with
   `Default` always first. Each last choice that is set overrides that configuration's own, `plan` and `profile`

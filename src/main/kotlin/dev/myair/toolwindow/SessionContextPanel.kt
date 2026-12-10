@@ -25,9 +25,12 @@ import java.time.format.DateTimeFormatter
 import javax.swing.Timer
 import dev.myair.editor.sessionIcon
 import dev.myair.editor.CONTINUE_SESSION_ICON
+import dev.myair.editor.COPY_SESSION_REF_TOOLTIP
 import dev.myair.editor.NEW_SESSION_HERE_ICON
 import dev.myair.editor.NEW_SESSION_HERE_TOOLTIP
+import dev.myair.editor.copySessionReference
 import dev.myair.editor.newSessionHere
+import dev.myair.editor.showNewSessionHereMenu
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -876,6 +879,11 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         row {
             val parts = listOfNotNull(context.model?.let(::modelName), context.effort, context.profile.takeIf { it != DEFAULT_PROFILE }).map<String, JComponent> { Chip(it) }.toMutableList()
             // The session is looked up at the click, as the tab is: the pane is not rebuilt for every change of it.
+            parts.add(InplaceButton("Copy Session Reference: $COPY_SESSION_REF_TOOLTIP", AllIcons.Actions.Copy) {
+                val id = shownId ?: return@InplaceButton
+                val target = service.sessions.firstOrNull { it.id == id }
+                copySessionReference(id, target?.title ?: context.title)
+            })
             if (context.cwdExists) {
                 parts.add(InplaceButton("Distill & Continue in a fresh session (or quick transcript pointer) in ${context.cwd}", CONTINUE_SESSION_ICON) {
                     val target = service.sessions.first { it.id == shownId }
@@ -884,7 +892,10 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                     else distillAndContinue(project, target, context.cwd, openInComposer = true)
                 })
                 parts.add(InplaceButton("New Session Here: $NEW_SESSION_HERE_TOOLTIP", NEW_SESSION_HERE_ICON) {
-                    newSessionHere(project, service.sessions.first { it.id == shownId })
+                    val target = service.sessions.first { it.id == shownId }
+                    val anchor = (it.source as? MouseEvent)?.component as? JComponent
+                    if (anchor != null) showNewSessionHereMenu(anchor) { effort -> newSessionHere(project, target, effort) }
+                    else newSessionHere(project, target)
                 })
             }
             parts.add(commentLabel(context.age))

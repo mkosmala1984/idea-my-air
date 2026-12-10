@@ -138,7 +138,28 @@ private class VariantAction(private val preset: Preset, private val variant: Var
     override fun actionPerformed(e: AnActionEvent) = start(e.project!!, preset.withVariant(variant), popupPoint(e))
 }
 
-private fun variantActions(preset: Preset): List<AnAction> = preset.variants.map { VariantAction(preset, it) }
+/** Starts all of [preset]'s variants in parallel worktrees off the same base, or opens the composer in fan-out mode when a prompt is needed. */
+private class RunAllVariantsAction(private val preset: Preset) : DumbAwareAction(
+    "Run All Variants (${preset.variants.size})" + if (preset.askMore || preset.prompt == null || preset.base == null) "..." else "",
+    "Launch all ${preset.variants.size} variants in parallel worktrees off the same base",
+    AllIcons.Actions.Execute,
+) {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabled = e.project?.basePath != null
+    }
+    override fun actionPerformed(e: AnActionEvent) {
+        val project = e.project!!
+        if (preset.askMore || preset.prompt == null) {
+            showPromptPopup(project, preset, fanOut = true)
+        } else {
+            startVariantFanOut(project, preset, preset.variants, popupPoint(e), prompt = preset.prompt)
+        }
+    }
+}
+
+private fun variantActions(preset: Preset): List<AnAction> =
+    preset.variants.map { VariantAction(preset, it) } + listOf(Separator.getInstance(), RunAllVariantsAction(preset))
 
 /** A configuration in the dropdown: its action, or with model and effort pairs a submenu of them. */
 private fun dropdownEntry(preset: Preset): AnAction = if (preset.variants.isEmpty()) PresetAction(preset)

@@ -45,6 +45,7 @@ class ClaudeSessionVirtualFile(
     val restored: Boolean = false,
     val planStart: PlanStart? = null,
     val disabledMcpServers: List<String> = emptyList(),
+    val startImmediately: Boolean = false,
 ) : LightVirtualFile(title, FileTypes.PLAIN_TEXT, ""), EditorHistoryManager.OptionallyIncluded {
     @Volatile
     var pid: Long? = null

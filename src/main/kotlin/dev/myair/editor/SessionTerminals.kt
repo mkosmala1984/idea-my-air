@@ -280,7 +280,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         if (pane == null) runtime.detachedAt = Instant.now()
         runtimes[file] = runtime
         scope.launch(Dispatchers.EDT) {
-            val session = TransferableTerminalSessionFactory.getInstance().create(project, options, null, deferSessionStartUntilUiShown = pane != null)
+            val session = TransferableTerminalSessionFactory.getInstance().create(project, options, null, deferSessionStartUntilUiShown = pane != null && !file.startImmediately)
             // Closed while starting (Close and Settle, its project closed): nobody wants this process any more.
             if (runtimes[file] !== runtime) return@launch session.close()
             runtime.session = session

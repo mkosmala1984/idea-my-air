@@ -3,18 +3,22 @@ package dev.myair.editor
 import dev.myair.store.DEFAULT_PROFILE
 import dev.myair.store.ProfileStore
 import com.intellij.icons.AllIcons
+import com.intellij.ide.DataManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
@@ -26,6 +30,7 @@ import dev.myair.toolwindow.TURN_INTO_PLAN_TOOLTIP
 import dev.myair.toolwindow.canTurnIntoPlan
 import dev.myair.toolwindow.turnIntoPlan
 import java.awt.BorderLayout
+import java.awt.datatransfer.StringSelection
 import java.beans.PropertyChangeListener
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -44,6 +49,7 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
     private val header = SessionHeader(
         listOf(
             SessionFontHeaderAction(),
+            CopySessionReferenceHeaderAction(file),
             ToggleRepliesHeaderAction(pane),
             TurnIntoPlanHeaderAction(project, file),
             DistillContinueHeaderAction(project, file),
@@ -136,17 +142,97 @@ private class NewSessionHereAction(private val project: Project, private val fil
         e.presentation.isEnabled = (session()?.workDir ?: file.cwd).isDirectory()
     }
     override fun actionPerformed(e: AnActionEvent) {
-        val session = session()
-        if (session != null) newSessionHere(project, session)
-        else ClaudeSessionOpener.startNew(project, file.project, file.cwd, folderId = ClaudeSessionsService.getInstance().folders.folderOf(file.sessionId), profile = file.profile)
+        val start: (String?) -> Unit = { effort ->
+            val session = session()
+            if (session != null) newSessionHere(project, session, effort)
+            else ClaudeSessionOpener.startNew(
+                project,
+                file.project,
+                file.cwd,
+                args = newSessionHereArgs(effort),
+                folderId = ClaudeSessionsService.getInstance().folders.folderOf(file.sessionId),
+                profile = file.profile,
+            )
+        }
+        val comp = e.inputEvent?.component as? JComponent
+        if (comp != null) showNewSessionHereMenu(comp, start)
+        else start(null)
     }
 }
 
 const val NEW_SESSION_HERE_TOOLTIP = "A new Claude session in the folder this session works in, filed where it is"
 
-/** A new session of [session]'s project in the folder it works in now (`workDir`), filed in the folder it shows in (`placeOf`). */
-fun newSessionHere(project: Project, session: ClaudeSession) =
-    ClaudeSessionOpener.startNew(project, session.project, session.workDir, folderId = ClaudeSessionsService.getInstance().folders.placeOf(session), profile = ProfileStore.getInstance().byName(session.profile))
+/** Effort levels offered when starting a new session from New Session Here. */
+val NEW_SESSION_HERE_EFFORTS = listOf("low", "medium", "high")
+
+/** `claude` flags added by [newSessionHere] for [effort] (null leaves `--effort` out). */
+fun newSessionHereArgs(effort: String?): List<String> {
+    if (effort == null) return emptyList()
+    require(effort in NEW_SESSION_HERE_EFFORTS) { "effort $effort is not one of $NEW_SESSION_HERE_EFFORTS" }
+    return listOf("--effort", effort)
+}
+
+/** Popup menu under [anchor] letting the user pick the effort for a new session started here. */
+fun showNewSessionHereMenu(anchor: JComponent, start: (effort: String?) -> Unit) {
+    val group = DefaultActionGroup(
+        buildList {
+            add(DumbAwareAction.create("Default") { start(null) })
+            NEW_SESSION_HERE_EFFORTS.forEach { level ->
+                add(DumbAwareAction.create(level.replaceFirstChar(Char::uppercase)) { start(level) })
+            }
+        },
+    )
+    JBPopupFactory.getInstance()
+        .createActionGroupPopup("New Session Here", group, DataManager.getInstance().getDataContext(anchor), JBPopupFactory.ActionSelectionAid.MNEMONICS, true)
+        .showUnderneathOf(anchor)
+}
+
+/** A new session of [session]'s project in the folder it works in now (`workDir`), filed in the folder it shows in (`placeOf`), optionally with [effort]. */
+fun newSessionHere(project: Project, session: ClaudeSession, effort: String? = null) =
+    ClaudeSessionOpener.startNew(
+        project,
+        session.project,
+        session.workDir,
+        args = newSessionHereArgs(effort),
+        folderId = ClaudeSessionsService.getInstance().folders.placeOf(session),
+        profile = ProfileStore.getInstance().byName(session.profile),
+    )
+
+const val COPY_SESSION_REF_TOOLTIP = "Copy session name and ID to clipboard to identify it in another thread"
+
+/** Formats a session's [title] and [sessionId] for pasting into another thread to identify it. */
+fun sessionReference(sessionId: String, title: String): String {
+    val clean = title.replace(Regex("\\s+"), " ").trim()
+    return if (clean.isEmpty()) sessionId else "$clean ($sessionId)"
+}
+
+/** Copies [sessionReference] for [sessionId] and [title] to the system clipboard. */
+fun copySessionReference(sessionId: String, title: String) {
+    CopyPasteManager.getInstance().setContents(StringSelection(sessionReference(sessionId, title)))
+}
+
+/** In a session tab's header: copies the current session's name and ID to the clipboard. */
+private class CopySessionReferenceHeaderAction(private val file: ClaudeSessionVirtualFile) :
+    DumbAwareAction("Copy Session Reference", COPY_SESSION_REF_TOOLTIP, AllIcons.Actions.Copy) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun actionPerformed(e: AnActionEvent) {
+        val title = ClaudeSessionsService.getInstance().sessions.firstOrNull { it.id == file.sessionId }?.title ?: file.title
+        copySessionReference(file.sessionId, title)
+    }
+}
+
+/** On a session's context menu: copies the selected session's name and ID to the clipboard. */
+class CopySessionReferenceAction(private val selected: () -> List<ClaudeSession>) :
+    DumbAwareAction("Copy Session Reference", COPY_SESSION_REF_TOOLTIP, AllIcons.Actions.Copy) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabledAndVisible = selected().singleOrNull() != null
+    }
+    override fun actionPerformed(e: AnActionEvent) {
+        val session = selected().singleOrNull() ?: return
+        copySessionReference(session.id, session.title)
+    }
+}
 
 /** Header toggle button for showing or hiding the replies side panel of a session tab. */
 private class ToggleRepliesHeaderAction(private val pane: SessionPane) :

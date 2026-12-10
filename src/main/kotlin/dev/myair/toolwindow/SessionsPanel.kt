@@ -61,9 +61,11 @@ import dev.myair.actions.PresetsGroup
 import dev.myair.actions.SameSettingsAction
 import dev.myair.actions.SaveAsPresetAction
 import dev.myair.actions.ShowChangesVsBaseAction
+import dev.myair.actions.showWorktreeCleanup
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.SessionStatus
 import dev.myair.editor.ClaudeSessionOpener
+import dev.myair.editor.CopySessionReferenceAction
 import dev.myair.editor.projectBase
 import dev.myair.folders.Folder
 import dev.myair.service.ActiveSession
@@ -404,16 +406,48 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             val dir = { target.selectionPaths?.singleOrNull()?.let(::nodeDir) }
             val item = { (target.selectionPaths?.singleOrNull()?.lastPathComponent as? DefaultMutableTreeNode)?.userObject }
             val openD = { target.selectionPaths?.singleOrNull()?.let(::openDir) }
+            val cleanUpWorktrees = object : DumbAwareAction("Clean Up Worktrees...", "Preview and safely remove merged or unused linked worktrees", AllIcons.Actions.GC) {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                override fun update(e: AnActionEvent) {
+                    val selected = item()
+                    val visible = when (selected) {
+                        is WorktreesGroup -> selected.folder.dirs.isNotEmpty()
+                        is WorktreeRow -> true
+                        is WorkspaceWorktree -> !selected.isMain
+                        is WorkspaceItem -> true
+                        is Folder -> selected.dirs.isNotEmpty()
+                        else -> false
+                    }
+                    e.presentation.isEnabledAndVisible = visible
+                    e.presentation.text = if (selected is WorktreeRow || selected is WorkspaceWorktree) "Remove Worktree..." else "Clean Up Worktrees..."
+                }
+                override fun actionPerformed(e: AnActionEvent) {
+                    val selected = item() ?: return
+                    val (dirs, focus) = when (selected) {
+                        is WorktreesGroup -> selected.folder.dirs.map(Path::of) to null
+                        is WorktreeRow -> listOf(selected.root) to selected.path
+                        is WorkspaceWorktree -> listOf(selected.workspace) to selected.path
+                        is WorkspaceItem -> listOf(selected.path) to null
+                        is Folder -> selected.dirs.map(Path::of) to null
+                        else -> return
+                    }
+                    showWorktreeCleanup(project, dirs, focusWorktree = focus) {
+                        readBranches()
+                        if (inboxMode) readWorkspaces()
+                    }
+                }
+            }
             PopupHandler.installPopupMenu(
                 target,
                 DefaultActionGroup(
                     NewSessionInDirAction("New Claude Session", false, dir, { target.selectionPaths?.singleOrNull()?.let(::nodeProject) }, ed::selectedPlanStart) { ed.selectedFolder()?.id },
                     NewSessionInDirAction("New Claude Session in Worktree...", true, { dir().takeUnless { item() is WorktreeRow || item() is WorkspaceWorktree } }, dir, ed::selectedPlanStart) { ed.selectedFolder()?.id },
+                    cleanUpWorktrees,
                     NewReviewAction({ target.selectionPaths?.singleOrNull()?.let { reviewStart(it, service.folders) { s -> service.heads[s.workDir]?.branch } } }) { service.foldersError == null },
                     NewCanvasAction({ target.selectionPath?.let(::targetFolder) }, showFolderActions, editable),
                     NewBotAction({ target.selectionPath?.let(::targetFolder) }, showFolderActions, editable),
                     openInIdeaAction(openD), openInTerminalAction(openD), Separator.getInstance(),
-                    pinAction(service, sessions), settleAction(service, sessions), Separator.getInstance(), DistillContinueAction(sessions), SameSettingsAction(sessions), SaveAsPresetAction(sessions), ShowChangesVsBaseAction(sessions), TurnIntoPlanAction(sessions), AddCanvasAction(sessions),
+                    pinAction(service, sessions), settleAction(service, sessions), Separator.getInstance(), CopySessionReferenceAction(sessions), DistillContinueAction(sessions), SameSettingsAction(sessions), SaveAsPresetAction(sessions), ShowChangesVsBaseAction(sessions), TurnIntoPlanAction(sessions), AddCanvasAction(sessions),
                     Separator.getInstance(), nf, rn, del, Separator.getInstance(), *plans.toTypedArray(),
                 ),
                 "ClaudeSessionsPopup",
@@ -437,7 +471,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         remove.registerCustomShortcutSet(CommonShortcuts.getDelete(), pinned)
         val inList = { pinned.selectedValuesList }
         val pinnedPopup = DefaultActionGroup(
-            pinAction(service, inList), settleAction(service, inList), remove, Separator.getInstance(), DistillContinueAction(inList), SameSettingsAction(inList), SaveAsPresetAction(inList), ShowChangesVsBaseAction(inList), TurnIntoPlanAction(inList), AddCanvasAction(inList),
+            pinAction(service, inList), settleAction(service, inList), remove, Separator.getInstance(), CopySessionReferenceAction(inList), DistillContinueAction(inList), SameSettingsAction(inList), SaveAsPresetAction(inList), ShowChangesVsBaseAction(inList), TurnIntoPlanAction(inList), AddCanvasAction(inList),
         )
         pinned.addMouseListener(object : PopupHandler() {
             override fun invokePopup(comp: Component, x: Int, y: Int) {
@@ -617,7 +651,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         }
         val group = DefaultActionGroup(
             pinAction(service, single), settleAction(service, single), remove, Separator.getInstance(),
-            DistillContinueAction(single), SameSettingsAction(single), SaveAsPresetAction(single), ShowChangesVsBaseAction(single),
+            CopySessionReferenceAction(single), DistillContinueAction(single), SameSettingsAction(single), SaveAsPresetAction(single), ShowChangesVsBaseAction(single),
             TurnIntoPlanAction(single), AddCanvasAction(single),
         )
         ActionManager.getInstance().createActionPopupMenu("ClaudePinnedPopup", group).component.show(comp, x, y)

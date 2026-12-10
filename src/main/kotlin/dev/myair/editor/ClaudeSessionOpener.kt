@@ -2,6 +2,7 @@ package dev.myair.editor
 
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
+import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import dev.myair.claude.ClaudeSession
@@ -99,18 +100,25 @@ object ClaudeSessionOpener {
         folderId: String? = plan?.folderId,
         profile: Profile = ProfileStore.getInstance().default,
         disabledMcpServers: List<String> = emptyList(),
+        title: String = NEW_SESSION_TITLE,
+        focus: Boolean = true,
+        startImmediately: Boolean = false,
     ) {
         folderId?.let { ClaudeSessionsService.getInstance().updateFolders(ChangeSource.UI) { folders -> folders.assign(id, it) } }
-        val file = ClaudeSessionVirtualFile(id, cwd, sessionProject, profile, NEW_SESSION_TITLE, listOf("--session-id", id) + args, planStart = plan, disabledMcpServers = disabledMcpServers)
-        openTab(project, file)
-        // The tab just opened with focus, so the current window holds it.
-        val window = checkNotNull(FileEditorManagerEx.getInstanceEx(project).currentWindow) { "no editor window after opening $id" }
-        check(window.isFileOpen(file)) { "session $id opened outside the current editor window" }
+        val file = ClaudeSessionVirtualFile(
+            id, cwd, sessionProject, profile, title, listOf("--session-id", id) + args,
+            planStart = plan, disabledMcpServers = disabledMcpServers, startImmediately = startImmediately,
+        )
+        openTab(project, file, focus)
+        val mgr = FileEditorManagerEx.getInstanceEx(project)
+        val window = mgr.currentWindow?.takeIf { it.isFileOpen(file) } ?: mgr.windows.firstOrNull { it.isFileOpen(file) }
+        checkNotNull(window) { "session $id opened outside any editor window" }
         window.setFilePinned(file, true)
     }
 
-    private fun openTab(project: Project, file: ClaudeSessionVirtualFile) {
+    private fun openTab(project: Project, file: ClaudeSessionVirtualFile, focus: Boolean = true) {
         ClaudeSessionsService.getInstance() // starts tracking which session each tab shows
-        FileEditorManager.getInstance(project).openFile(file, true)
+        val manager = FileEditorManagerEx.getInstanceEx(project)
+        manager.openFile(file, manager.currentWindow, FileEditorOpenOptions(requestFocus = focus))
     }
 }

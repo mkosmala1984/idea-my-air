@@ -91,6 +91,11 @@
             description="Find the branches and worktrees a pasted text names, then start claude in one, in a new worktree or in a recreated one">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
+    <action id="dev.myair.CleanUpWorktrees" class="dev.myair.actions.CleanUpWorktreesAction"
+            text="Clean Up Worktrees..." icon="AllIcons.Actions.GC"
+            description="Preview and safely remove merged, empty, or stale linked git worktrees and optionally delete merged local branches">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
     <action id="dev.myair.NewSessionWithPrompt" class="dev.myair.prompt.NewSessionWithPromptAction"
             text="New Claude Session with Prompt..." icon="AllIcons.Actions.Edit"
             description="Type the first message and pick a configuration, then start claude in an editor tab">

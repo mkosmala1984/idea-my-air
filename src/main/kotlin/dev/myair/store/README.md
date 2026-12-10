@@ -46,6 +46,7 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
   `<root>/<folderId>/canvas.json` (`~/.my-air/canvases`).
 - `Reviewer`, `ReviewProfile`, `parseReviewProfiles(text, source)` (`ReviewProfiles.kt`). `ReviewProfileStore(file)`:
   `read(): Result`, `ReviewProfileStore.INSTANCE` (`~/.my-air/review-profiles.json`).
+- `FanOutKind`, `FanOutEntry`, `FanOutRun`, `fanOutsJson`, `parseFanOuts`, `FanOutStore(file)` (`FanOuts.kt`, `FanOutStore.INSTANCE` at `~/.my-air/fanouts.json`, written via `writeAtomically`).
 
 ## Invariants
 

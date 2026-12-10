@@ -267,6 +267,20 @@ object Git {
         return BranchFate.Merged(sha, PULL_REQUEST.find(subject)?.groupValues?.get(1)?.toInt())
     }
 
+    /** Resolves [ref] to its full commit SHA, throwing [GitFailure] when it does not name a commit. */
+    fun resolveCommit(dir: Path, ref: String): String = run(dir, "rev-parse", "--verify", "$ref^{commit}").trim()
+
+    /** Whether [commit] and [of] both name commits and [commit] is an ancestor of [of]. */
+    fun isAncestorRef(root: Path, commit: String, of: String): Boolean =
+        isCommit(root, commit) && isCommit(root, of) && isAncestor(root, commit, of)
+
+    /** Commits reachable from local [branch] that [base] lacks; null when either does not name a commit. */
+    fun commitsAhead(root: Path, branch: String, base: String): Int? {
+        val ref = "refs/heads/$branch"
+        if (!isCommit(root, ref) || !isCommit(root, base)) return null
+        return run(root, "--no-optional-locks", "rev-list", "--count", "$base..$ref").trim().toInt()
+    }
+
     /** `merge-base --is-ancestor` answers by exit code alone: 0 yes, 1 no, anything else is a failure. */
     private fun isAncestor(root: Path, commit: String, of: String): Boolean {
         val exit = ProcessBuilder("git", "merge-base", "--is-ancestor", commit, of).directory(root.toFile()).redirectErrorStream(true).start()
@@ -438,10 +452,48 @@ object Git {
         run(mainRoot, "worktree", "remove", tree.path.toString())
     }
 
-    /** The worktrees of the repository of [mainRoot], the main checkout first, after pruning those whose directory is gone (which still hold their branch until pruned). */
-    fun worktrees(mainRoot: Path): List<Worktree> {
-        run(mainRoot, "worktree", "prune")
+    /** The worktrees of the repository of [mainRoot], the main checkout first; with [prune], removes admin metadata for missing directories first. */
+    fun listWorktrees(mainRoot: Path, prune: Boolean = false): List<Worktree> {
+        if (prune) run(mainRoot, "worktree", "prune")
         return parseWorktrees(run(mainRoot, "worktree", "list", "--porcelain"))
+    }
+
+    /** Prunes stale worktree admin metadata whose directories no longer exist on disk. */
+    fun pruneWorktrees(mainRoot: Path) {
+        run(mainRoot, "worktree", "prune")
+    }
+
+    /** The worktrees of the repository of [mainRoot], the main checkout first, after pruning those whose directory is gone (which still hold their branch until pruned). */
+    fun worktrees(mainRoot: Path): List<Worktree> = listWorktrees(mainRoot, prune = true)
+
+    /**
+     * Safely deletes local [branch] in [mainRoot] once it is no longer checked out anywhere and is proven merged.
+     * Refuses protected branches, the repository's local default branch, any branch still checked out in a worktree,
+     * and any branch not merged into `HEAD` or [base].
+     */
+    fun deleteMergedBranch(mainRoot: Path, branch: String, base: String? = null, protectedBranches: Set<String> = emptySet()) {
+        require(!branch.startsWith("-")) { "invalid branch name: $branch" }
+        check(isBranch(mainRoot, branch)) { "Branch $branch does not exist in $mainRoot." }
+        check(branch !in protectedBranches) { "Branch $branch is protected and cannot be deleted." }
+        val defaultLocal = runCatching {
+            val def = repo(mainRoot).default
+            val remotes = remotes(mainRoot)
+            remotes.firstOrNull { def.startsWith("$it/") }?.let { def.removePrefix("$it/") } ?: def
+        }.getOrNull()
+        check(branch != defaultLocal) { "Branch $branch is the repository's default branch and cannot be deleted." }
+        check(listWorktrees(mainRoot, prune = false).none { it.branch == branch }) { "Branch $branch is still checked out in a worktree." }
+        val ref = "refs/heads/$branch"
+        // Prefer `git branch -d` (merged into HEAD or upstream). If HEAD is behind `base` (e.g. `origin/main`),
+        // allow deleting only after proving `ref` is an ancestor of `base`.
+        val soft = ProcessBuilder("git", "branch", "-d", "--", branch).directory(mainRoot.toFile()).redirectErrorStream(true).start()
+        val softOut = soft.inputStream.readAllBytes().toString(Charsets.UTF_8).trim()
+        if (soft.waitFor() == 0) return
+        val resolvedBase = base ?: storedBase(mainRoot, branch) ?: runCatching { repo(mainRoot).default }.getOrNull()
+        if (resolvedBase != null && isAncestorRef(mainRoot, ref, resolvedBase)) {
+            run(mainRoot, "branch", "-D", "--", branch)
+            return
+        }
+        throw GitFailure("Refused to delete unmerged branch $branch: $softOut")
     }
 
     private fun isBranch(dir: Path, name: String) = run(dir, "rev-parse", "--verify", "-q", "refs/heads/$name", ok = setOf(0, 1)).isNotBlank()
@@ -453,8 +505,15 @@ object Git {
      * A new [branch] off [base] checked out at [path], with [base] stored as its base; `--no-track` keeps a remote base
      * from becoming its upstream.
      */
-    fun addBranchWorktree(mainRoot: Path, path: Path, branch: String, base: String) {
-        run(mainRoot, "worktree", "add", "--no-track", "-b", branch, path.toString(), base)
+    fun addBranchWorktree(mainRoot: Path, path: Path, branch: String, base: String) =
+        addBranchWorktree(mainRoot, path, branch, base, base)
+
+    /**
+     * A new [branch] off [startPoint] checked out at [path], with [base] stored as its base; `--no-track` keeps a
+     * remote base from becoming its upstream.
+     */
+    fun addBranchWorktree(mainRoot: Path, path: Path, branch: String, base: String, startPoint: String) {
+        run(mainRoot, "worktree", "add", "--no-track", "-b", branch, path.toString(), startPoint)
         setBase(mainRoot, branch, base)
     }
 

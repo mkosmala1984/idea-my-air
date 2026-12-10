@@ -39,6 +39,7 @@ import dev.myair.actions.openInTerminal
 import dev.myair.actions.showBaseDiff
 import dev.myair.actions.showContinueMenu
 import dev.myair.actions.showUncommittedDiff
+import dev.myair.actions.showWorktreeCleanup
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.ContextLevel
 import dev.myair.claude.LiveSession
@@ -49,6 +50,8 @@ import dev.myair.claude.formatTokens
 import dev.myair.claude.formatUsd
 import dev.myair.claude.subagentTokens
 import dev.myair.editor.ClaudeSessionOpener
+import dev.myair.editor.newSessionHereArgs
+import dev.myair.editor.showNewSessionHereMenu
 import dev.myair.editor.SessionTerminals
 import dev.myair.editor.sessionIcon
 import dev.myair.folders.PlanStatus
@@ -693,6 +696,16 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                         isFocusable = false
                         isEnabled = removableTargets.isNotEmpty()
                         addActionListener { confirmAndRemoveWorktrees(removableTargets, settleSessions = true) }
+                    },
+                    JButton("Clean Up Worktrees...").apply {
+                        isFocusable = false
+                        toolTipText = "Preview merged, empty, stale, and blocked worktrees with optional branch deletion"
+                        addActionListener {
+                            showWorktreeCleanup(project, collectCandidateDirsOnEdt()) {
+                                updateWorktrees(force = true)
+                                rebuild(forceInspector = true)
+                            }
+                        }
                     },
                     JButton("Settle Haiku done (${doneIds.size})").apply {
                         isFocusable = false
@@ -1456,7 +1469,11 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                 }
                 add(JButton("New Session Here").apply {
                     isFocusable = false
-                    addActionListener { ClaudeSessionOpener.startNew(project, wt.mainRoot, wt.path) }
+                    addActionListener {
+                        showNewSessionHereMenu(this) { effort ->
+                            ClaudeSessionOpener.startNew(project, wt.mainRoot, wt.path, args = newSessionHereArgs(effort))
+                        }
+                    }
                 })
             }
         }

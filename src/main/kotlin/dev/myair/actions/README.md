@@ -22,6 +22,9 @@ there by class name, so moving or renaming one means updating that file too.
   - `mainRoot(dir)`: the main checkout's root, also from inside a linked worktree (`--git-common-dir`).
   - `mainCheckout(dir)`: the same read from the files git keeps, so callable on the EDT.
   - `worktrees(mainRoot): List<Worktree>`: the main checkout first, after pruning those whose directory is gone.
+  - `listWorktrees(mainRoot, prune): List<Worktree>` and `pruneWorktrees(mainRoot)`: list worktrees with optional pruning (`Worktree.prunableReason` for missing directories).
+  - `resolveCommit(dir, ref)`, `isAncestorRef(root, commit, of)`, `commitsAhead(root, branch, base)`.
+  - `deleteMergedBranch(mainRoot, branch, base, protectedBranches)`: safely deletes a local branch once no worktree checks it out and it is proven merged into `HEAD` or `base`; refuses protected, default, checked-out, and unmerged branches.
   - `changedLines(root, from)`: old-side line ranges by path of `git diff -U0 <from>`; null when `from` is no commit or not an ancestor of HEAD (after a rebase).
   - `commits(root, mergeBase, branch)`: `Commit(sha, subject, pushed)` of `<mergeBase>..HEAD`, newest first; pushed when the branch's upstream has it.
   - `commitChanges(root, commit, stage)`: the files `commit` changed against its first parent.
@@ -37,7 +40,7 @@ there by class name, so moving or renaming one means updating that file too.
   - `branchFate(root, branch): BranchFate?`: commits its upstream (else its base) lacks and the first-parent merge into its base holding its tip; null when the branch is missing or is its own base.
   - `uncommitted(root)`: absolute paths of the files differing from HEAD, untracked ones included.
   - `show(root, commit, path)`: file bytes at a commit.
-  - `addWorktree(mainRoot, path, pick, fallback, inUse)`, `addBranchWorktree(mainRoot, path, branch, base)`.
+  - `addWorktree(mainRoot, path, pick, fallback, inUse)`, `addBranchWorktree(mainRoot, path, branch, base[, startPoint])`.
   - `removeWorktree(mainRoot, tree, inUse)`: removes a linked worktree; throws, removing nothing, for the main checkout, a locked tree, one with a directory in use and one with uncommitted changes (no force, no fallback).
   - `remotes(root)`: the remote names.
   - `remoteUrl(dir, remote)`: fetch URL of `remote`, or null outside a repository or when missing.
@@ -98,7 +101,11 @@ there by class name, so moving or renaming one means updating that file too.
 - `runClaude(args, dir, input, timeout, env)`: runs a `claude` command line, writing `input` to stdin, and returns its stdout; `env` defaults to `profileEnv` of the `default` profile.
 - `processBuilder(args, dir, env)`: a `ProcessBuilder` with the IDE's environment changed by `env`, a null value removing the variable.
 
-### Branch naming (`BranchNames.kt`)
+- `WorktreeCleanupModel.kt` (no IDE dependencies): `CleanupCategory` (`MERGED_CLEAN`, `EMPTY_OR_STALE`, `BLOCKED`), `BlockReason`, `ActiveWorktreeRef`, `CleanupCandidate`, `CleanupScanResult`, `CleanupPlanItem`, `CleanupItemOutcome`, `CleanupReport`, `isPathAtOrUnder`, `discoverMainRoots`, `describeBlockReason`, `scanWorktreesForCleanup`, `executeWorktreeCleanup`.
+- `WorktreeCleanupDialog.kt`: `CleanUpWorktreesAction` (Tools menu, `dev.myair.CleanUpWorktrees`), `WorktreeCleanupDialog`, `showWorktreeCleanup`, `collectAllCandidateDirsOnEdt`, `collectActiveWorktreeRefsOnEdt`, `collectOpenProjectDirsOnEdt`.
+- `VariantFanOut.kt` (no IDE dependencies): `VariantSpec`, `FanOutPlan`, `variantSlug`, `variantShortLabel`, `fanOutBranchName`, `fanOutInitialTitle`, `fanOutGroupFolderName`, `planVariantFanOut`, `createFanOutWorktrees` (atomic creation from one `baseCommit` with rollback on failure).
+- `VariantFanOutRunner.kt`: `startVariantFanOut` (creates parallel worktrees off one base commit, groups sessions in a `SessionFolders` subfolder, records the batch in `FanOutStore`, and starts all tabs immediately).
+- `BranchNames.kt`:
 
 - `suggestBranchName(dir, text, jiraTools)`: Haiku names a branch through `claude -p` (2 minute timeout).
 - `ticketKey(text)`, `branchName(key, slug)`, `namingPrompt(text)`.

@@ -31,7 +31,14 @@ import dev.myair.actions.MODELS
 import dev.myair.actions.baseChoices
 import dev.myair.actions.recentBases
 import dev.myair.actions.startPreset
+import dev.myair.actions.startVariantFanOut
 import dev.myair.actions.summary
+import dev.myair.actions.variantLabel
+import dev.myair.store.Variant
+import com.intellij.ui.components.ActionLink
+import com.intellij.ui.components.JBCheckBox
+import javax.swing.BoxLayout
+import java.awt.FlowLayout
 import dev.myair.editor.CLAUDE_ICON
 import dev.myair.editor.PlanStart
 import dev.myair.editor.projectBase
@@ -117,6 +124,7 @@ class PromptPanel(
     private val started: () -> Unit,
     from: Preset? = null,
     private val continueOrigin: ContinueOrigin? = null,
+    initialFanOut: Boolean = false,
 ) : JPanel(VerticalLayout(0)) {
     val prompt = JBTextArea(if (continueOrigin != null) 12 else 3, 60).apply {
         font = JBUI.Fonts.label().biggerOn(1f)
@@ -140,9 +148,10 @@ class PromptPanel(
                 project = continueOrigin.sessionProject.toString(),
             )
         }
-        from != null -> choiceOf(from)
+        from != null -> choiceOf(from).let { if (initialFanOut && from.variants.size >= 2) it.withFanOut(true) else it }
         else -> opening(presets, loadChoice(LAST), draft)
     }
+    private val selectedVariants = LinkedHashSet<Variant>().apply { addAll(choice.preset.variants) }
     private val message: MessageDraft
     private var repo: Result<Repo>? = null
     private var base: String? = null
@@ -165,9 +174,12 @@ class PromptPanel(
     private val presetChip = Chip(AllIcons.Actions.Lightning) { chip ->
         choose(chip, presets, choice.preset, { it.name }, { it.summary() }) {
             message.set(switchedMessage(prompt.text, choice.preset, it))
+            selectedVariants.clear()
+            selectedVariants.addAll(it.variants)
             selectPreset(choiceOf(it).copy(plan = choice.plan))
         }
     }
+    private val variantsChip = Chip(AllIcons.Vcs.Branch) { chip -> chooseVariants(chip) }
     private val modelChip = Chip(CLAUDE_ICON) { chip ->
         choose(chip, (MODELS + choice.model).distinct(), choice.model, ::modelLabel) { update(choice.copy(model = it)) }
     }
@@ -178,7 +190,8 @@ class PromptPanel(
         choose(chip, ProfileStore.getInstance().all().map { it.name }, choice.profile, ::profileLabel) { update(choice.copy(profile = it)) }
     }
     private val workspaceChip = Chip(null) { chip ->
-        choose(chip, Workspace.entries, Workspace.of(choice), { it.text }, { it.description }, title = "Workspace") {
+        val options = if (choice.fanOut) listOf(Workspace.WORKTREE, Workspace.NEW_BRANCH) else Workspace.entries
+        choose(chip, options, Workspace.of(choice), { it.text }, { it.description }, title = "Workspace") {
             update(choice.copy(worktree = it.worktree, newBranch = it.newBranch, existing = it.existing))
         }
     }
@@ -200,11 +213,13 @@ class PromptPanel(
     private val send = SendButton("Start the session (Enter)") { start() }
     private val error = JBLabel().apply { foreground = UIUtil.getErrorForeground() }
 
-    /** The new branch's name, a line of the bar of its own, shown only for a new branch. */
+    private val branchLabel = JBLabel("New branch").apply { foreground = UIUtil.getContextHelpForeground() }
+
+    /** The new branch's name (or prefix in fan-out mode), a line of the bar of its own, shown only for a new branch. */
     private val nameRow = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
         isOpaque = false
         border = JBUI.Borders.empty(0, 6, 4, 0)
-        add(JBLabel("New branch").apply { foreground = UIUtil.getContextHelpForeground() }, BorderLayout.WEST)
+        add(branchLabel, BorderLayout.WEST)
         add(branchName, BorderLayout.CENTER)
         // Centered at its own height: stretched to the field's, its text and hover background sat off the field's line.
         add(JPanel(GridBagLayout()).apply { isOpaque = false; add(suggestChip) }, BorderLayout.EAST)
@@ -230,7 +245,7 @@ class PromptPanel(
             add(JBScrollPane(prompt).apply { isOpaque = false; viewport.isOpaque = false; border = JBUI.Borders.empty() }, BorderLayout.CENTER)
             add(JPanel(BorderLayout()).apply {
                 isOpaque = false
-                add(row(presetChip, modelChip, effortChip, profileChip, planChip), BorderLayout.WEST)
+                add(row(presetChip, variantsChip, modelChip, effortChip, profileChip, planChip), BorderLayout.WEST)
                 add(send, BorderLayout.EAST)
             }, BorderLayout.SOUTH)
         }
@@ -318,14 +333,52 @@ class PromptPanel(
     private fun update(new: Choice) {
         choice = new
         presetChip.text = new.preset.name
+        val hasVariants = new.preset.variants.size >= 2 && continueOrigin == null
+        if (hasVariants && selectedVariants.none { it in new.preset.variants }) {
+            selectedVariants.clear()
+            selectedVariants.addAll(new.preset.variants)
+        } else if (hasVariants) {
+            selectedVariants.retainAll(new.preset.variants.toSet())
+        }
+        val activeFanOut = new.fanOut && hasVariants
+        variantsChip.isVisible = hasVariants
+        variantsChip.selected = activeFanOut
+        if (hasVariants) {
+            val total = new.preset.variants.size
+            val picked = selectedVariants.size
+            variantsChip.text = when {
+                !activeFanOut -> "1 variant"
+                picked == total -> "All $total variants"
+                else -> "$picked of $total variants"
+            }
+            variantsChip.toolTipText = if (activeFanOut) {
+                "Run $picked selected variants in parallel worktrees off the same base"
+            } else {
+                "Click to run all $total variants in parallel worktrees or choose a subset"
+            }
+        }
+        modelChip.isVisible = !activeFanOut
+        effortChip.isVisible = !activeFanOut
         modelChip.text = modelLabel(new.model)
         effortChip.text = new.effort.replaceFirstChar(Char::uppercase)
         profileChip.text = profileLabel(new.profile)
         workspaceChip.icon = if (new.worktree) AllIcons.Actions.NewFolder else AllIcons.Nodes.Folder
         workspaceChip.text = Workspace.of(new).text
+        branchLabel.text = if (activeFanOut) "Branch prefix" else "New branch"
         nameRow.isVisible = new.newBranch
+        planChip.isEnabled = !activeFanOut
         planChip.selected = new.plan
+        planChip.toolTipText = if (activeFanOut) {
+            "Cannot bind multiple parallel variants to one plan manager"
+        } else {
+            "Start the session as the manager of a new plan, opened in a plan tab"
+        }
         planRow.isVisible = new.plan
+        send.toolTipText = if (activeFanOut) {
+            "Start ${selectedVariants.size} variant sessions in parallel worktrees (Enter)"
+        } else {
+            "Start the session (Enter)"
+        }
         val found = repo?.getOrNull()
         // In the checkout the branch is only shown; a worktree is made off the base picked here.
         branchChip.text = when {
@@ -374,6 +427,65 @@ class PromptPanel(
         }
     }
 
+    private fun chooseVariants(chip: Chip) {
+        val all = choice.preset.variants
+        if (all.size < 2) return
+        lateinit var popup: JBPopup
+        val panel = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            border = JBUI.Borders.empty(8, 10)
+        }
+        val checks = LinkedHashMap<Variant, JBCheckBox>()
+        fun applySelection() {
+            val picked = all.filter { checks[it]?.isSelected == true }
+            when {
+                picked.size >= 2 -> {
+                    selectedVariants.clear()
+                    selectedVariants.addAll(picked)
+                    update(choice.withFanOut(true))
+                }
+                picked.size == 1 -> {
+                    val single = picked.single()
+                    selectedVariants.clear()
+                    selectedVariants.addAll(all)
+                    update(choice.withFanOut(false).copy(model = single.model ?: DEFAULT_MODEL, effort = single.effort ?: DEFAULT_EFFORT))
+                }
+                else -> {
+                    update(choice.withFanOut(false))
+                }
+            }
+        }
+        val quick = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(10), 0)).apply {
+            isOpaque = false
+            alignmentX = 0f
+            add(ActionLink("All (${all.size})") {
+                checks.values.forEach { it.isSelected = true }
+                applySelection()
+            })
+            add(ActionLink("Single") {
+                update(choice.withFanOut(false))
+                popup.cancel()
+            })
+        }
+        panel.add(quick)
+        for (v in all) {
+            val checked = choice.fanOut && v in selectedVariants
+            val cb = JBCheckBox(variantLabel(v), checked).apply {
+                isOpaque = false
+                alignmentX = 0f
+                addActionListener { applySelection() }
+            }
+            checks[v] = cb
+            panel.add(cb)
+        }
+        popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, null)
+            .setTitle("Run Variants")
+            .setRequestFocus(true)
+            .setCancelOnClickOutside(true)
+            .createPopup()
+        popup.show(RelativePoint(chip, Point(0, chip.height)))
+    }
+
     private fun chooseBase(chip: Chip) {
         val found = repo?.getOrNull() ?: return
         if (!choice.worktree) return
@@ -419,6 +531,29 @@ class PromptPanel(
             return showError("No longer exists: ${missing.joinToString()}; choose another project")
         }
         val text = prompt.text.trim().ifEmpty { null }
+        if (choice.fanOut && choice.preset.variants.size >= 2 && continueOrigin == null) {
+            val ordered = choice.preset.variants.filter { it in selectedVariants }
+            if (ordered.size < 2) return showError("Select at least 2 variants to run in parallel")
+            if (repo == null) return showError("The repository branches are still being read")
+            if (repo?.isFailure == true) return showError(repo?.exceptionOrNull()?.message ?: "No git repository")
+            saveChoice(LAST, choice.toLast())
+            val where = RelativePoint.fromScreen(RelativePoint(send, Point(0, send.height)).screenPoint)
+            message.set("")
+            planName.text = ""
+            started()
+            val fanOutPreset = choice.preset.copy(profile = choice.profile.takeIf { it != DEFAULT_PROFILE })
+            startVariantFanOut(
+                project = project,
+                preset = fanOutPreset,
+                variants = ordered,
+                where = where,
+                prompt = text,
+                branchPrefix = branch,
+                baseOverride = base,
+                dirOverride = dirOf(choice),
+            )
+            return
+        }
         if (continueOrigin == null) saveChoice(LAST, choice.toLast())
         // Taken from the screen: [started] may close the popup holding the button, and the base popup of a worktree
         // started before its branches are read opens here.
@@ -445,7 +580,7 @@ private fun loadChoice(key: String) = PropertiesComponent.getInstance().run {
     LastChoice(
         getValue("$key.preset"), getValue("$key.model"), getValue("$key.effort"), getValue("$key.worktree")?.toBooleanStrict(),
         getValue("$key.newBranch")?.toBooleanStrict(), getValue("$key.project"), getValue("$key.existing")?.toBooleanStrict(),
-        getValue("$key.plan")?.toBooleanStrict(), getValue("$key.profile"),
+        getValue("$key.plan")?.toBooleanStrict(), getValue("$key.profile"), getValue("$key.fanOut")?.toBooleanStrict(),
     ).present { Path.of(it).isDirectory() }
 }
 
@@ -460,6 +595,7 @@ private fun saveChoice(key: String, choice: LastChoice?) = PropertiesComponent.g
     setValue("$key.existing", choice?.existing?.toString())
     setValue("$key.plan", choice?.plan?.toString())
     setValue("$key.profile", choice?.profile)
+    setValue("$key.fanOut", choice?.fanOut?.toString())
 }
 
 private fun loadDraft(): Draft? {
@@ -493,10 +629,10 @@ class NewSessionWithPromptAction : DumbAwareAction() {
     override fun actionPerformed(e: AnActionEvent) = showPromptPopup(e.project!!)
 }
 
-/** The panel in a popup centered in [project]'s window, opened [from] a configuration when given. */
-fun showPromptPopup(project: Project, from: Preset? = null) {
+/** The panel in a popup centered in [project]'s window, opened [from] a configuration when given; [fanOut] pre-enables all-variants mode. */
+fun showPromptPopup(project: Project, from: Preset? = null, fanOut: Boolean = false) {
     lateinit var popup: JBPopup
-    val panel = PromptPanel(project, { popup.cancel() }, from)
+    val panel = PromptPanel(project, { popup.cancel() }, from, initialFanOut = fanOut)
     popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.prompt)
         .setRequestFocus(true).setResizable(true).setMovable(true).setCancelOnClickOutside(true)
         .createPopup()

@@ -21,11 +21,22 @@ val DEFAULT_PRESET = Preset("Default")
 data class Choice(
     val preset: Preset, val model: String, val effort: String, val worktree: Boolean, val newBranch: Boolean = false,
     val project: String? = null, val existing: Boolean = false, val plan: Boolean = false, val profile: String = DEFAULT_PROFILE,
+    val fanOut: Boolean = false,
 ) {
     init {
         require(effort in EFFORTS) { "effort $effort is not one of $EFFORTS" }
         require(worktree || !newBranch) { "a new branch without a worktree" }
         require(!(worktree && existing)) { "a new worktree and an existing one" }
+        require(!fanOut || preset.variants.size >= 2) { "fanOut requires a preset with at least 2 variants" }
+        require(!fanOut || worktree) { "fanOut requires separate worktrees" }
+        require(!fanOut || !plan) { "fanOut cannot be combined with a plan manager" }
+    }
+
+    /** Switches multi-variant fan-out mode on or off, enforcing worktree-only and non-plan invariants when enabled. */
+    fun withFanOut(enabled: Boolean): Choice {
+        if (!enabled) return copy(fanOut = false)
+        require(preset.variants.size >= 2) { "preset ${preset.name} has no variants to fan out" }
+        return copy(fanOut = true, worktree = true, existing = false, plan = false)
     }
 
     /**
@@ -50,6 +61,7 @@ fun choiceOf(preset: Preset) = preset.firstVariant().let {
 data class LastChoice(
     val preset: String?, val model: String?, val effort: String?, val worktree: Boolean?, val newBranch: Boolean? = null,
     val project: String? = null, val existing: Boolean? = null, val plan: Boolean? = null, val profile: String? = null,
+    val fanOut: Boolean? = null,
 )
 
 /**
@@ -62,7 +74,7 @@ data class Draft(val text: String, val choice: LastChoice, val base: String?) {
     }
 }
 
-fun Choice.toLast() = LastChoice(preset.name, model, effort, worktree, newBranch, project, existing, plan, profile)
+fun Choice.toLast() = LastChoice(preset.name, model, effort, worktree, newBranch, project, existing, plan, profile, fanOut)
 
 /** The draft's choices when there is one, else the last start's. */
 fun opening(presets: List<Preset>, last: LastChoice, draft: Draft?) = restore(presets, draft?.choice ?: last)
@@ -70,10 +82,11 @@ fun opening(presets: List<Preset>, last: LastChoice, draft: Draft?) = restore(pr
 /** The last configuration while it still exists, else the first; each last choice over that configuration's own. */
 fun restore(presets: List<Preset>, last: LastChoice): Choice {
     val own = choiceOf(presets.firstOrNull { it.name == last.preset } ?: presets.first())
-    val worktree = last.worktree ?: own.worktree
+    val fanOut = last.fanOut == true && own.preset.variants.size >= 2
+    val worktree = if (fanOut) true else (last.worktree ?: own.worktree)
     return Choice(
         own.preset, last.model ?: own.model, last.effort ?: own.effort, worktree, worktree && last.newBranch == true, last.project,
-        !worktree && last.existing == true, last.plan == true, last.profile ?: own.profile,
+        !worktree && last.existing == true, !fanOut && last.plan == true, last.profile ?: own.profile, fanOut,
     )
 }
 

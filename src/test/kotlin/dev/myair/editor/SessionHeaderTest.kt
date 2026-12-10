@@ -5,6 +5,7 @@ import dev.myair.claude.BriefTask
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.TaskStatus
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.file.Path
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -61,5 +62,23 @@ class SessionHeaderTest {
         val compactMeter = headerMeter(compacted)!!
         assertEquals("Compacted · 450k", compactMeter.text)
         assertEquals(dev.myair.claude.ContextLevel.NORMAL, compactMeter.level)
+    }
+
+    @Test
+    fun `newSessionHereArgs adds --effort for low, medium and high and omits it for null`() {
+        assertEquals(listOf("low", "medium", "high"), NEW_SESSION_HERE_EFFORTS)
+        assertEquals(emptyList(), newSessionHereArgs(null))
+        assertEquals(listOf("--effort", "low"), newSessionHereArgs("low"))
+        assertEquals(listOf("--effort", "medium"), newSessionHereArgs("medium"))
+        assertEquals(listOf("--effort", "high"), newSessionHereArgs("high"))
+        assertThrows<IllegalArgumentException> { newSessionHereArgs("xhigh") }
+        assertThrows<IllegalArgumentException> { newSessionHereArgs("") }
+    }
+
+    @Test
+    fun `sessionReference formats title and session id and normalizes whitespace`() {
+        assertEquals("Fix auth bug (abc-123)", sessionReference("abc-123", "Fix auth bug"))
+        assertEquals("Fix auth bug (abc-123)", sessionReference("abc-123", "  Fix\n  auth\tbug  "))
+        assertEquals("abc-123", sessionReference("abc-123", "   "))
     }
 }

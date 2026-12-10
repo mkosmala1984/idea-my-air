@@ -76,17 +76,22 @@ fun nearestBases(refs: String, branch: String, keepContaining: Boolean): List<St
         .joinToString("\n") { it.first },
 )
 
-/** An entry of `git worktree list --porcelain`; [branch] is null on a detached HEAD. */
-data class Worktree(val path: Path, val branch: String?, val locked: Boolean)
+/** An entry of `git worktree list --porcelain`; [branch] is null on a detached HEAD, [prunableReason] is non-null when git marks the directory missing. */
+data class Worktree(val path: Path, val branch: String?, val locked: Boolean, val prunableReason: String? = null) {
+    constructor(path: Path, branch: String?, locked: Boolean) : this(path, branch, locked, null)
+}
 
 /** `git worktree list --porcelain` output: blocks separated by an empty line, each opening with `worktree <path>`; the main checkout first. */
-fun parseWorktrees(porcelain: String): List<Worktree> = porcelain.trim().split(Regex("\n\n+")).filter { it.isNotEmpty() }.map { block ->
+fun parseWorktrees(porcelain: String): List<Worktree> = porcelain.trim().split(Regex("\\r?\\n\\r?\\n+")).filter { it.isNotEmpty() }.map { block ->
     val lines = block.lines()
     check(lines.first().startsWith("worktree ")) { "unexpected git worktree list entry: $block" }
+    val prunable = lines.firstOrNull { it == "prunable" || it.startsWith("prunable ") }
+        ?.removePrefix("prunable")?.trim()?.ifEmpty { "gitdir file points to non-existent location" }
     Worktree(
         Path.of(lines.first().removePrefix("worktree ")),
         lines.firstOrNull { it.startsWith("branch refs/heads/") }?.removePrefix("branch refs/heads/"),
         lines.any { it == "locked" || it.startsWith("locked ") },
+        prunable,
     )
 }
 
