@@ -21,6 +21,7 @@ fun planAttentionsOf(folders: SessionFolders): List<PlanAttention> =
     folders.all()
         .mapNotNull { folder ->
             val plan = folder.plan ?: return@mapNotNull null
+            if (plan.settled) return@mapNotNull null
             val tasks = plan.tasks().filter { it.status == PlanStatus.WAITING || it.status == PlanStatus.BLOCKED }
             if (tasks.isEmpty()) return@mapNotNull null
             val waiting = tasks.count { it.status == PlanStatus.WAITING }

@@ -54,6 +54,7 @@ import dev.myair.editor.newSessionHereArgs
 import dev.myair.editor.showNewSessionHereMenu
 import dev.myair.editor.SessionTerminals
 import dev.myair.editor.sessionIcon
+import dev.myair.folders.ChangeSource
 import dev.myair.folders.PlanStatus
 import dev.myair.planview.PlanOpener
 import dev.myair.planview.sessionFileOf
@@ -498,7 +499,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         if (force) worktreeGeneration++
         val sessions = service.listed
         val live = service.live
-        val settled = service.pins.settled
+        val settled = service.pins.settled + sessions.filter(service.folders::inSettledPlan).map { it.id }
         val runningDirs = collectRunningDirsOnEdt()
         val candidates = collectCandidateDirsOnEdt()
         val key = WorktreeScanKey(
@@ -522,7 +523,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         val unread = service.unread
         val detached = terminals.detachedTimes()
         return listed.filter { s ->
-            if (s.id in settled) return@filter false
+            if (s.id in settled || service.folders.inSettledPlan(s)) return@filter false
             val st = live[s.id]?.status
             val inPulse = st == SessionStatus.NEEDS_INPUT ||
                 st == SessionStatus.WORKING ||
@@ -1273,6 +1274,12 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
             JButton("Open Plan (↵)").apply {
                 isFocusable = false
                 addActionListener { PlanOpener.open(project, plan.folderId) }
+            },
+            JButton("Settle").apply {
+                isFocusable = false
+                addActionListener {
+                    service.updateFolders(ChangeSource.UI) { it.setPlanSettled(plan.folderId, true) }
+                }
             },
         ))
         refreshInspectorPanels()

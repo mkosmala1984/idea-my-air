@@ -90,6 +90,6 @@ class PlanFilesStore(
 
         fun serializePlan(plan: Plan): String = GSON.toJson(plan, Plan::class.java)
 
-        fun parsePlan(text: String): Plan = SessionFolders.plan(JsonParser.parseString(text).asJsonObject, 7)
+        fun parsePlan(text: String): Plan = SessionFolders.plan(JsonParser.parseString(text).asJsonObject, SessionFolders.VERSION)
     }
 }

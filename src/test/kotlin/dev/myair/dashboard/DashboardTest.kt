@@ -464,4 +464,37 @@ class DashboardTest {
         assertEquals(listOf("mergedHeavy"), deck.cleanup.merged.map { it.row.session.id })
         assertTrue(deck.openWork.areas.isEmpty())
     }
+
+    @Test
+    fun `settling a plan hides it from Pulse plan attention and hides its sessions from the dashboard`() {
+        val alpha = Path.of("/work/alpha")
+        val planFolder = Folder(
+            id = "p-wait", name = "Auth Plan", dirs = listOf(alpha.toString()),
+            plan = Plan(
+                milestones = listOf(Milestone("M1", "M1", tasks = listOf(PlanTask("T1", "Approval", PlanStatus.WAITING)))),
+            ),
+        )
+        val folders = SessionFolders(listOf(planFolder), nextId = 2).assign("mgr", "p-wait")
+        val taskSession = session("task1", 1, project = alpha, brief = Brief(null, emptyList(), "T1"))
+        val managerSession = session("mgr", 1, project = alpha)
+        val otherSession = session("other", 1, project = Path.of("/work/beta"), asks = true)
+        val allSessions = listOf(taskSession, managerSession, otherSession)
+        val clean = Result.success(SessionGit(false, null))
+        val git = allSessions.associate { it.id to clean }
+
+        assertEquals(1, planAttentionsOf(folders).size)
+        val openBefore = dispatchDeckOf(allSessions, emptyMap(), emptySet(), emptySet(), folders, git, emptyMap(), emptyMap(), DashboardFilters(), now, plansAttention = planAttentionsOf(folders))
+        assertEquals(listOf("beta", "Auth Plan"), openBefore.openWork.areas.map { it.name })
+
+        val settled = folders.setPlanSettled("p-wait", true)
+        assertTrue(planAttentionsOf(settled).isEmpty())
+        val deckAfter = dispatchDeckOf(allSessions, emptyMap(), emptySet(), emptySet(), settled, git, emptyMap(), emptyMap(), DashboardFilters(), now, plansAttention = planAttentionsOf(settled))
+        assertTrue(deckAfter.pulse.plansAttention.isEmpty())
+        assertEquals(listOf("beta"), deckAfter.openWork.areas.map { it.name })
+        assertTrue(deckAfter.cleanup.cleanableSessionCount == 0)
+
+        val boardAfter = dashboardOf(allSessions, emptyMap(), emptySet(), emptySet(), settled, git, emptyMap(), emptyMap(), now)
+        assertEquals(listOf("beta"), boardAfter.unfinished.map { it.name })
+        assertTrue(boardAfter.finished.isEmpty())
+    }
 }

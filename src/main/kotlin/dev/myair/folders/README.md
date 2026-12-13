@@ -11,13 +11,13 @@ The user's folder tree of Folders mode and the plans of plan folders, as one imm
   - `fun startFolder(ancestry: List<Folder>)`: the nearest folder in the ancestry that has a `startDir`.
   - `data class Item(type, id)`: the only type is `SessionFolders.SESSION`.
   - `data class SessionFolders(folders, nextId, unfiled)`:
-    - Queries: `all`, `find`, `folderOf`, `projectFolder(cwd)`, `startFolder(id)`, `ancestry`, `planFolderAt`, `planFoldersOf(dir)`, `planParentFor(dir)` (where a new plan for `dir` goes), `findTask`, `findMilestone`, `taskOf(session)`, `placeOf(session)`, `findByPath`, `pathOf`, `children`, `nameTaken`, `canAddPlan`, `canHold`, `sessionCount`.
+    - Queries: `all`, `find`, `folderOf`, `projectFolder(cwd)`, `startFolder(id)`, `ancestry`, `planFolderAt`, `planFolderOf(session)`, `inSettledPlan(session)`, `planFoldersOf(dir)`, `planParentFor(dir)` (where a new plan for `dir` goes), `findTask`, `findMilestone`, `taskOf(session)`, `placeOf(session)`, `findByPath`, `pathOf`, `children`, `nameTaken`, `canAddPlan`, `canHold`, `sessionCount`.
     - Folder edits: `createFolder`, `rename`, `delete`, `moveFolder`, `assign`, `unfile`, `carryOver(from, to, scanned)`, `bind`, `unbind`, `setWorkdir`, `briefFolder(path, newId)`.
-    - Plan edits: `addPlan`, `removePlan`, `setDescription`, `addMilestone`, `addTask`, `editMilestone`, `editTask`, `moveMilestone`, `moveTask`, `deletePlanItem`, `setConstraints`, `addDecision`, `editDecision`, `addQuestion`, `editQuestion`, `addRequirement`, `editRequirement`, `setReview`, `addBlocker`, `editBlocker`, `deleteEntry`.
+    - Plan edits: `addPlan`, `removePlan`, `setDescription`, `addMilestone`, `addTask`, `editMilestone`, `editTask`, `moveMilestone`, `moveTask`, `deletePlanItem`, `setConstraints`, `addDecision`, `editDecision`, `addQuestion`, `editQuestion`, `addRequirement`, `editRequirement`, `setReview`, `addBlocker`, `editBlocker`, `deleteEntry`, `setPlanSettled`.
     - Storage: `restore(snapshot)`, `restorePlan(folderId, snapshot)`, `toJson()`, `toExternalJson()`, `SessionFolders.parse(text, loadPlan)`.
 - `Plan.kt`
   - `enum PlanStatus`: `PENDING`, `IN_PROGRESS`, `WAITING`, `BLOCKED`, `DONE`, `CANCELED`, serialized as lowercase `label`. It also has `closed` and `PlanStatus.of(label)`.
-  - `data class PlanTask` (`id`, `title`, `status`, `next`, `description`, `dependsOn`, `refs`), `data class Milestone` and `data class Plan` (description, milestones, `constraints`, `decisions`, `questions`, `requirements`, `review`, `next`), with `tasks()`, `openDependenciesOf(taskId)`, `usesVersion5`, `usesVersion6` and `usesVersion7`.
+  - `data class PlanTask` (`id`, `title`, `status`, `next`, `description`, `dependsOn`, `refs`), `data class Milestone` and `data class Plan` (description, milestones, `constraints`, `decisions`, `questions`, `requirements`, `review`, `next`, `settled`), with `tasks()`, `openDependenciesOf(taskId)`, `usesVersion5`, `usesVersion6`, `usesVersion7` and `usesVersion8`.
   - `Requirement` (`status` derived from its evidence: `RequirementStatus` `UNPROVEN`/`NOT_DONE`/`PROVEN`), `EvalKind`, `Decision` with `DecisionStatus` (`ACTIVE`/`REVOKED`), `PlanQuestion`, `Review` with `ReviewStatus`, `Blocker`, `requireEvidence(item)` and `Plan.ENTRY_PREFIXES` (`R`, `D`, `B`, `Q`).
   - `fun progress(tasks)`: `"done/not canceled"`.
 - `FolderChanges.kt`
@@ -80,8 +80,8 @@ These checks throw rather than repair:
   - Nothing is written until the whole list has been applied, so a list lands entirely or not at all.
   - `PlanChanges` addresses only milestones and tasks of the plan of `folderId`.
 - `PlanChanges` `update` accepts the fields of its id's prefix only (`M`/`T`: title, description, status, next; `R`: text, eval, tasks, evidence; `D`: text, status; `Q`: text, resolved; `B`: text, resolved); `add_evidence` appends one item; a milestone's status is `open` or `done`.
-- `SessionFolders.parse` reads versions 1 to 7 and throws on an unknown version or field.
-- `toJson` writes version 7 while a plan holds questions, a revoked decision or a `Q` counter (`Plan.usesVersion7`), else version 6 while a plan holds `dependsOn`/`refs` (`Plan.usesVersion6`), else version 5 while a plan holds a version 5 field (`Plan.usesVersion5`), else version 4. `description`, `next`, `workdir` and active decision `status` appear in the file only when set.
+- `SessionFolders.parse` reads versions 1 to 8 and throws on an unknown version or field.
+- `toJson` writes version 8 while any plan is settled (`Plan.usesVersion8`), else version 7 while a plan holds questions, a revoked decision or a `Q` counter (`Plan.usesVersion7`), else version 6 while a plan holds `dependsOn`/`refs` (`Plan.usesVersion6`), else version 5 while a plan holds a version 5 field (`Plan.usesVersion5`), else version 4. `description`, `next`, `workdir`, `settled` (while false) and active decision `status` appear in the file only when set.
 
 ## Side Effects
 

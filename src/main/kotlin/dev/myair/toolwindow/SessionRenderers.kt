@@ -150,10 +150,11 @@ class SessionRenderer(
                     item.dirs.isNotEmpty() -> projectIcon(Path.of(item.dirs.first()), item.name, d.iconSize)
                     else -> d.grow(AllIcons.Nodes.Folder)
                 }
-                append(item.name)
+                val settledPlan = item.plan?.settled == true
+                append(item.name, if (settledPlan) SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES else SimpleTextAttributes.REGULAR_ATTRIBUTES)
                 val chain = node.path.map { (it as DefaultMutableTreeNode).userObject }.filterIsInstance<Folder>()
                 val starts = startFolder(chain)?.let { "New sessions start in: ${it.startDir} (from ${chain.take(chain.indexOf(it) + 1).joinToString("/") { f -> f.name }})" }
-                toolTipText = describedTooltip(listOfNotNull(starts), item.plan?.description)
+                toolTipText = describedTooltip(listOfNotNull("Settled".takeIf { settledPlan }, starts), item.plan?.description)
                 item.plan?.let { append("  ${progress(it.tasks())}", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
                 BotService.getInstance().bots[item.id]?.getOrNull()?.let { bot ->
                     val enabledTriggers = bot.triggers.count { it.enabled }

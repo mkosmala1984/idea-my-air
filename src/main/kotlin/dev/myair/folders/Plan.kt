@@ -127,6 +127,7 @@ data class Plan(
     val constraints: String? = null, val decisions: List<Decision> = emptyList(),
     val requirements: List<Requirement> = emptyList(), val review: Review? = null,
     val next: Map<String, Int> = emptyMap(), val questions: List<PlanQuestion> = emptyList(),
+    val settled: Boolean = false,
 ) {
     init {
         require(next.keys.all { it in ENTRY_PREFIXES } && next.values.all { it > 1 }) { "bad next $next" }
@@ -205,6 +206,9 @@ data class Plan(
 
     /** Whether the plan holds anything version 7 brought (questions or a non-active decision status). */
     val usesVersion7 get() = questions.isNotEmpty() || decisions.any { it.status != DecisionStatus.ACTIVE } || "Q" in next
+
+    /** Whether the plan holds anything version 8 brought (`settled`). */
+    val usesVersion8 get() = settled
 
     companion object {
         val ENTRY_PREFIXES = setOf("R", "D", "B", "Q")

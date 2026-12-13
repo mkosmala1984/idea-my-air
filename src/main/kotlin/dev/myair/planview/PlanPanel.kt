@@ -82,6 +82,7 @@ class PlanPanel(
     parent: Disposable,
     private val pane: () -> SessionPane? = { null },
     private val managerRuns: () -> Boolean = { false },
+    private val managerId: () -> String? = { null },
 ) : CardPage(parent) {
     private val service = ClaudeSessionsService.getInstance()
     private var view: PlanView? = null
@@ -154,8 +155,9 @@ class PlanPanel(
         val sessions = view.milestones.flatMap { m -> m.tasks.flatMap { it.sessions } }
         val now = Instant.now()
         val filter = currentFilter
+        val manager = managerId()
         // What the panel shows, not whole sessions: a working session's transcript changes them on every refresh.
-        val shown = listOf(view.plan, view.folder.name, open?.edit, filter, codeshape, codeshapeContext.branches, managerRuns(), view.milestones.map { m -> m.tasks.map { t -> t.sessions.map { it.id } } },
+        val shown = listOf(view.plan, view.folder.name, open?.edit, filter, codeshape, codeshapeContext.branches, managerRuns(), manager, manager?.let { it in service.pins.sessions }, view.milestones.map { m -> m.tasks.map { t -> t.sessions.map { it.id } } },
             sessions.map { listOf(it.title, service.live[it.id]?.status, it.id in service.unread, shortAge(it.lastMessage, now)) })
         if (!force && shown == rendered && !focusOpen) return
         rendered = shown
@@ -192,7 +194,10 @@ class PlanPanel(
     private fun Panel.header(view: PlanView) {
         row {
             label(view.folder.name).applyToComponent { font = JBFont.h3().asBold() }.shrinkable()
+            if (view.plan.settled) cell(Chip("Settled"))
             actions(
+                pinToggleAction(),
+                settleToggleAction(),
                 codeshapeToggleAction(),
                 action("Expand All", AllIcons.Actions.Expandall) { foldAll(true) },
                 action("Collapse All", AllIcons.Actions.Collapseall) { foldAll(false) },
@@ -363,6 +368,38 @@ class PlanPanel(
     /** [markdown] as [markdownOrArea] shows it, the area while [edit] is open. */
     internal fun Panel.markdown(edit: PlanEdit, markdown: String?, empty: String?) =
         markdownOrArea(open?.takeIf { it.edit == edit }?.component, markdown, empty, colors, ::save, ::cancel, if (codeshape) codeshapeColors else null, codeshapeContext)
+
+    private fun pinToggleAction(): AnAction = object : DumbAwareToggleAction(
+        "Pin Plan",
+        "Keep this plan's manager session in the pinned list after its process ends",
+        AllIcons.General.Pin_tab,
+    ) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        override fun update(e: AnActionEvent) {
+            super.update(e)
+            e.presentation.isEnabled = managerId() != null
+        }
+        override fun isSelected(e: AnActionEvent): Boolean = managerId()?.let { it in service.pins.sessions } == true
+        override fun setSelected(e: AnActionEvent, state: Boolean) {
+            val id = managerId() ?: return
+            if (state && view?.plan?.settled == true) change { it.setPlanSettled(folderId, false) }
+            service.updatePins { pins -> if (state) pins.pin(listOf(id)) else pins.unpin(listOf(id)) }
+        }
+    }
+
+    private fun settleToggleAction(): AnAction = object : DumbAwareToggleAction(
+        "Settled",
+        "Hide this plan and its sessions from the sessions list and the dashboard; Show All Sessions shows it again",
+        AllIcons.Actions.Checked,
+    ) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        override fun isSelected(e: AnActionEvent) = view?.plan?.settled == true
+        override fun setSelected(e: AnActionEvent, state: Boolean) {
+            if (view?.plan?.settled == state) return
+            change { it.setPlanSettled(folderId, state) }
+            if (state) managerId()?.let { id -> service.updatePins { it.unpin(listOf(id)) } }
+        }
+    }
 
     private fun codeshapeToggleAction(): AnAction = object : DumbAwareToggleAction(
         "Codeshape",

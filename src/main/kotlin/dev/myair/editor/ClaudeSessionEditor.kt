@@ -26,6 +26,8 @@ import dev.myair.actions.distillAndContinue
 import dev.myair.actions.showContinueMenu
 import dev.myair.claude.ClaudeSession
 import dev.myair.service.ClaudeSessionsService
+import dev.myair.toolwindow.PIN
+import dev.myair.toolwindow.SETTLE
 import dev.myair.toolwindow.TURN_INTO_PLAN_TOOLTIP
 import dev.myair.toolwindow.canTurnIntoPlan
 import dev.myair.toolwindow.turnIntoPlan
@@ -48,6 +50,8 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
     override val pane = SessionPane(project, file, checkFirst = file.restored).also { Disposer.register(this, it) }
     private val header = SessionHeader(
         listOf(
+            PinSessionHeaderAction(file),
+            SettleSessionHeaderAction(file),
             SessionFontHeaderAction(),
             CopySessionReferenceHeaderAction(file),
             ToggleRepliesHeaderAction(pane),
@@ -83,6 +87,30 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
     override fun addPropertyChangeListener(listener: PropertyChangeListener) {}
     override fun removePropertyChangeListener(listener: PropertyChangeListener) {}
     override fun dispose() {}
+}
+
+/** In a session tab's header: pins or unpins the current session ([PIN]). */
+private class PinSessionHeaderAction(private val file: ClaudeSessionVirtualFile) :
+    DumbAwareToggleAction(PIN.text, PIN.description, PIN.icon) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun isSelected(e: AnActionEvent) = file.sessionId in ClaudeSessionsService.getInstance().pins.sessions
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        ClaudeSessionsService.getInstance().updatePins { pins ->
+            if (state) pins.pin(listOf(file.sessionId)) else pins.unpin(listOf(file.sessionId))
+        }
+    }
+}
+
+/** In a session tab's header: settles or unsettles the current session ([SETTLE]). */
+private class SettleSessionHeaderAction(private val file: ClaudeSessionVirtualFile) :
+    DumbAwareToggleAction(SETTLE.text, SETTLE.description, SETTLE.icon) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun isSelected(e: AnActionEvent) = file.sessionId in ClaudeSessionsService.getInstance().pins.settled
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+        ClaudeSessionsService.getInstance().updatePins { pins ->
+            if (state) pins.settle(listOf(file.sessionId)) else pins.unsettle(listOf(file.sessionId))
+        }
+    }
 }
 
 /**

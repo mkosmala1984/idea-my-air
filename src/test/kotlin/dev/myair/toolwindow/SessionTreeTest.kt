@@ -513,4 +513,11 @@ class SessionTreeTest {
         val root = foldersTree(SessionFolders(listOf(Folder("rev", "Review"))), emptyList(), NO_BRANCH, NO_WORKTREES, null)
         assertEquals(FolderSummary(0, null, 2), folderSummary(find(root, "rev"), { reviewBlockers(it, reviews) ?: 0 }) { null })
     }
+
+    @Test
+    fun `a settled plan folder is hidden from the folders tree unless showSettled is true`() {
+        val settled = planned.setPlanSettled("shop", true)
+        assertEquals("recent(s2), empty, sessions(${Path.of("/tf")}(s2))", shape(foldersTree(settled, tasked.filterNot(settled::inSettledPlan), NO_BRANCH, NO_WORKTREES, RECENT_COUNT, null, showSettled = false)))
+        assertEquals("recent(s3, s2, s1), shop(fix, M1(T2(s3), T3), M4, no task shop(s1)), empty, sessions(${Path.of("/tf")}(s2))", shape(foldersTree(settled, tasked, NO_BRANCH, NO_WORKTREES, RECENT_COUNT, null, showSettled = true)))
+    }
 }

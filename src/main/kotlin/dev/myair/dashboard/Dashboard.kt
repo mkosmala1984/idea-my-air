@@ -71,7 +71,7 @@ fun dashboardOf(
     sessions: List<ClaudeSession>, live: Map<String, LiveSession>, settled: Set<String>, unread: Set<String>,
     folders: SessionFolders, git: Map<String, Result<SessionGit>>, analyses: Map<String, Analysis>, failures: Map<String, String>, now: Instant,
 ): Dashboard {
-    val shown = sessions.filter { it.id !in settled }
+    val shown = sessions.filter { it.id !in settled && !folders.inSettledPlan(it) }
     fun nowRank(s: ClaudeSession) = when {
         live[s.id]?.status == SessionStatus.NEEDS_INPUT -> 0
         live[s.id]?.status == SessionStatus.WORKING -> 1

@@ -53,8 +53,6 @@ private val INBOX_BORDER = JBColor(0xE2E5EC, 0x393B40)
 private val INBOX_AMBER_BORDER = JBColor(0xF2D28B, 0x6E5629)
 private val INBOX_AMBER_TEXT = JBColor(0x7A4E00, 0xF2C76E)
 private val INBOX_AMBER_BUTTON = JBColor(0xD9820B, 0xD9962B)
-private val INBOX_CAUGHT_UP_BG = JBColor(0xE8F7EE, 0x1E3529)
-private val INBOX_CAUGHT_UP_FG = JBColor(0x1F7A47, 0x68D391)
 private val INBOX_TOAST_BG = JBColor(0x1F232B, 0xECEEF2)
 private val INBOX_TOAST_FG = JBColor(0xF7F8FA, 0x1A1D24)
 private val INBOX_BAR_TRACK = JBColor(0xE2E5EC, 0x45474D)
@@ -62,7 +60,7 @@ private val INBOX_ACTIVE_BAR = JBColor(0x3574F0, 0x4B85F5)
 
 /**
  * Zero-Shift Inbox view of the Claude Sessions tool window:
- * 1. **Needs you** (amber focus cards with `Settle` + `Jump in`, or a calm `All caught up` bar when clear)
+ * 1. **Needs you** (amber focus cards with `Settle` + `Jump in`; hidden when empty)
  * 2. **In motion** (unread and working sessions with live progress bar)
  * 3. **Quiet · Pinned** (high-contrast titles even when offline; hover-revealed `Pin` / `Settle`)
  * 4. **Browse folders** (collapsible embedded folder tree with full drag-and-drop and context menu)
@@ -131,7 +129,9 @@ class InboxPanel(
     private val sectionsArea = JPanel().apply {
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         isOpaque = false
+        isVisible = false
     }
+    private val sectionsDivider = sectionDivider().apply { isVisible = false }
 
     private val foldersHeader = JPanel(BorderLayout())
     private val foldersContainer = JPanel(BorderLayout()).apply { isOpaque = false }
@@ -188,7 +188,7 @@ class InboxPanel(
         sectionsArea.addMouseMotionListener(hoverTracker)
 
         body.add(sectionsArea)
-        body.add(sectionDivider())
+        body.add(sectionsDivider)
         body.add(foldersHeader)
         body.add(foldersContainer)
         body.add(sectionDivider())
@@ -383,11 +383,9 @@ class InboxPanel(
         val itemGap = JBUI.scale(if (compact) 5 else 7)
 
         // 1. NEEDS YOU
-        sectionsArea.add(sectionHeader("NEEDS YOU", shown.needsYou.size, if (shown.needsYou.isNotEmpty()) INBOX_AMBER_TEXT else JBUI.CurrentTheme.ContextHelp.FOREGROUND))
-        sectionsArea.add(Box.createVerticalStrut(JBUI.scale(6)))
-        if (shown.needsYou.isEmpty()) {
-            sectionsArea.add(allCaughtUpBanner(shown.inMotion.size))
-        } else {
+        if (shown.needsYou.isNotEmpty()) {
+            sectionsArea.add(sectionHeader("NEEDS YOU", shown.needsYou.size, INBOX_AMBER_TEXT))
+            sectionsArea.add(Box.createVerticalStrut(JBUI.scale(6)))
             shown.needsYou.forEachIndexed { idx, session ->
                 if (idx > 0) sectionsArea.add(Box.createVerticalStrut(itemGap))
                 sectionsArea.add(needsYouCard(session))
@@ -396,7 +394,7 @@ class InboxPanel(
 
         // 2. IN MOTION
         if (shown.inMotion.isNotEmpty()) {
-            sectionsArea.add(Box.createVerticalStrut(sectionGap))
+            if (sectionsArea.componentCount > 0) sectionsArea.add(Box.createVerticalStrut(sectionGap))
             sectionsArea.add(sectionHeader("IN MOTION", shown.inMotion.size, JBUI.CurrentTheme.ContextHelp.FOREGROUND))
             sectionsArea.add(Box.createVerticalStrut(JBUI.scale(6)))
             shown.inMotion.forEachIndexed { idx, session ->
@@ -407,7 +405,7 @@ class InboxPanel(
 
         // 3. QUIET · PINNED
         if (shown.quiet.isNotEmpty()) {
-            sectionsArea.add(Box.createVerticalStrut(sectionGap))
+            if (sectionsArea.componentCount > 0) sectionsArea.add(Box.createVerticalStrut(sectionGap))
             sectionsArea.add(sectionHeader("QUIET · PINNED", shown.quiet.size, JBUI.CurrentTheme.ContextHelp.FOREGROUND))
             sectionsArea.add(Box.createVerticalStrut(JBUI.scale(4)))
             shown.quiet.forEachIndexed { idx, session ->
@@ -416,8 +414,14 @@ class InboxPanel(
             }
         }
 
+        val hasSections = sectionsArea.componentCount > 0
+        sectionsArea.isVisible = hasSections
+        sectionsDivider.isVisible = hasSections
+
         sectionsArea.revalidate()
         sectionsArea.repaint()
+        body.revalidate()
+        body.repaint()
     }
 
     private fun sectionHeader(label: String, count: Int, fg: Color): JComponent = JPanel(BorderLayout()).apply {
@@ -435,31 +439,6 @@ class InboxPanel(
         add(title, BorderLayout.WEST)
         add(num, BorderLayout.EAST)
         maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
-    }
-
-    private fun allCaughtUpBanner(inMotionCount: Int): JComponent = object : JPanel(BorderLayout()) {
-        init {
-            isOpaque = false
-            alignmentX = Component.LEFT_ALIGNMENT
-            border = JBUI.Borders.empty(8, 12)
-            val text = if (inMotionCount > 0) "✓ All caught up · $inMotionCount in motion" else "✓ All caught up"
-            add(JBLabel(text).apply {
-                font = baseFont.deriveFont(Font.PLAIN, (baseFont.size2D - JBUIScale.scale(0.5f)).coerceAtLeast(12f))
-                foreground = INBOX_CAUGHT_UP_FG
-            }, BorderLayout.WEST)
-            maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
-        }
-        override fun paintComponent(g: Graphics) {
-            val g2 = g.create() as Graphics2D
-            try {
-                GraphicsUtil.setupAAPainting(g2)
-                val arc = JBUI.scale(8)
-                g2.color = INBOX_CAUGHT_UP_BG
-                g2.fillRoundRect(0, 0, width, height, arc, arc)
-            } finally {
-                g2.dispose()
-            }
-        }
     }
 
     private fun needsYouCard(session: ClaudeSession): JComponent {

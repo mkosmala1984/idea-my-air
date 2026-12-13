@@ -168,7 +168,7 @@ class ClaudeSessionsService : Disposable {
                 // a broken pins.json throws, which the IDE reports as an error.
                 val pinned = pinStore.update { it.prune(scanned, current) }
                 // Before the check below: a session the user looked at changes the board and nothing else.
-                val unreadChanged = updateBoard(scanned, current, pinned.settled)
+                val unreadChanged = updateBoard(scanned, current, effectiveSettled(scanned, pinned.settled, read))
                 // On every refresh, changed or not: an idle detached session changes nothing, yet its time runs out.
                 SessionTerminals.getInstance().retireIdle(
                     current, scanned.associateBy { it.id }, Instant.now(),
@@ -227,10 +227,13 @@ class ClaudeSessionsService : Disposable {
 
     /** Called on the EDT when the user may look at a session: a tab selected, the IDE window activated. */
     fun lookedAt() {
-        if (!updateBoard(sessions, live, pins.settled)) return
+        if (!updateBoard(sessions, live, effectiveSettled(sessions, pins.settled, folders))) return
         retargetTabs()
         changed()
     }
+
+    private fun effectiveSettled(sessions: List<ClaudeSession>, settled: Set<String>, folders: SessionFolders): Set<String> =
+        settled + sessions.filter(folders::inSettledPlan).map { it.id }
 
     /** Writes the board ([BoardWriter.update]); returns whether [unread] changed. */
     private fun updateBoard(sessions: List<ClaudeSession>, live: Map<String, LiveSession>, settled: Set<String>): Boolean {
@@ -250,6 +253,7 @@ class ClaudeSessionsService : Disposable {
         val canvases = CanvasService.getInstance().onDiskIds
         val bots = BotService.getInstance().onDiskIds
         state = state.copy(folders = structure.update(source) { before -> op(before).also { refuseKindPlacement(before, it, reviews, canvases, bots = bots) } })
+        if (updateBoard(sessions, live, effectiveSettled(sessions, pins.settled, folders))) retargetTabs()
         changed()
     }
 
@@ -257,7 +261,7 @@ class ClaudeSessionsService : Disposable {
     fun updatePins(op: (Pins) -> Pins) {
         state = state.copy(pins = pinStore.update(op))
         // Settling a session takes it out of the flyout's "Recent" group.
-        if (updateBoard(sessions, live, pins.settled)) retargetTabs()
+        if (updateBoard(sessions, live, effectiveSettled(sessions, pins.settled, folders))) retargetTabs()
         changed()
     }
 

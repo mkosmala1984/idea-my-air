@@ -133,11 +133,11 @@ fun projectsTree(sessions: List<ClaudeSession>, branchOf: (Path) -> String?) = n
 fun foldersTree(
     structure: SessionFolders, sessions: List<ClaudeSession>, branchOf: (Path) -> String?, worktreesOf: (Path) -> List<WorktreeRow>,
     filter: ((ClaudeSession) -> Boolean)?,
-) = foldersTree(structure, sessions, branchOf, worktreesOf, RECENT_COUNT, filter)
+) = foldersTree(structure, sessions, branchOf, worktreesOf, RECENT_COUNT, filter, false)
 
 fun foldersTree(
     structure: SessionFolders, sessions: List<ClaudeSession>, branchOf: (Path) -> String?, worktreesOf: (Path) -> List<WorktreeRow>,
-    recentCount: Int, filter: ((ClaudeSession) -> Boolean)?,
+    recentCount: Int, filter: ((ClaudeSession) -> Boolean)?, showSettled: Boolean = false,
 ): DefaultMutableTreeNode {
     val sessionNode = { session: ClaudeSession -> sessionNode(session, branchOf) }
     val shown = filter?.let(sessions::filter) ?: sessions
@@ -156,6 +156,7 @@ fun foldersTree(
         })
     }
     fun folderNode(folder: Folder): DefaultMutableTreeNode? {
+        if (!showSettled && folder.plan?.settled == true) return null
         val own = places[folder.id].orEmpty().map(sessionNode)
         val children = folder.folders.mapNotNull(::folderNode) + listOfNotNull(worktreesNode(folder)) +
             if (folder.plan == null) own else planNodes(folder) + listOfNotNull(own.takeIf { it.isNotEmpty() }?.let { node(NoTask(folder), it) })

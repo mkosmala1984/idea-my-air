@@ -209,4 +209,31 @@ class PlanTest {
             assertTrue("not done: <text>" in e.message!!, e.message)
         }
     }
+
+    @Test
+    fun `settling a plan writes settled only when true, round-trips through structure and plan files, and identifies sessions in it`() {
+        val base = SessionFolders().createFolder(null, "p", "Plan", plan = Plan())
+            .addMilestone("p", "M").addTask("M1", "T").assign("mgr", "p")
+        assertFalse("settled" in base.toJson())
+        assertFalse("settled" in PlanFilesStore.serializePlan(base.find("p")!!.plan!!))
+
+        val settled = base.setPlanSettled("p", true)
+        assertTrue(settled.find("p")!!.plan!!.settled)
+        assertTrue("\"settled\": true" in settled.toJson())
+        assertEquals(settled, SessionFolders.parse(settled.toJson()))
+        val planJson = PlanFilesStore.serializePlan(settled.find("p")!!.plan!!)
+        assertEquals(settled.find("p")!!.plan!!, PlanFilesStore.parsePlan(planJson))
+
+        val taskSession = session("s1", "/app", planTask = "T2")
+        val managerSession = session("mgr", "/app")
+        val otherSession = session("other", "/app")
+        assertTrue(settled.inSettledPlan(taskSession))
+        assertTrue(settled.inSettledPlan(managerSession))
+        assertFalse(settled.inSettledPlan(otherSession))
+        assertFalse(base.inSettledPlan(taskSession))
+
+        val unsettled = settled.setPlanSettled("p", false)
+        assertFalse(unsettled.find("p")!!.plan!!.settled)
+        assertFalse("settled" in unsettled.toJson())
+    }
 }

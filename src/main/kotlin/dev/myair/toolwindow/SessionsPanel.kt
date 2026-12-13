@@ -67,6 +67,7 @@ import dev.myair.claude.SessionStatus
 import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.CopySessionReferenceAction
 import dev.myair.editor.projectBase
+import dev.myair.folders.ChangeSource
 import dev.myair.folders.Folder
 import dev.myair.service.ActiveSession
 import dev.myair.service.ClaudeSessionsService
@@ -266,7 +267,9 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
                 { DefaultTreeUI.getBackground(target, target.getPathForRow(it), it, target.isRowSelected(it)) ?: target.background }, trailerButtons, ::density,
             )
             target.activeRows = {
-                (0 until target.rowCount).filter { sessionAt(target.getPathForRow(it))?.id == activeId }.map(target::getRowBounds)
+                activeId?.let { id ->
+                    (0 until target.rowCount).filter { sessionAt(target.getPathForRow(it))?.id == id }.map(target::getRowBounds)
+                }.orEmpty()
             }
         }
         installTrailerAndBars(tree)
@@ -346,7 +349,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             }
             override fun actionPerformed(e: AnActionEvent) = chooseWorkspaces()
         }
-        val showAll = object : ToggleAction("Show All Sessions", "Show settled sessions in the list and the tree too", AllIcons.Actions.Show), DumbAware {
+        val showAll = object : ToggleAction("Show All Sessions", "Show settled sessions and plans in the list and the tree too", AllIcons.Actions.Show), DumbAware {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun isSelected(e: AnActionEvent) = showSettled
             override fun setSelected(e: AnActionEvent, state: Boolean) {
@@ -382,8 +385,27 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             val del = FolderAction("Delete...", AllIcons.Actions.GC, showFolderActions, { editable() && ed.canRename() }, ed::delete)
             del.registerCustomShortcutSet(CommonShortcuts.getDelete(), target)
             fun on(test: (Any?) -> Boolean) = { showFolderActions() && test(ed.selected()) }
+            val settlePlan = object : ToggleAction("Settled", "Hide this plan and its sessions from the sessions list and the dashboard; Show All Sessions shows it again", AllIcons.Actions.Checked), DumbAware {
+                init {
+                    templatePresentation.keepPopupOnPerform = KeepPopupOnPerform.Never
+                }
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                override fun update(e: AnActionEvent) {
+                    super.update(e)
+                    val plan = ed.selectedFolder()?.plan
+                    e.presentation.isVisible = showFolderActions() && plan != null
+                    e.presentation.isEnabled = editable() && plan != null
+                }
+                override fun isSelected(e: AnActionEvent) = ed.selectedFolder()?.plan?.settled == true
+                override fun setSelected(e: AnActionEvent, state: Boolean) {
+                    ed.selectedFolder()?.let { folder ->
+                        service.updateFolders(ChangeSource.UI) { it.setPlanSettled(folder.id, state) }
+                    }
+                }
+            }
             val plans = listOf(
                 FolderAction("Open Plan", AllIcons.Nodes.Target, on { ed.selectedPlanFolder() != null }, { true }) { PlanOpener.open(project, ed.selectedPlanFolder()!!.id) },
+                settlePlan,
                 FolderAction("Open Review", AllIcons.Actions.Preview, on { it is Folder && it.id in ReviewService.getInstance().reviews }, { true }) { ReviewOpener.open(project, ed.selectedFolder()!!.id) },
                 FolderAction("Open Canvas", CANVAS_ICON, on { it is Folder && it.id in CanvasService.getInstance().canvases }, { true }) { CanvasOpener.open(project, ed.selectedFolder()!!.id) },
                 FolderAction("Open Bot", BOT_ICON, on { it is Folder && it.id in BotService.getInstance().bots }, { true }) { BotOpener.open(project, ed.selectedFolder()!!.id) },
@@ -945,7 +967,10 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         }
     }
 
-    private fun shownSessions() = service.pins.shown(service.listed, showSettled)
+    private fun shownSessions(): List<ClaudeSession> {
+        val byPins = service.pins.shown(service.listed, showSettled)
+        return if (showSettled) byPins else byPins.filterNot(service.folders::inSettledPlan)
+    }
 
     /** [shownSessions] less those older than [maxAgeDays]; the list above keeps them, as it holds running and pinned ones. */
     private fun treeSessions(): List<ClaudeSession> {
@@ -963,7 +988,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             ?: NEEDS_INPUT_TINT.takeIf { service.live[pinned.model.getElementAt(row).id]?.status == SessionStatus.NEEDS_INPUT }
             ?: RenderingUtil.getBackground(pinned)
 
-    private fun isSettled(session: ClaudeSession) = session.id in service.pins.settled
+    private fun isSettled(session: ClaudeSession) = session.id in service.pins.settled || service.folders.inSettledPlan(session)
 
     private fun isUnread(session: ClaudeSession) = session.id in service.unread
 
@@ -1058,7 +1083,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             tree.model = DefaultTreeModel(
                 when {
                     error != null -> DefaultMutableTreeNode()
-                    foldersMode -> foldersTree(service.folders, treeSessions(), branches::get, { worktrees[it].orEmpty() }, recentCount, filter)
+                    foldersMode -> foldersTree(service.folders, treeSessions(), branches::get, { worktrees[it].orEmpty() }, recentCount, filter, showSettled)
                     else -> projectsTree(filter?.let(treeSessions()::filter) ?: treeSessions(), branches::get)
                 },
             )
@@ -1076,7 +1101,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
     private fun renderInboxTrees(query: String, activeFilter: ((ClaudeSession) -> Boolean)?) {
         val sessions = treeSessions()
         val foldersRoot = if (service.foldersError != null) DefaultMutableTreeNode() else
-            foldersTree(service.folders, sessions, branches::get, { worktrees[it].orEmpty() }, recentCount, activeFilter)
+            foldersTree(service.folders, sessions, branches::get, { worktrees[it].orEmpty() }, recentCount, activeFilter, showSettled)
         val visibleWs = visibleWorkspaces(allWorkspaceChoices, selectedWorkspaces)
             .map { WorkspaceItem(it.path, it.name, it.open) }
         val wsRoot = workspacesTree(visibleWs, { workspaceWorktrees[it].orEmpty() }, sessions, branches::get, activeFilter)

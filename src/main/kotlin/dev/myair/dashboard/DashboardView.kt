@@ -320,7 +320,7 @@ fun dispatchDeckOf(
     orphanedWorktrees: List<OrphanedWorktree> = emptyList(),
     worktreeStatuses: Map<String, WorktreeStatus> = emptyMap(),
 ): DispatchDeck {
-    val shown = sessions.filter { it.id !in settled }
+    val shown = sessions.filter { it.id !in settled && !folders.inSettledPlan(it) }
     val projects = shown.map { projectName(it.project) }.distinct().sorted()
 
     fun pulseItem(session: ClaudeSession): PulseSession {

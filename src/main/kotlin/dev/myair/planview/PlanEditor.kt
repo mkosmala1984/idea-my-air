@@ -30,7 +30,12 @@ class PlanEditor(project: Project, private val file: PlanVirtualFile) : ManagerT
     override fun nameNow() = service.folders.find(file.folderId)?.takeIf { it.plan != null }?.name
 
     override fun content() = JBScrollPane(
-        PlanPanel(project, file.folderId, this, { pane }, { manager?.let(SessionTerminals.getInstance()::runs) == true }).also { panel = it },
+        PlanPanel(
+            project, file.folderId, this,
+            pane = { pane },
+            managerRuns = { manager?.let(SessionTerminals.getInstance()::runs) == true },
+            managerId = { manager?.sessionId },
+        ).also { panel = it },
         ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER,
     )
 
