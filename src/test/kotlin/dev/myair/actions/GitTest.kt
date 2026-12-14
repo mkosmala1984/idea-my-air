@@ -602,6 +602,50 @@ class GitTest {
     }
 
     @Test
+    fun `a branch merged into a non-default remote branch and deleted on remote reports zero unpushed and its merge`() {
+        val origin = init("origin-remote")
+        git(origin, "switch", "-c", "release/public")
+        origin.resolve("rel.txt").writeText("rel")
+        git(origin, "add", "rel.txt")
+        git(origin, "commit", "-m", "release base")
+        git(origin, "switch", "main")
+
+        val clone = dir.resolve("clone-remote")
+        git(dir, "clone", origin.toString(), clone.toString())
+
+        // Branch off origin/release/public, commit, push, merge into release/public on remote, then delete remote branch and prune.
+        git(clone, "switch", "-c", "feat/on-release", "origin/release/public")
+        clone.resolve("feat.txt").writeText("feat")
+        git(clone, "add", "feat.txt")
+        git(clone, "commit", "-m", "feat work")
+        git(clone, "push", "-u", "origin", "feat/on-release")
+
+        git(origin, "switch", "release/public")
+        git(origin, "merge", "--no-ff", "-m", "Merged in feat/on-release (pull request #77)", "feat/on-release")
+        val mergeSha = git(origin, "rev-parse", "HEAD")
+        git(origin, "branch", "-D", "feat/on-release")
+        git(origin, "switch", "main")
+
+        git(clone, "fetch", "--prune", "origin")
+        assertEquals(BranchFate(0, BranchFate.Merged(mergeSha, 77)), Git.branchFate(clone, "feat/on-release"))
+
+        // Also test fast-forward merge into non-default remote branch with remote branch deleted -> 0 unpushed.
+        git(clone, "switch", "-c", "feat/ff-release", "origin/release/public")
+        clone.resolve("ff.txt").writeText("ff")
+        git(clone, "add", "ff.txt")
+        git(clone, "commit", "-m", "ff work")
+        git(clone, "push", "-u", "origin", "feat/ff-release")
+
+        git(origin, "switch", "release/public")
+        git(origin, "merge", "--ff-only", "feat/ff-release")
+        git(origin, "branch", "-D", "feat/ff-release")
+        git(origin, "switch", "main")
+
+        git(clone, "fetch", "--prune", "origin")
+        assertEquals(BranchFate(0, null), Git.branchFate(clone, "feat/ff-release"))
+    }
+
+    @Test
     fun `changedLines gives old-side ranges since a commit, uncommitted edits included`() {
         val repo = init("ranges")
         repo.resolve("a.txt").writeText((1..10).joinToString("\n", postfix = "\n"))

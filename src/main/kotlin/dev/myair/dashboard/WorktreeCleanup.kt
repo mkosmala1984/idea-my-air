@@ -2,6 +2,7 @@ package dev.myair.dashboard
 
 import dev.myair.actions.Git
 import dev.myair.actions.Worktree
+import dev.myair.actions.mapParallel
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import java.nio.file.Path
@@ -12,7 +13,17 @@ data class WorktreeScan(
     val sessionWorktrees: Map<String, WorktreeStatus>,
     val orphaned: List<OrphanedWorktree>,
     val errors: List<String>,
-)
+) {
+    /** Returns a copy of this scan with any worktrees matching [removedPaths] pruned out immediately. */
+    fun withoutWorktrees(removedPaths: Collection<Path>): WorktreeScan {
+        if (removedPaths.isEmpty()) return this
+        val normalized = removedPaths.mapTo(HashSet()) { it.toAbsolutePath().normalize() }
+        return copy(
+            sessionWorktrees = sessionWorktrees.filterValues { it.path.toAbsolutePath().normalize() !in normalized },
+            orphaned = orphaned.filter { it.path.toAbsolutePath().normalize() !in normalized },
+        )
+    }
+}
 
 /** A validated removal target grouping one eligible linked worktree with its associated cleanup session ids. */
 data class RemovalTarget(
@@ -76,8 +87,11 @@ fun scanWorktrees(
             continue
         }
         // allTrees.first() is the main checkout and is never removable or orphaned.
-        for (tree in allTrees.drop(1)) {
-            val cleanResult = runCatching { Git.uncommitted(tree.path).isEmpty() }
+        val linkedTrees = allTrees.drop(1)
+        val cleanChecks = mapParallel(linkedTrees) { tree ->
+            tree to runCatching { Git.uncommitted(tree.path).isEmpty() }
+        }
+        for ((tree, cleanResult) in cleanChecks) {
             val isClean = cleanResult.getOrDefault(false)
             val uncleanReason = cleanResult.exceptionOrNull()?.let { it.message ?: it.toString() }
                 ?: "Worktree has uncommitted changes"
@@ -152,14 +166,17 @@ fun batchRemovalTargets(
 
 /**
  * Executes [Git.removeWorktree] for each target in [targets], never aborting remaining removals on failure. Off EDT.
+ * When [force] is true, uncommitted/untracked files in unlocked, unused linked worktrees are discarded.
  */
 fun removeWorktreesBatch(
     targets: List<RemovalTarget>,
+    force: Boolean = false,
     inUse: (Path) -> Boolean,
 ): List<RemovalOutcome> =
     targets.map { target ->
         val error = runCatching {
-            Git.removeWorktree(target.mainRoot, target.tree, inUse)
+            if (force) Git.forceRemoveWorktree(target.mainRoot, target.tree, inUse)
+            else Git.removeWorktree(target.mainRoot, target.tree, inUse)
         }.exceptionOrNull()?.let { it.message ?: it.toString() }
         RemovalOutcome(target, error)
     }

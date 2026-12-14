@@ -163,6 +163,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         val liveCwds: Map<String, Path>,
         val runningDirs: List<Path>,
         val generation: Int,
+        val serviceWorktreeGeneration: Int,
     )
 
     private data class WorktreeScanRequest(
@@ -509,6 +510,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
             liveCwds = live.mapValues { it.value.cwd },
             runningDirs = runningDirs,
             generation = worktreeGeneration,
+            serviceWorktreeGeneration = service.worktreeGeneration,
         )
         val req = WorktreeScanRequest(key, sessions, live)
         if (force || worktreeReads.asked != req) {
@@ -702,8 +704,15 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                         isFocusable = false
                         toolTipText = "Preview merged, empty, stale, and blocked worktrees with optional branch deletion"
                         addActionListener {
-                            showWorktreeCleanup(project, collectCandidateDirsOnEdt()) {
-                                updateWorktrees(force = true)
+                            showWorktreeCleanup(project, collectCandidateDirsOnEdt()) { report ->
+                                val removedPaths = report.outcomes
+                                    .filter { it.worktreeRemoved }
+                                    .map { it.candidate.tree.path }
+                                if (removedPaths.isNotEmpty()) {
+                                    worktreeScan = worktreeScan?.withoutWorktrees(removedPaths)
+                                } else {
+                                    updateWorktrees(force = true)
+                                }
                                 rebuild(forceInspector = true)
                             }
                         }
@@ -990,7 +999,29 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                         }
                     }
                     if (cleanup.orphanedWorktrees.isNotEmpty() || scanErrors.isNotEmpty()) {
-                        listContent.add(listSectionHeader("Orphaned Worktrees", cleanup.orphanedWorktrees.size, TONE_NEUTRAL))
+                        val removableOrphans = cleanup.orphanedWorktrees.filter { it.removable }
+                        val dirtyOrphans = cleanup.orphanedWorktrees.filter { !it.locked && !it.clean }
+                        val headerLinks = buildList<JComponent> {
+                            if (removableOrphans.isNotEmpty()) {
+                                add(ActionLink("Remove all clean (${removableOrphans.size})") {
+                                    confirmAndRemoveOrphaned(removableOrphans)
+                                })
+                            }
+                            if (dirtyOrphans.isNotEmpty()) {
+                                add(ActionLink("Force remove uncommitted (${dirtyOrphans.size})") {
+                                    confirmAndForceRemoveOrphaned(dirtyOrphans)
+                                })
+                            }
+                        }
+                        val headerTrailing: JComponent? = when (headerLinks.size) {
+                            0 -> null
+                            1 -> headerLinks.single()
+                            else -> JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(10), 0)).apply {
+                                isOpaque = false
+                                headerLinks.forEach(::add)
+                            }
+                        }
+                        listContent.add(listSectionHeader("Orphaned Worktrees", cleanup.orphanedWorktrees.size, TONE_NEUTRAL, headerTrailing))
                         for (err in scanErrors) {
                             listContent.add(JBLabel(err).apply {
                                 foreground = TONE_RED.fg
@@ -1006,9 +1037,11 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                                 if (wt.clean) add(Triple("clean", TONE_GREEN, null))
                                 else add(Triple("uncommitted", TONE_ORANGE, "Worktree has uncommitted changes"))
                             }
-                            val removeLink = if (wt.removable) {
-                                ActionLink("Remove") { confirmAndRemoveSingleOrphaned(wt) }
-                            } else null
+                            val removeLink = when {
+                                wt.removable -> ActionLink("Remove") { confirmAndRemoveSingleOrphaned(wt) }
+                                !wt.locked && !wt.clean -> ActionLink("Force Remove") { confirmAndForceRemoveOrphaned(listOf(wt)) }
+                                else -> null
+                            }
                             val panel = attentionListRow(
                                 icon = AllIcons.Vcs.Branch,
                                 title = wt.path.fileName?.toString() ?: wt.path.toString(),
@@ -1457,6 +1490,11 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                     isFocusable = false
                     addActionListener { confirmAndRemoveSingleOrphaned(wt) }
                 })
+            } else if (!wt.locked && !wt.clean) {
+                add(JButton("Force Remove Worktree").apply {
+                    isFocusable = false
+                    addActionListener { confirmAndForceRemoveOrphaned(listOf(wt)) }
+                })
             }
             if (wt.path.isDirectory()) {
                 add(JButton("Open in Terminal").apply {
@@ -1737,7 +1775,9 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
             }
             val unpushed = factsValue?.fate?.unpushed ?: 0
             if (unpushed > 0) {
-                badges.add(StatusPill("$unpushed unpushed commit" + if (unpushed == 1) "" else "s", TONE_BLUE))
+                val sessionBranch = session.lastBranch
+                val suffix = if (sessionBranch != null && sessionBranch != gitState?.branch) " on $sessionBranch" else ""
+                badges.add(StatusPill("$unpushed unpushed commit" + (if (unpushed == 1) "" else "s") + suffix, TONE_BLUE))
             }
             if (badges.componentCount > 0) {
                 card.add(badges)
@@ -2068,36 +2108,69 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
             .flatMap { listOf(it.cwd, it.workDir) }
     }
 
-    private fun confirmAndRemoveSingleOrphaned(wt: OrphanedWorktree) {
-        if (!wt.removable) return
-        val target = RemovalTarget(
-            mainRoot = wt.mainRoot,
-            tree = dev.myair.actions.Worktree(wt.path, wt.branch, wt.locked),
-            sessionIds = emptyList(),
-        )
-        confirmAndRemoveWorktrees(listOf(target), settleSessions = false)
+    private fun confirmAndRemoveSingleOrphaned(wt: OrphanedWorktree) =
+        confirmAndRemoveOrphaned(listOf(wt))
+
+    private fun confirmAndRemoveOrphaned(orphans: List<OrphanedWorktree>) {
+        val targets = orphans.filter { it.removable }.map { wt ->
+            RemovalTarget(
+                mainRoot = wt.mainRoot,
+                tree = dev.myair.actions.Worktree(wt.path, wt.branch, wt.locked),
+                sessionIds = emptyList(),
+            )
+        }
+        confirmAndRemoveWorktrees(targets, settleSessions = false)
     }
 
-    private fun confirmAndRemoveWorktrees(targets: List<RemovalTarget>, settleSessions: Boolean) {
+    private fun confirmAndForceRemoveOrphaned(orphans: List<OrphanedWorktree>) {
+        val targets = orphans.filter { !it.locked && !it.clean }.map { wt ->
+            RemovalTarget(
+                mainRoot = wt.mainRoot,
+                tree = dev.myair.actions.Worktree(wt.path, wt.branch, wt.locked),
+                sessionIds = emptyList(),
+            )
+        }
+        confirmAndRemoveWorktrees(targets, settleSessions = false, force = true)
+    }
+
+    private fun confirmAndRemoveWorktrees(targets: List<RemovalTarget>, settleSessions: Boolean, force: Boolean = false) {
         if (targets.isEmpty()) return
-        val listedTrees = targets.joinToString("\n") { t ->
+        val maxPreview = 15
+        val previewLines = targets.take(maxPreview).map { t ->
             val name = t.tree.path.fileName?.toString() ?: t.tree.path.toString()
             val branch = t.tree.branch ?: "detached"
             "• $name ($branch) — ${t.tree.path}"
         }
-        val sessionCount = targets.flatMap { it.sessionIds }.distinct().size
-        val header = if (settleSessions && sessionCount > 0) {
-            "Remove ${targets.size} clean linked worktree(s) and settle $sessionCount session(s)?"
-        } else {
-            "Remove ${targets.size} clean linked worktree(s)?"
+        val listedTrees = buildString {
+            append(previewLines.joinToString("\n"))
+            if (targets.size > maxPreview) {
+                append("\n… and ${targets.size - maxPreview} more")
+            }
         }
-        val title = if (settleSessions) "Settle & Remove Clean Worktrees" else "Remove Clean Worktrees"
-        if (Messages.showYesNoDialog(project, "$header\n\n$listedTrees", title, null) != Messages.YES) return
+        val sessionCount = targets.flatMap { it.sessionIds }.distinct().size
+        val header = when {
+            force -> "Force remove ${targets.size} worktree(s) with uncommitted changes?\nAll modified, staged, and untracked files inside them will be permanently lost."
+            settleSessions && sessionCount > 0 -> "Remove ${targets.size} clean linked worktree(s) and settle $sessionCount session(s)?"
+            else -> "Remove ${targets.size} clean linked worktree(s)?"
+        }
+        val title = when {
+            force -> "Force Remove Uncommitted Worktrees"
+            settleSessions -> "Settle & Remove Clean Worktrees"
+            else -> "Remove Clean Worktrees"
+        }
+        val icon = if (force) Messages.getWarningIcon() else null
+        if (Messages.showYesNoDialog(project, "$header\n\n$listedTrees", title, icon) != Messages.YES) return
 
         val runningDirs = collectRunningDirsOnEdt()
         background(project, "Removing worktrees", {
-            removeWorktreesBatch(targets) { treePath -> runningDirs.any { isPathUnder(it, treePath) } }
+            removeWorktreesBatch(targets, force = force) { treePath -> runningDirs.any { isPathUnder(it, treePath) } }
         }) { outcomes ->
+            val removedPaths = outcomes
+                .filter { it.error == null }
+                .map { it.target.tree.path }
+            if (removedPaths.isNotEmpty()) {
+                worktreeScan = worktreeScan?.withoutWorktrees(removedPaths)
+            }
             if (settleSessions) {
                 val succeededSessions = outcomes.filter { it.error == null }.flatMap { it.target.sessionIds }.distinct()
                 if (succeededSessions.isNotEmpty()) {
@@ -2109,7 +2182,11 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                 val msg = failed.joinToString("\n") { "• ${it.target.tree.path}: ${it.error}" }
                 Messages.showWarningDialog(project, "Could not remove ${failed.size} worktree(s):\n\n$msg", "Worktree Removal Incomplete")
             }
-            updateWorktrees(force = true)
+            if (removedPaths.isNotEmpty()) {
+                service.notifyWorktreesChanged()
+            } else {
+                updateWorktrees(force = true)
+            }
             rebuild(forceInspector = true)
         }
     }

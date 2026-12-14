@@ -126,6 +126,16 @@ class PlanFiles {
     /** The plan whose manager [file] is; null for a session tab's file. */
     fun planOf(file: ClaudeSessionVirtualFile): PlanVirtualFile? = tabs.tabOf(file)
 
+    /** Updates the stored working directory of the plan manager of [folderId], if one is stored. */
+    fun updateManagerCwd(folderId: String, cwd: Path) {
+        ThreadingAssertions.assertEventDispatchThread()
+        store.update { stored ->
+            val current = stored.byFolder[folderId] ?: return@update stored
+            stored.set(folderId, current.copy(cwd = cwd))
+        }
+        tabs.manager(folderId)?.let { it.cwd = cwd }
+    }
+
     /** Drops the manager's file of a plan gone ([FolderTabs.forgetManager]). */
     fun forgetManager(folderId: String) {
         tabs.forgetManager(folderId)

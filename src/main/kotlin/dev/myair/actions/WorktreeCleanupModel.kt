@@ -5,6 +5,8 @@ import dev.myair.claude.LiveSession
 import dev.myair.service.gitWorktrees
 import java.nio.file.Path
 import java.time.Instant
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 
@@ -163,7 +165,8 @@ fun scanWorktreesForCleanup(
             .associate { it.path.toAbsolutePath().normalize() to it.created }
 
         // allTrees.first() is always the main checkout and must never be a cleanup candidate.
-        for (rawTree in allTrees.drop(1)) {
+        val linkedTrees = allTrees.drop(1)
+        val inspectOne: (Worktree) -> CleanupCandidate = { rawTree ->
             val treePath = rawTree.path.toAbsolutePath().normalize()
             val missingOnDisk = rawTree.prunableReason != null || !treePath.isDirectory()
             val tree = if (missingOnDisk && rawTree.prunableReason == null) {
@@ -222,24 +225,27 @@ fun scanWorktreesForCleanup(
                 )
             }
 
+            // Blocked candidates cannot be removed or have branches deleted, so skip expensive branch-fate git calls.
             val branch = tree.branch
-            val base = branch?.let { b ->
-                runCatching { Git.storedBase(mainRoot, b) ?: repoInfo?.default }.getOrNull()
-            }
-            val fate = branch?.let { b -> runCatching { Git.branchFate(mainRoot, b) }.getOrNull() }
-            val commitsAhead = if (branch != null && base != null) {
+            val isBlocked = reasons.isNotEmpty()
+            val base = if (!isBlocked && branch != null) {
+                runCatching { Git.storedBase(mainRoot, branch) ?: repoInfo?.default }.getOrNull()
+            } else null
+            val fate = if (!isBlocked && branch != null) {
+                runCatching { Git.branchFate(mainRoot, branch) }.getOrNull()
+            } else null
+            val commitsAhead = if (!isBlocked && branch != null && base != null) {
                 runCatching { Git.commitsAhead(mainRoot, branch, base) }.getOrNull()
             } else null
-            val isAncestorOfBase = if (branch != null && base != null) {
-                runCatching { Git.isAncestorRef(mainRoot, "refs/heads/$branch", base) }.getOrDefault(false)
-            } else false
 
             val isDefaultBranch = branch != null && branch == defaultLocal
-            val isMergedByCommit = branch != null && !isDefaultBranch && fate?.merged != null
-            val isZeroAheadAncestor = branch != null && !isDefaultBranch && commitsAhead == 0 && isAncestorOfBase
+            val isMergedByCommit = !isBlocked && branch != null && !isDefaultBranch && fate?.merged != null
+            val isZeroAheadAncestor = !isBlocked && branch != null && !isDefaultBranch && !isMergedByCommit &&
+                commitsAhead == 0 && base != null &&
+                runCatching { Git.isAncestorRef(mainRoot, "refs/heads/$branch", base) }.getOrDefault(false)
 
             val category = when {
-                reasons.isNotEmpty() -> CleanupCategory.BLOCKED
+                isBlocked -> CleanupCategory.BLOCKED
                 !missingOnDisk && isMergedByCommit -> CleanupCategory.MERGED_CLEAN
                 else -> CleanupCategory.EMPTY_OR_STALE
             }
@@ -252,7 +258,7 @@ fun scanWorktreesForCleanup(
 
             val canDeleteBranch = category != CleanupCategory.BLOCKED && (isMergedByCommit || isZeroAheadAncestor) && !isDefaultBranch
 
-            candidates += CleanupCandidate(
+            CleanupCandidate(
                 mainRoot = mainRoot,
                 tree = tree,
                 category = category,
@@ -268,6 +274,7 @@ fun scanWorktreesForCleanup(
                 canDeleteLocalBranch = canDeleteBranch,
             )
         }
+        candidates += mapParallel(linkedTrees, inspectOne)
     }
 
     val sorted = candidates.sortedWith(
@@ -368,4 +375,19 @@ fun executeWorktreeCleanup(
     }
 
     return CleanupReport(outcomes)
+}
+
+/** Runs [transform] over [items] using a bounded daemon thread pool while preserving input order. */
+internal fun <T, R> mapParallel(items: List<T>, transform: (T) -> R): List<R> {
+    if (items.size <= 1) return items.map(transform)
+    val threads = minOf(items.size, Runtime.getRuntime().availableProcessors().coerceIn(2, 8))
+    val pool = Executors.newFixedThreadPool(threads) { r ->
+        Thread(r, "myair-worktree-scan").apply { isDaemon = true }
+    }
+    return try {
+        val futures = items.map { item -> pool.submit(Callable { transform(item) }) }
+        futures.map { it.get() }
+    } finally {
+        pool.shutdownNow()
+    }
 }

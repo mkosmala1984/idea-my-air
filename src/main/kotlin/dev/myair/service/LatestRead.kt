@@ -3,6 +3,7 @@ package dev.myair.service
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Reads on [executor] what [read] says of a key, and hands it to [land] through [edt], but only for the key asked for
@@ -14,21 +15,22 @@ class LatestRead<K : Any, V>(
     /** The key of the read that may still land, or that landed last; null after [forget]. */
     var asked: K? = null
         private set
-    private var reads = 0
+    private val reads = AtomicInteger(0)
 
     fun request(key: K) {
         asked = key
-        val ticket = ++reads
+        val ticket = reads.incrementAndGet()
         executor.execute {
+            if (ticket != reads.get()) return@execute
             val value = runCatching { read(key) }
-            edt { if (ticket == reads) land(key, value) }
+            edt { if (ticket == reads.get()) land(key, value) }
         }
     }
 
     /** Drops the read under way, if any: nothing lands until the next [request]. */
     fun forget() {
         asked = null
-        reads++
+        reads.incrementAndGet()
     }
 
     companion object {

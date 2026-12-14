@@ -35,4 +35,25 @@ class LatestReadTest {
         assertEquals("x", landed.single().first)
         assert(landed.single().second.exceptionOrNull() is NumberFormatException)
     }
+
+    @Test
+    fun `superseded and forgotten queued reads do not invoke read`() {
+        val executed = ArrayList<String>()
+        val localQueued = ArrayList<Runnable>()
+        val localLanded = ArrayList<Pair<String, Result<Int>>>()
+        val localReads = LatestRead<String, Int>({ localQueued += it }, Runnable::run, { executed += it; it.toInt() }) { k, v -> localLanded += k to v }
+
+        localReads.request("1")
+        localReads.request("2")
+        localQueued[0].run()
+        localQueued[1].run()
+        assertEquals(listOf("2"), executed)
+        assertEquals(listOf("2" to Result.success(2)), localLanded)
+
+        localReads.request("3")
+        localReads.forget()
+        localQueued[2].run()
+        assertEquals(listOf("2"), executed)
+        assertEquals(listOf("2" to Result.success(2)), localLanded)
+    }
 }

@@ -8,6 +8,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.components.JBScrollPane
 import dev.myair.editor.SessionTerminals
+import java.nio.file.Path
 import javax.swing.ScrollPaneConstants
 
 class PlanEditorProvider : FileEditorProvider, DumbAware {
@@ -46,4 +47,6 @@ class PlanEditor(project: Project, private val file: PlanVirtualFile) : ManagerT
     override fun profileToCheck() = PlanFiles.getInstance().profileToCheck(file.folderId)
 
     override fun forgetManager() = PlanFiles.getInstance().forgetManager(file.folderId)
+
+    override fun updateManagerCwd(cwd: Path) = PlanFiles.getInstance().updateManagerCwd(file.folderId, cwd)
 }

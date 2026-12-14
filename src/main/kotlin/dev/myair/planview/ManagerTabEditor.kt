@@ -27,6 +27,7 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import java.awt.BorderLayout
 import java.awt.GridBagLayout
 import java.beans.PropertyChangeListener
+import java.nio.file.Path
 import javax.swing.JComponent
 import javax.swing.JPanel
 
@@ -116,6 +117,9 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
 
     protected abstract fun forgetManager()
 
+    /** Persists a new working directory chosen for the manager session (e.g. when its previous directory is gone). */
+    protected open fun updateManagerCwd(cwd: Path) {}
+
     protected fun update() {
         if (gone) return
         // Folders not read yet, or unreadable, say nothing about the folder: wait, keeping what shows.
@@ -175,7 +179,7 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
         // Filing a new manager notifies the service's listeners, this editor among them, now: content shows already, so it renders.
         val manager = startManager().also { manager = it }
         // Checked whenever a process is about to start, not only for a restored tab; a detached one here is bound as it is.
-        val pane = SessionPane(project, manager, checkFirst = !SessionTerminals.getInstance().runs(manager)).also { pane = it }
+        val pane = SessionPane(project, manager, checkFirst = !SessionTerminals.getInstance().runs(manager), onCwdChanged = ::updateManagerCwd).also { pane = it }
         Disposer.register(this, pane)
         splitter.secondComponent = pane.component
         render()

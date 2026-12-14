@@ -13,6 +13,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
+import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
@@ -26,6 +27,7 @@ import dev.myair.actions.distillAndContinue
 import dev.myair.actions.showContinueMenu
 import dev.myair.claude.ClaudeSession
 import dev.myair.service.ClaudeSessionsService
+import dev.myair.tabs.SessionHosts
 import dev.myair.toolwindow.PIN
 import dev.myair.toolwindow.SETTLE
 import dev.myair.toolwindow.TURN_INTO_PLAN_TOOLTIP
@@ -47,7 +49,12 @@ class ClaudeSessionEditorProvider : FileEditorProvider, DumbAware {
 
 /** A session tab: a header naming its session above its [SessionPane], which a tab restored on startup checks before starting. */
 class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtualFile) : UserDataHolderBase(), FileEditor, SessionPaneHost {
-    override val pane = SessionPane(project, file, checkFirst = file.restored).also { Disposer.register(this, it) }
+    override val pane = SessionPane(
+        project,
+        file,
+        checkFirst = file.restored,
+        onCwdChanged = { FileEditorManagerEx.getInstanceEx(project).updateFilePresentation(file) },
+    ).also { Disposer.register(this, it) }
     private val header = SessionHeader(
         listOf(
             PinSessionHeaderAction(file),
@@ -246,6 +253,22 @@ private class CopySessionReferenceHeaderAction(private val file: ClaudeSessionVi
     override fun actionPerformed(e: AnActionEvent) {
         val title = ClaudeSessionsService.getInstance().sessions.firstOrNull { it.id == file.sessionId }?.title ?: file.title
         copySessionReference(file.sessionId, title)
+    }
+}
+
+/** On a session's context menu: picks an existing directory and resumes the selected session there. */
+class OpenInAnotherDirectoryAction(private val selected: () -> List<ClaudeSession>) :
+    DumbAwareAction("Open in Another Directory...", "Choose a directory and resume this session there", AllIcons.Actions.MenuOpen) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        val session = selected().singleOrNull()
+        e.presentation.isVisible = session != null
+        e.presentation.isEnabled = session != null && SessionHosts.findTab(session.id) == null
+    }
+    override fun actionPerformed(e: AnActionEvent) {
+        val project = e.project ?: return
+        val session = selected().singleOrNull() ?: return
+        ClaudeSessionOpener.openInAnotherDirectory(project, session)
     }
 }
 

@@ -99,6 +99,15 @@ class CanvasTabs {
         return CanvasOpener.openHere(project, folderId) to previous
     }
 
+    /** Updates the stored working directory of the canvas manager of [folderId], if one is stored. */
+    fun updateManagerCwd(folderId: String, cwd: Path) {
+        ThreadingAssertions.assertEventDispatchThread()
+        CanvasService.getInstance().update(folderId) { canvas ->
+            canvas.copy(manager = canvas.manager?.copy(cwd = cwd))
+        }
+        tabs.manager(folderId)?.let { it.cwd = cwd }
+    }
+
     /** The profile to check before the manager of the canvas of [folderId] starts ([FolderTabs.profileToCheck]); one not made yet is `default`'s. */
     fun profileToCheck(folderId: String): String? =
         tabs.profileToCheck(folderId) { CanvasService.getInstance().canvas(folderId).manager?.profile ?: DEFAULT_PROFILE }

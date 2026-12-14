@@ -66,6 +66,15 @@ class ReviewTabs {
         return tabs.managerFile(folderId, manager, newId, args)
     }
 
+    /** Updates the stored working directory of the review manager of [folderId], if one is stored. */
+    fun updateManagerCwd(folderId: String, cwd: Path) {
+        ThreadingAssertions.assertEventDispatchThread()
+        ReviewService.getInstance().update(folderId) { review ->
+            review.copy(manager = review.manager?.copy(cwd = cwd))
+        }
+        tabs.manager(folderId)?.let { it.cwd = cwd }
+    }
+
     /** The profile to check before the manager of the review of [folderId] starts ([FolderTabs.profileToCheck]); one not made yet is `default`'s. */
     fun profileToCheck(folderId: String): String? =
         tabs.profileToCheck(folderId) { ReviewService.getInstance().review(folderId).manager?.profile ?: DEFAULT_PROFILE }

@@ -107,6 +107,16 @@ class ClaudeSessionsService : Disposable {
     var indexGeneration = 0
         private set
 
+    /** Counts the times linked worktrees were modified by plugin actions, so open views rescan them. */
+    var worktreeGeneration = 0
+        private set
+
+    /** Called on the EDT after worktrees are created or removed so open views (e.g. Dashboard) rescan them. */
+    fun notifyWorktreesChanged() {
+        worktreeGeneration++
+        changed()
+    }
+
     private val listeners = ArrayList<() -> Unit>()
 
     /** One refresh at a time, so an older result never lands after a newer one. */

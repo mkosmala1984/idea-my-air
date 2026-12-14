@@ -247,4 +247,12 @@ class WorktreeCleanupModelTest {
         // Default branch must be refused.
         assertThrows<IllegalStateException> { Git.deleteMergedBranch(clone, "main", base = "origin/main") }
     }
+
+    @Test
+    fun `mapParallel preserves input order for empty, single, and multi-item lists`() {
+        assertEquals(emptyList<Int>(), mapParallel(emptyList<Int>()) { it * 2 })
+        assertEquals(listOf(10), mapParallel(listOf(5)) { it * 2 })
+        val items = (1..20).toList()
+        assertEquals(items.map { it * 3 }, mapParallel(items) { it * 3 })
+    }
 }

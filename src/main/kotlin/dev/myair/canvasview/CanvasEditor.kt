@@ -61,6 +61,8 @@ class CanvasEditor(project: Project, private val file: CanvasVirtualFile) : Mana
         CanvasTabs.getInstance().tabs.forgetManager(file.folderId)
     }
 
+    override fun updateManagerCwd(cwd: Path) = CanvasTabs.getInstance().updateManagerCwd(file.folderId, cwd)
+
     /** Submits [text] to the manager's terminal; false while no process of it runs here, or it still starts. */
     private fun send(text: String): Boolean {
         val manager = manager ?: return false

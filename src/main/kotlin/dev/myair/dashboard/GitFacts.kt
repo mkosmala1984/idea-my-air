@@ -174,7 +174,7 @@ class GitFacts(private val file: Path? = null) {
     }
 }
 
-private const val FORMAT = 1
+private const val FORMAT = 2
 
 private fun paths(array: JsonArray) = array.map { Path.of(it.asString) }
 

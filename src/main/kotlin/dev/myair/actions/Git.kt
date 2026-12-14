@@ -239,6 +239,9 @@ object Git {
     /**
      * What became of [branch] in the repository of [root]; null when `refs/heads/<branch>` is missing or the branch is
      * its own base (the base is the branch or its upstream), where neither question makes sense.
+     *
+     * Also checks other remote-tracking branches containing [branch]'s tip (e.g. when a PR was merged into a non-default
+     * branch and its remote branch was deleted), reporting 0 unpushed commits and any PR merge found there.
      */
     fun branchFate(root: Path, branch: String): BranchFate? {
         val ref = "refs/heads/$branch"
@@ -249,9 +252,29 @@ object Git {
         val upstream = run(root, "for-each-ref", "--format=%(upstream:short)", ref).trim().ifEmpty { null }?.takeIf { isCommit(root, it) }
         if (base == branch || base == upstream) return null
         val tip = run(root, "rev-parse", "$ref^{commit}").trim()
+        val mergedInBase = merged(root, tip, base)
+        if (mergedInBase != null) return BranchFate(0, mergedInBase)
+        val containingRemotes = remoteRefsContaining(root, tip, exclude = upstream)
+        if (containingRemotes.isNotEmpty()) {
+            val mergedInRemote = containingRemotes.firstNotNullOfOrNull { merged(root, tip, it) }
+            return BranchFate(0, mergedInRemote)
+        }
         val unpushed = run(root, "--no-optional-locks", "rev-list", "--count", "${upstream ?: base}..$tip").trim().toInt()
-        return BranchFate(unpushed, merged(root, tip, base))
+        return BranchFate(unpushed, null)
     }
+
+    /** Remote-tracking branches (excluding symbolic refs like `origin/HEAD` and [exclude]) whose history contains [tip]. */
+    private fun remoteRefsContaining(root: Path, tip: String, exclude: String?): List<String> =
+        run(root, "--no-optional-locks", "for-each-ref", "--contains", tip, "--format=%(refname:short)%09%(symref)", "refs/remotes")
+            .lineSequence()
+            .filter { it.isNotBlank() }
+            .mapNotNull { line ->
+                val parts = line.split('\t', limit = 2)
+                val name = parts[0].trim()
+                val symref = parts.getOrElse(1) { "" }.trim()
+                name.takeIf { it.isNotEmpty() && symref.isEmpty() && it != exclude }
+            }
+            .toList()
 
     /**
      * The merge of [base]'s first-parent history whose second parent holds [tip] and whose first does not: the oldest
@@ -442,14 +465,28 @@ object Git {
      * Removes the linked worktree [tree] of [mainRoot]. Throws, removing nothing, when it is the main checkout, locked,
      * has a directory of [inUse], or has a modified, staged or untracked file; there is no force and no fallback.
      */
-    fun removeWorktree(mainRoot: Path, tree: Worktree, inUse: (Path) -> Boolean) {
+    fun removeWorktree(mainRoot: Path, tree: Worktree, inUse: (Path) -> Boolean) =
+        removeWorktreeInternal(mainRoot, tree, force = false, inUse = inUse)
+
+    /**
+     * Force-removes the linked worktree [tree] of [mainRoot] via `git worktree remove --force`, discarding any modified,
+     * staged, or untracked files. Still refuses the main checkout, locked worktrees, and directories in [inUse].
+     */
+    fun forceRemoveWorktree(mainRoot: Path, tree: Worktree, inUse: (Path) -> Boolean) =
+        removeWorktreeInternal(mainRoot, tree, force = true, inUse = inUse)
+
+    private fun removeWorktreeInternal(mainRoot: Path, tree: Worktree, force: Boolean, inUse: (Path) -> Boolean) {
         val all = worktrees(mainRoot)
         check(tree in all) { "${tree.path} is not a worktree of $mainRoot." }
         check(tree != all.first()) { "${tree.path} is the main checkout." }
         check(!tree.locked) { "${tree.path} is locked." }
         check(!inUse(tree.path)) { "A session is running in ${tree.path}." }
-        check(isClean(tree.path)) { "${tree.path} has uncommitted changes." }
-        run(mainRoot, "worktree", "remove", tree.path.toString())
+        if (!force) {
+            check(isClean(tree.path)) { "${tree.path} has uncommitted changes." }
+            run(mainRoot, "worktree", "remove", tree.path.toString())
+        } else {
+            run(mainRoot, "worktree", "remove", "--force", tree.path.toString())
+        }
     }
 
     /** The worktrees of the repository of [mainRoot], the main checkout first; with [prune], removes admin metadata for missing directories first. */

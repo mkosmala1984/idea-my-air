@@ -37,7 +37,7 @@ import javax.swing.SwingConstants
  */
 class ClaudeSessionVirtualFile(
     var sessionId: String,
-    val cwd: Path,
+    var cwd: Path,
     val project: Path,
     val profile: Profile,
     var title: String,

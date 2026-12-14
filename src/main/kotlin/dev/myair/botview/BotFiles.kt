@@ -67,6 +67,15 @@ class BotTabs {
         return tabs.managerFile(folderId, manager, newId, args)
     }
 
+    /** Updates the stored working directory of the bot manager of [folderId], if one is stored. */
+    fun updateManagerCwd(folderId: String, cwd: Path) {
+        ThreadingAssertions.assertEventDispatchThread()
+        BotService.getInstance().update(folderId) { bot ->
+            bot.copy(manager = bot.manager?.copy(cwd = cwd))
+        }
+        tabs.manager(folderId)?.let { it.cwd = cwd }
+    }
+
     /** The profile to check before the manager of [folderId] starts. */
     fun profileToCheck(folderId: String): String? =
         tabs.profileToCheck(folderId) {

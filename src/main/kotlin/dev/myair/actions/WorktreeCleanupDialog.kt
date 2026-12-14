@@ -117,7 +117,7 @@ fun showWorktreeCleanup(
     project: Project,
     candidateDirs: Collection<Path>,
     focusWorktree: Path? = null,
-    onCompleted: () -> Unit = {},
+    onCompleted: (CleanupReport) -> Unit = {},
 ) {
     val service = ClaudeSessionsService.getInstance()
     val sessions = service.listed
@@ -155,8 +155,11 @@ fun showWorktreeCleanup(
             if (report.settledSessionIds.isNotEmpty()) {
                 service.updatePins { it.settle(report.settledSessionIds) }
             }
+            onCompleted(report)
+            if (report.outcomes.any { it.worktreeRemoved }) {
+                service.notifyWorktreesChanged()
+            }
             service.refresh()
-            onCompleted()
             showCleanupReport(project, report)
         }
     }

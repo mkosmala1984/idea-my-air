@@ -8,6 +8,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import dev.myair.bots.BotService
 import dev.myair.planview.ManagerTabEditor
+import java.nio.file.Path
 
 class BotEditorProvider : FileEditorProvider, DumbAware {
     override fun accept(project: Project, file: VirtualFile) = file is BotVirtualFile
@@ -46,4 +47,6 @@ class BotEditor(project: Project, private val file: BotVirtualFile) : ManagerTab
     override fun forgetManager() {
         BotTabs.getInstance().tabs.forgetManager(file.folderId)
     }
+
+    override fun updateManagerCwd(cwd: Path) = BotTabs.getInstance().updateManagerCwd(file.folderId, cwd)
 }

@@ -10,6 +10,7 @@ import com.intellij.ui.components.JBScrollPane
 import dev.myair.editor.SessionTerminals
 import dev.myair.planview.ManagerTabEditor
 import dev.myair.review.ReviewService
+import java.nio.file.Path
 import javax.swing.ScrollPaneConstants
 
 class ReviewEditorProvider : FileEditorProvider, DumbAware {
@@ -55,4 +56,6 @@ class ReviewEditor(project: Project, private val file: ReviewVirtualFile) : Mana
     override fun forgetManager() {
         ReviewTabs.getInstance().tabs.forgetManager(file.folderId)
     }
+
+    override fun updateManagerCwd(cwd: Path) = ReviewTabs.getInstance().updateManagerCwd(file.folderId, cwd)
 }

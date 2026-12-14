@@ -53,7 +53,12 @@ private class EditorGrid(view: TerminalView) : TextGrid {
  * ([SessionTerminals.release]). With [checkFirst] (a tab restored on startup) it starts only when its directory exists and
  * its session runs nowhere else, or when the user chooses Open Anyway.
  */
-class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFile, checkFirst: Boolean) : Disposable {
+class SessionPane(
+    private val project: Project,
+    val file: ClaudeSessionVirtualFile,
+    checkFirst: Boolean,
+    private val onCwdChanged: (Path) -> Unit = {},
+) : Disposable {
     private val content = JPanel(BorderLayout())
     private var repliesSide = RepliesSide.current
     private val replies = SessionRepliesPanel(file, this, { repliesSide }, ::flipRepliesSide) { repliesVisible = false }
@@ -229,7 +234,12 @@ class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFi
     /** What a restored tab shows instead of starting: its profile or directory is gone, or its session already runs elsewhere. */
     private fun restoreBlocker(): JComponent? {
         if (file.profile !in ProfileStore.getInstance().all()) return notice("Profile ${file.profile.name} is gone")
-        if (!file.cwd.isDirectory()) return notice("Session directory no longer exists:\n${file.cwd}")
+        if (!file.cwd.isDirectory()) {
+            return notice(
+                "Session directory no longer exists:\n${file.cwd}",
+                listOf("Open in Another Directory..." to ::openInAnotherDirectory),
+            )
+        }
         val live = LiveSessionRegistry(file.profile.dir.resolve("sessions")).read()[file.sessionId]
         // A background job's tab attaches to it ([SessionTerminals.start]).
         if (live == null || live.job != null) return null
@@ -238,7 +248,18 @@ class SessionPane(private val project: Project, val file: ClaudeSessionVirtualFi
         return notice(running.message, listOfNotNull(switch, "Open Anyway" to ::openAnyway))
     }
 
+    private fun openInAnotherDirectory() {
+        val dir = chooseSessionDirectory(project, preferred = file.project, fallback = file.cwd) ?: return
+        file.cwd = dir
+        onCwdChanged(dir)
+        val blocker = restoreBlocker()
+        if (blocker != null) replace(blocker) else openAnyway()
+    }
+
     private fun openAnyway() {
+        content.removeAll()
+        content.revalidate()
+        content.repaint()
         attach()
         IdeFocusManager.getInstance(project).requestFocus(preferredFocusedComponent, true)
     }

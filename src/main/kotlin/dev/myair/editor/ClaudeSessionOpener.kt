@@ -1,10 +1,21 @@
 package dev.myair.editor
 
+import com.intellij.openapi.fileChooser.FileChooser
+import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.vfs.LocalFileSystem
+import dev.myair.bots.BotService
+import dev.myair.bots.managedBotFolder
+import dev.myair.botview.BotOpener
+import dev.myair.botview.BotTabs
+import dev.myair.canvas.CanvasService
+import dev.myair.canvas.managedCanvasFolder
+import dev.myair.canvasview.CanvasOpener
+import dev.myair.canvasview.CanvasTabs
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.folders.ChangeSource
@@ -14,12 +25,7 @@ import dev.myair.planview.managedPlanFolder
 import dev.myair.review.ReviewService
 import dev.myair.review.managedReviewFolder
 import dev.myair.reviewview.ReviewOpener
-import dev.myair.bots.BotService
-import dev.myair.bots.managedBotFolder
-import dev.myair.botview.BotOpener
-import dev.myair.canvas.CanvasService
-import dev.myair.canvas.managedCanvasFolder
-import dev.myair.canvasview.CanvasOpener
+import dev.myair.reviewview.ReviewTabs
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.service.NEW_SESSION_TITLE
 import dev.myair.store.Profile
@@ -43,23 +49,65 @@ class RunningElsewhere(title: String, live: LiveSession, cwd: Path) {
         "claude pid ${live.pid}, started from ${live.entrypoint}.\nOpening it here starts a second process that writes to the same transcript."
 }
 
+/** Walks up from [path] until an existing directory is found, or returns null when none exists. */
+internal fun nearestExistingAncestor(path: Path, isDirectory: (Path) -> Boolean = { it.isDirectory() }): Path? {
+    var current: Path? = path
+    while (current != null) {
+        if (isDirectory(current)) return current
+        current = current.parent
+    }
+    return null
+}
+
+/** Initial directory for the "Open in Another Directory" chooser: [preferred] if it exists, else nearest ancestor of [fallback], else [projectBase]. */
+internal fun initialSessionDirectory(
+    preferred: Path?,
+    fallback: Path?,
+    projectBase: Path?,
+    isDirectory: (Path) -> Boolean = { it.isDirectory() },
+): Path? = preferred?.takeIf(isDirectory)
+    ?: fallback?.let { nearestExistingAncestor(it, isDirectory) }
+    ?: projectBase?.takeIf(isDirectory)
+
+/** Lets the user choose an existing directory to open a session in. */
+fun chooseSessionDirectory(project: Project, preferred: Path? = null, fallback: Path? = null): Path? {
+    val descriptor = FileChooserDescriptorFactory.createSingleFolderDescriptor()
+        .withTitle("Open Session in Directory")
+        .withDescription("Choose an existing directory to resume the Claude session in.")
+    val startDir = initialSessionDirectory(preferred, fallback, project.basePath?.let(Path::of))
+    val toSelect = startDir?.let { LocalFileSystem.getInstance().findFileByNioFile(it) }
+    return FileChooser.chooseFile(descriptor, project, toSelect)?.toNioPath()
+}
+
 /** Opening a session goes where it already runs, since two `claude` processes on one id would append to one transcript. */
 object ClaudeSessionOpener {
     /** [switchToWindow]: a session running outside every IDE tab gets its window brought to the front without asking. */
-    fun open(project: Project, session: ClaudeSession, switchToWindow: Boolean = false) {
+    fun open(project: Project, session: ClaudeSession, switchToWindow: Boolean = false, cwdOverride: Path? = null) {
         val tab = SessionHosts.findTab(session.id)
         if (tab != null) return SessionHosts.focus(tab)
         if (TabsSync.getInstance().focusElsewhere(session.id)) return
         val service = ClaudeSessionsService.getInstance()
         // A manager has no tab of its own: its plan's, review's or canvas's tab shows its terminal.
         val planFolder = managedPlanFolder(PlanFiles.getInstance().store.read(), service.folders, session.id)
-        if (planFolder != null) return PlanOpener.open(project, planFolder)
+        if (planFolder != null) {
+            if (cwdOverride != null) PlanFiles.getInstance().updateManagerCwd(planFolder, cwdOverride)
+            return PlanOpener.open(project, planFolder)
+        }
         val reviewFolder = managedReviewFolder(ReviewService.getInstance().reviews, session.id)
-        if (reviewFolder != null) return ReviewOpener.open(project, reviewFolder)
+        if (reviewFolder != null) {
+            if (cwdOverride != null) ReviewTabs.getInstance().updateManagerCwd(reviewFolder, cwdOverride)
+            return ReviewOpener.open(project, reviewFolder)
+        }
         val canvasFolder = managedCanvasFolder(CanvasService.getInstance().canvases, session.id)
-        if (canvasFolder != null) return CanvasOpener.open(project, canvasFolder)
+        if (canvasFolder != null) {
+            if (cwdOverride != null) CanvasTabs.getInstance().updateManagerCwd(canvasFolder, cwdOverride)
+            return CanvasOpener.open(project, canvasFolder)
+        }
         val botFolder = managedBotFolder(BotService.getInstance().bots, session.id)
-        if (botFolder != null) return BotOpener.open(project, botFolder)
+        if (botFolder != null) {
+            if (cwdOverride != null) BotTabs.getInstance().updateManagerCwd(botFolder, cwdOverride)
+            return BotOpener.open(project, botFolder)
+        }
         val live = service.live[session.id]
         // A background job runs without a window of its own; the tab attaches to it rather than starting a second process.
         if (live != null && live.job == null) {
@@ -67,11 +115,33 @@ object ClaudeSessionOpener {
             if (switchToWindow && running.host != null) return SessionHosts.bringToFront(running.host)
             if (!confirm(project, running)) return
         }
-        if (!session.cwd.isDirectory()) {
-            Messages.showErrorDialog(project, "Session directory no longer exists:\n${session.cwd}", "Cannot Resume Session")
+        val cwd = cwdOverride ?: session.cwd.takeIf { it.isDirectory() } ?: chooseMissingDirectory(project, session) ?: return
+        if (!cwd.isDirectory()) {
+            Messages.showErrorDialog(project, "Session directory no longer exists:\n$cwd", "Cannot Resume Session")
             return
         }
-        openTab(project, ClaudeSessionVirtualFile(session.id, session.cwd, session.project, ProfileStore.getInstance().byName(session.profile), session.title, listOf("--resume", session.id)))
+        openTab(project, ClaudeSessionVirtualFile(session.id, cwd, session.project, ProfileStore.getInstance().byName(session.profile), session.title, listOf("--resume", session.id)))
+    }
+
+    /** Prompts the user to pick an existing directory and opens [session] there. */
+    fun openInAnotherDirectory(project: Project, session: ClaudeSession) {
+        val dir = chooseSessionDirectory(project, preferred = session.project, fallback = session.cwd) ?: return
+        open(project, session, cwdOverride = dir)
+    }
+
+    /** Offers choosing another directory when [session]'s directory no longer exists; null if cancelled. */
+    private fun chooseMissingDirectory(project: Project, session: ClaudeSession): Path? {
+        val options = arrayOf("Open in Another Directory...", "Cancel")
+        val choice = Messages.showDialog(
+            project,
+            "Session directory no longer exists:\n${session.cwd}",
+            "Cannot Resume Session",
+            options,
+            0,
+            Messages.getErrorIcon(),
+        )
+        if (choice != 0) return null
+        return chooseSessionDirectory(project, preferred = session.project, fallback = session.cwd)
     }
 
     /** Offers the window of the program [running] the session, when there is one; returns whether to open a second process. */
