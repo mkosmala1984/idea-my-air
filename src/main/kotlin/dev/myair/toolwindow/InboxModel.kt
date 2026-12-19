@@ -21,48 +21,67 @@ fun viewModeFrom(stored: String?, legacyFoldersMode: Boolean): SessionsViewMode 
         ?: if (legacyFoldersMode) SessionsViewMode.FOLDERS else SessionsViewMode.PROJECTS
 
 /** Priority bucket of a session in [SessionsViewMode.INBOX]. */
-enum class InboxBucket { NEEDS_YOU, IN_MOTION, QUIET }
+enum class InboxBucket { NEEDS_YOU, IN_MOTION, OPEN_IN_TABS, PINNED }
 
-fun inboxBucket(live: LiveSession?, unread: Boolean): InboxBucket = when (live?.status) {
+fun inboxBucket(
+    live: LiveSession?,
+    unread: Boolean,
+    openInTab: Boolean = false,
+    pinned: Boolean = false,
+): InboxBucket = when (live?.status) {
     SessionStatus.NEEDS_INPUT -> InboxBucket.NEEDS_YOU
     SessionStatus.WORKING -> InboxBucket.IN_MOTION
-    SessionStatus.IDLE -> if (unread) InboxBucket.IN_MOTION else InboxBucket.QUIET
-    null -> InboxBucket.QUIET
+    SessionStatus.IDLE -> when {
+        unread -> InboxBucket.IN_MOTION
+        openInTab -> InboxBucket.OPEN_IN_TABS
+        pinned -> InboxBucket.PINNED
+        else -> InboxBucket.OPEN_IN_TABS
+    }
+    null -> if (openInTab) InboxBucket.OPEN_IN_TABS else InboxBucket.PINNED
 }
 
-/** The three priority sections of the Zero-Shift Inbox. */
+/** The four priority sections of the Zero-Shift Inbox: Needs you, In motion, Open in tabs, and Pinned. */
 data class InboxSections(
     val needsYou: List<ClaudeSession> = emptyList(),
     val inMotion: List<ClaudeSession> = emptyList(),
-    val quiet: List<ClaudeSession> = emptyList(),
+    val openInTabs: List<ClaudeSession> = emptyList(),
+    val pinned: List<ClaudeSession> = emptyList(),
 ) {
-    val all: List<ClaudeSession> get() = needsYou + inMotion + quiet
-    val isEmpty: Boolean get() = needsYou.isEmpty() && inMotion.isEmpty() && quiet.isEmpty()
+    val all: List<ClaudeSession> get() = needsYou + inMotion + openInTabs + pinned
+    val isEmpty: Boolean get() = needsYou.isEmpty() && inMotion.isEmpty() && openInTabs.isEmpty() && pinned.isEmpty()
 }
 
 /**
- * Splits [pinned] (which arrive in pinned order, newest first within urgency) into [InboxSections].
+ * Splits [sessions] (which arrive in pinned order, newest first within urgency) into [InboxSections].
  * Inside [InboxSections.inMotion], unread sessions come first, then working ones, newest first within each.
+ * Quiet sessions are split between [InboxSections.openInTabs] (open in IDE tabs or live unpinned) and
+ * [InboxSections.pinned] (explicitly pinned sessions not currently open in a tab).
  */
 fun inboxSections(
-    pinned: List<ClaudeSession>,
+    sessions: List<ClaudeSession>,
     live: Map<String, LiveSession>,
     unread: Set<String>,
+    openTabs: Set<String> = emptySet(),
+    pinnedIds: Set<String> = emptySet(),
 ): InboxSections {
     val needsYou = ArrayList<ClaudeSession>()
     val inMotionUnread = ArrayList<ClaudeSession>()
     val inMotionWorking = ArrayList<ClaudeSession>()
-    val quiet = ArrayList<ClaudeSession>()
-    for (session in pinned) {
+    val openInTabs = ArrayList<ClaudeSession>()
+    val pinned = ArrayList<ClaudeSession>()
+    for (session in sessions) {
         val entry = live[session.id]
         val isUnread = session.id in unread
-        when (inboxBucket(entry, isUnread)) {
+        val isOpen = session.id in openTabs
+        val isPinned = session.id in pinnedIds
+        when (inboxBucket(entry, isUnread, openInTab = isOpen, pinned = isPinned)) {
             InboxBucket.NEEDS_YOU -> needsYou.add(session)
             InboxBucket.IN_MOTION -> if (isUnread) inMotionUnread.add(session) else inMotionWorking.add(session)
-            InboxBucket.QUIET -> quiet.add(session)
+            InboxBucket.OPEN_IN_TABS -> openInTabs.add(session)
+            InboxBucket.PINNED -> pinned.add(session)
         }
     }
-    return InboxSections(needsYou, inMotionUnread + inMotionWorking, quiet)
+    return InboxSections(needsYou, inMotionUnread + inMotionWorking, openInTabs, pinned)
 }
 
 /**
@@ -88,11 +107,13 @@ fun resolveInboxOrder(frozen: InboxSections?, fresh: InboxSections, hovering: Bo
     val kept = InboxSections(
         needsYou = keepExisting(frozen.needsYou),
         inMotion = keepExisting(frozen.inMotion),
-        quiet = keepExisting(frozen.quiet),
+        openInTabs = keepExisting(frozen.openInTabs),
+        pinned = keepExisting(frozen.pinned),
     )
     val sameOrder = kept.needsYou.map { it.id } == fresh.needsYou.map { it.id } &&
         kept.inMotion.map { it.id } == fresh.inMotion.map { it.id } &&
-        kept.quiet.map { it.id } == fresh.quiet.map { it.id }
+        kept.openInTabs.map { it.id } == fresh.openInTabs.map { it.id } &&
+        kept.pinned.map { it.id } == fresh.pinned.map { it.id }
     if (sameOrder) return InboxOrder(kept, null, 0)
     val frozenNeedsIds = kept.needsYou.mapTo(HashSet()) { it.id }
     val newNeedsYou = fresh.needsYou.count { it.id !in frozenNeedsIds }

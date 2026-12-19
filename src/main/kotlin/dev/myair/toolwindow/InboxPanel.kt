@@ -18,8 +18,10 @@ import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
 import dev.myair.editor.CLAUDE_ORANGE
+import dev.myair.editor.UNREAD_BLUE
 import dev.myair.editor.projectColor
 import dev.myair.editor.sessionIcon
+import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
@@ -32,9 +34,14 @@ import java.awt.Graphics2D
 import java.awt.Rectangle
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.geom.Arc2D
+import java.awt.geom.Ellipse2D
+import java.awt.geom.Line2D
+import java.awt.geom.RoundRectangle2D
 import java.time.Instant
 import javax.swing.Box
 import javax.swing.BoxLayout
+import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JTree
@@ -57,14 +64,137 @@ private val INBOX_TOAST_BG = JBColor(0x1F232B, 0xECEEF2)
 private val INBOX_TOAST_FG = JBColor(0xF7F8FA, 0x1A1D24)
 private val INBOX_BAR_TRACK = JBColor(0xE2E5EC, 0x45474D)
 private val INBOX_ACTIVE_BAR = JBColor(0x3574F0, 0x4B85F5)
+private val INBOX_ORANGE_TEXT = JBColor(0xC96240, 0xE58A6A)
+private val INBOX_ORANGE_TINT = JBColor(Color(0xD9, 0x77, 0x57, 28), Color(0xE0, 0x82, 0x62, 42))
+private val INBOX_BLUE_HALO = JBColor(Color(0x35, 0x74, 0xF0, 32), Color(0x54, 0x8A, 0xF7, 46))
+private val INBOX_OPEN_GREEN = JBColor(0x2E8B57, 0x57B87A)
+private val INBOX_GREEN_HALO = JBColor(Color(0x2E, 0x8B, 0x57, 30), Color(0x57, 0xB8, 0x7A, 42))
+
+/** One frame of [INBOX_WORKING_ICON]: a smooth 270° orange arc rotating on a subtle circular track. */
+private class WorkingRingFrame(private val step: Int) : Icon {
+    override fun getIconWidth() = JBUIScale.scale(16)
+    override fun getIconHeight() = JBUIScale.scale(16)
+    override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+        val g2 = g.create() as Graphics2D
+        try {
+            GraphicsUtil.setupAAPainting(g2)
+            val cx = x + iconWidth / 2.0
+            val cy = y + iconHeight / 2.0
+            val r = JBUIScale.scale(5.5f).toDouble()
+            g2.stroke = BasicStroke(JBUIScale.scale(1.9f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            g2.color = INBOX_BAR_TRACK
+            g2.draw(Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r))
+            g2.color = CLAUDE_ORANGE
+            g2.draw(Arc2D.Double(cx - r, cy - r, 2 * r, 2 * r, 90.0 - step * 30.0, -255.0, Arc2D.OPEN))
+        } finally {
+            g2.dispose()
+        }
+    }
+}
+
+private val INBOX_WORKING_ICON: Icon = AnimatedIcon(80, *Array(12) { WorkingRingFrame(it) })
+
+/** Semantic filled dot with a soft translucent halo (used for Unread and Live Open in Tabs). */
+private class HaloDotIcon(
+    private val dotColor: Color,
+    private val haloColor: Color,
+    private val dotRadiusPx: Float,
+    private val haloRadiusPx: Float = 6.2f,
+) : Icon {
+    override fun getIconWidth() = JBUIScale.scale(16)
+    override fun getIconHeight() = JBUIScale.scale(16)
+    override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+        val g2 = g.create() as Graphics2D
+        try {
+            GraphicsUtil.setupAAPainting(g2)
+            val cx = x + iconWidth / 2.0
+            val cy = y + iconHeight / 2.0
+            val hr = JBUIScale.scale(haloRadiusPx).toDouble()
+            g2.color = haloColor
+            g2.fill(Ellipse2D.Double(cx - hr, cy - hr, 2 * hr, 2 * hr))
+            val dr = JBUIScale.scale(dotRadiusPx).toDouble()
+            g2.color = dotColor
+            g2.fill(Ellipse2D.Double(cx - dr, cy - dr, 2 * dr, 2 * dr))
+        } finally {
+            g2.dispose()
+        }
+    }
+}
+
+/** Hollow circle for an open IDE tab whose Claude process is not currently running. */
+private class OpenOfflineIcon : Icon {
+    override fun getIconWidth() = JBUIScale.scale(16)
+    override fun getIconHeight() = JBUIScale.scale(16)
+    override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+        val g2 = g.create() as Graphics2D
+        try {
+            GraphicsUtil.setupAAPainting(g2)
+            val cx = x + iconWidth / 2.0
+            val cy = y + iconHeight / 2.0
+            val r = JBUIScale.scale(3.6f).toDouble()
+            g2.color = INBOX_OPEN_GREEN
+            g2.stroke = BasicStroke(JBUIScale.scale(1.6f))
+            g2.draw(Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r))
+        } finally {
+            g2.dispose()
+        }
+    }
+}
+
+/** Compact 12px browser/editor tab glyph for the OPEN IN TABS section header. */
+private class SectionTabIcon(private val color: Color) : Icon {
+    override fun getIconWidth() = JBUIScale.scale(12)
+    override fun getIconHeight() = JBUIScale.scale(12)
+    override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+        val g2 = g.create() as Graphics2D
+        try {
+            GraphicsUtil.setupAAPainting(g2)
+            g2.translate(x, y)
+            g2.scale(iconWidth / 12.0, iconHeight / 12.0)
+            g2.color = color
+            g2.stroke = BasicStroke(1.25f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+            g2.draw(RoundRectangle2D.Double(1.0, 2.0, 10.0, 8.0, 2.0, 2.0))
+            g2.draw(Line2D.Double(1.0, 4.8, 11.0, 4.8))
+            g2.draw(Line2D.Double(5.6, 2.0, 5.6, 4.8))
+        } finally {
+            g2.dispose()
+        }
+    }
+}
+
+/** Compact 8px filled dot for the IN MOTION section header. */
+private class SectionDotIcon(private val color: Color) : Icon {
+    override fun getIconWidth() = JBUIScale.scale(8)
+    override fun getIconHeight() = JBUIScale.scale(8)
+    override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+        val g2 = g.create() as Graphics2D
+        try {
+            GraphicsUtil.setupAAPainting(g2)
+            val r = JBUIScale.scale(3f).toDouble()
+            val cx = x + iconWidth / 2.0
+            val cy = y + iconHeight / 2.0
+            g2.color = color
+            g2.fill(Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r))
+        } finally {
+            g2.dispose()
+        }
+    }
+}
+
+private val INBOX_UNREAD_ICON: Icon = HaloDotIcon(UNREAD_BLUE, INBOX_BLUE_HALO, dotRadiusPx = 3.8f)
+private val INBOX_OPEN_LIVE_ICON: Icon = HaloDotIcon(INBOX_OPEN_GREEN, INBOX_GREEN_HALO, dotRadiusPx = 3.3f, haloRadiusPx = 5.8f)
+private val INBOX_OPEN_OFFLINE_ICON: Icon = OpenOfflineIcon()
+private val INBOX_MOTION_HEADER_DOT: Icon = SectionDotIcon(CLAUDE_ORANGE)
+private val INBOX_TAB_HEADER_ICON: Icon = SectionTabIcon(INBOX_OPEN_GREEN)
 
 /**
  * Zero-Shift Inbox view of the Claude Sessions tool window:
  * 1. **Needs you** (amber focus cards with `Settle` + `Jump in`; hidden when empty)
- * 2. **In motion** (unread and working sessions with live progress bar)
- * 3. **Quiet · Pinned** (high-contrast titles even when offline; hover-revealed `Pin` / `Settle`)
- * 4. **Browse folders** (collapsible embedded folder tree with full drag-and-drop and context menu)
- * 5. **Browse workspaces** (collapsible embedded IDEA projects -> worktrees -> sessions tree with `Choose...`)
+ * 2. **In motion** (unread and working sessions with semantic ring/dot icons and live progress bar)
+ * 3. **Open in tabs** (idle sessions currently open in IDE tabs, marked with a green live dot and subtle pin mark when also pinned)
+ * 4. **Pinned** (explicitly pinned sessions not currently open in a tab; always high-contrast titles)
+ * 5. **Browse folders** (collapsible embedded folder tree with full drag-and-drop and context menu)
+ * 6. **Browse workspaces** (collapsible embedded IDEA projects -> worktrees -> sessions tree with `Choose...`)
  *
  * Keeps row identity stable under a hovering pointer ([resolveInboxOrder]) and offers an inline 6-second Undo toast
  * whenever a session is settled from the inbox.
@@ -395,7 +525,16 @@ class InboxPanel(
         // 2. IN MOTION
         if (shown.inMotion.isNotEmpty()) {
             if (sectionsArea.componentCount > 0) sectionsArea.add(Box.createVerticalStrut(sectionGap))
-            sectionsArea.add(sectionHeader("IN MOTION", shown.inMotion.size, JBUI.CurrentTheme.ContextHelp.FOREGROUND))
+            sectionsArea.add(
+                sectionHeader(
+                    label = "IN MOTION",
+                    count = shown.inMotion.size,
+                    fg = INBOX_ORANGE_TEXT,
+                    leadingIcon = INBOX_MOTION_HEADER_DOT,
+                    countBg = INBOX_ORANGE_TINT,
+                    countFg = INBOX_ORANGE_TEXT,
+                ),
+            )
             sectionsArea.add(Box.createVerticalStrut(JBUI.scale(6)))
             shown.inMotion.forEachIndexed { idx, session ->
                 if (idx > 0) sectionsArea.add(Box.createVerticalStrut(itemGap))
@@ -403,14 +542,39 @@ class InboxPanel(
             }
         }
 
-        // 3. QUIET · PINNED
-        if (shown.quiet.isNotEmpty()) {
-            if (sectionsArea.componentCount > 0) sectionsArea.add(Box.createVerticalStrut(sectionGap))
-            sectionsArea.add(sectionHeader("QUIET · PINNED", shown.quiet.size, JBUI.CurrentTheme.ContextHelp.FOREGROUND))
+        // 3. OPEN IN TABS
+        if (shown.openInTabs.isNotEmpty()) {
+            if (sectionsArea.componentCount > 0) sectionsArea.add(subtleSectionRule(compact))
+            sectionsArea.add(
+                sectionHeader(
+                    label = "OPEN IN TABS",
+                    count = shown.openInTabs.size,
+                    fg = INBOX_OPEN_GREEN,
+                    leadingIcon = INBOX_TAB_HEADER_ICON,
+                ),
+            )
             sectionsArea.add(Box.createVerticalStrut(JBUI.scale(4)))
-            shown.quiet.forEachIndexed { idx, session ->
+            shown.openInTabs.forEachIndexed { idx, session ->
                 if (idx > 0) sectionsArea.add(Box.createVerticalStrut(JBUI.scale(2)))
-                sectionsArea.add(quietRow(session))
+                sectionsArea.add(openTabRow(session))
+            }
+        }
+
+        // 4. PINNED
+        if (shown.pinned.isNotEmpty()) {
+            if (sectionsArea.componentCount > 0) sectionsArea.add(subtleSectionRule(compact))
+            sectionsArea.add(
+                sectionHeader(
+                    label = "PINNED",
+                    count = shown.pinned.size,
+                    fg = JBUI.CurrentTheme.ContextHelp.FOREGROUND,
+                    leadingIcon = AllIcons.General.Pin_tab,
+                ),
+            )
+            sectionsArea.add(Box.createVerticalStrut(JBUI.scale(4)))
+            shown.pinned.forEachIndexed { idx, session ->
+                if (idx > 0) sectionsArea.add(Box.createVerticalStrut(JBUI.scale(2)))
+                sectionsArea.add(pinnedRow(session))
             }
         }
 
@@ -424,20 +588,66 @@ class InboxPanel(
         body.repaint()
     }
 
-    private fun sectionHeader(label: String, count: Int, fg: Color): JComponent = JPanel(BorderLayout()).apply {
+    private fun sectionHeader(
+        label: String,
+        count: Int,
+        fg: Color,
+        leadingIcon: Icon? = null,
+        countBg: Color? = null,
+        countFg: Color = JBUI.CurrentTheme.ContextHelp.FOREGROUND,
+    ): JComponent = JPanel(BorderLayout()).apply {
         isOpaque = false
         alignmentX = Component.LEFT_ALIGNMENT
         border = JBUI.Borders.empty(0, 4)
-        val title = JBLabel(label).apply {
+        val title = JBLabel(label, leadingIcon, SwingConstants.LEFT).apply {
             font = baseFont.deriveFont(Font.BOLD, (baseFont.size2D - JBUIScale.scale(1.5f)).coerceAtLeast(11f))
             foreground = fg
+            iconTextGap = JBUI.scale(6)
         }
-        val num = JBLabel(count.toString()).apply {
-            font = baseFont.deriveFont(Font.PLAIN, (baseFont.size2D - JBUIScale.scale(1f)).coerceAtLeast(11f))
-            foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
+        val num: JComponent = if (countBg != null) {
+            object : JBLabel(count.toString()) {
+                init {
+                    font = baseFont.deriveFont(Font.BOLD, (baseFont.size2D - JBUIScale.scale(1.5f)).coerceAtLeast(10.5f))
+                    foreground = countFg
+                    border = JBUI.Borders.empty(1, 7)
+                }
+                override fun paintComponent(g: Graphics) {
+                    val g2 = g.create() as Graphics2D
+                    try {
+                        GraphicsUtil.setupAAPainting(g2)
+                        val arc = height
+                        g2.color = countBg
+                        g2.fillRoundRect(0, 0, width, height, arc, arc)
+                    } finally {
+                        g2.dispose()
+                    }
+                    super.paintComponent(g)
+                }
+            }
+        } else {
+            JBLabel(count.toString()).apply {
+                font = baseFont.deriveFont(Font.PLAIN, (baseFont.size2D - JBUIScale.scale(1f)).coerceAtLeast(11f))
+                foreground = countFg
+            }
         }
         add(title, BorderLayout.WEST)
         add(num, BorderLayout.EAST)
+        maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
+    }
+
+    private fun subtleSectionRule(compact: Boolean): JComponent = JPanel(BorderLayout()).apply {
+        isOpaque = false
+        alignmentX = Component.LEFT_ALIGNMENT
+        val top = if (compact) 8 else 11
+        val bottom = if (compact) 6 else 8
+        border = JBUI.Borders.empty(top, 4, bottom, 4)
+        add(object : JComponent() {
+            init { preferredSize = Dimension(0, 1) }
+            override fun paintComponent(g: Graphics) {
+                g.color = INBOX_BORDER
+                g.fillRect(0, 0, width, 1)
+            }
+        }, BorderLayout.CENTER)
         maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
     }
 
@@ -519,7 +729,8 @@ class InboxPanel(
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         }
 
-        val iconLabel = JBLabel(density().grow(sessionIcon(live?.status, unread))).apply {
+        val motionIcon = if (unread) INBOX_UNREAD_ICON else INBOX_WORKING_ICON
+        val iconLabel = JBLabel(density().grow(motionIcon)).apply {
             verticalAlignment = SwingConstants.TOP
             putClientProperty(AnimatedIcon.ANIMATION_IN_RENDERER_ALLOWED, true)
         }
@@ -565,8 +776,16 @@ class InboxPanel(
         return card
     }
 
-    private fun quietRow(session: ClaudeSession): JComponent {
+    private fun openTabRow(session: ClaudeSession): JComponent {
         val live = liveOf(session)
+        val rowIcon = if (live != null) INBOX_OPEN_LIVE_ICON else INBOX_OPEN_OFFLINE_ICON
+        return quietSessionRow(session, rowIcon, showPinBadge = isPinned(session))
+    }
+
+    private fun pinnedRow(session: ClaudeSession): JComponent =
+        quietSessionRow(session, icon = null, showPinBadge = false)
+
+    private fun quietSessionRow(session: ClaudeSession, icon: Icon?, showPinBadge: Boolean): JComponent {
         val settled = isSettled(session)
         val active = session.id == activeId()
         val row = RoundedCard(
@@ -581,11 +800,7 @@ class InboxPanel(
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         }
 
-        val iconLabel = JBLabel(density().grow(sessionIcon(live?.status, false))).apply {
-            verticalAlignment = SwingConstants.TOP
-        }
-
-        // High-contrast title even when offline (WCAG AA); only settled sessions become muted italic.
+        // Always keep titles high-contrast regardless of live/offline status; only settled sessions become muted italic.
         val titleLabel = JBLabel(session.title).apply {
             font = if (settled) baseFont.deriveFont(Font.ITALIC) else baseFont
             foreground = if (settled) JBUI.CurrentTheme.ContextHelp.FOREGROUND else UIUtil.getLabelForeground()
@@ -595,10 +810,17 @@ class InboxPanel(
             font = baseFont.deriveFont(Font.PLAIN, (baseFont.size2D - JBUIScale.scale(1f)).coerceAtLeast(11f))
             foreground = JBUI.CurrentTheme.ContextHelp.FOREGROUND
         }
+        val ageCluster = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
+            isOpaque = false
+            if (showPinBadge) {
+                add(JBLabel(AllIcons.General.Pin_tab).apply { toolTipText = "Pinned session" })
+            }
+            add(ageLabel)
+        }
         val hoverActions = hoverActionButtons(session)
         val rightStack = JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
             isOpaque = false
-            add(ageLabel)
+            add(ageCluster)
             add(hoverActions)
         }
 
@@ -614,12 +836,17 @@ class InboxPanel(
             add(secondLinePanel(session, progress = null), BorderLayout.SOUTH)
         }
 
-        row.add(iconLabel, BorderLayout.WEST)
+        if (icon != null) {
+            val iconLabel = JBLabel(density().grow(icon)).apply {
+                verticalAlignment = SwingConstants.TOP
+            }
+            row.add(iconLabel, BorderLayout.WEST)
+        }
         row.add(centerCol, BorderLayout.CENTER)
         row.maximumSize = Dimension(Int.MAX_VALUE, row.preferredSize.height)
         wireSessionMouse(row, session, onHover = { over ->
             row.hovered = over
-            ageLabel.isVisible = !over
+            ageCluster.isVisible = !over
             hoverActions.isVisible = over
             row.repaint()
         })

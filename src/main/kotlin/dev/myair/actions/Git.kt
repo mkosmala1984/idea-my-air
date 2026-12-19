@@ -508,17 +508,28 @@ object Git {
      * Refuses protected branches, the repository's local default branch, any branch still checked out in a worktree,
      * and any branch not merged into `HEAD` or [base].
      */
-    fun deleteMergedBranch(mainRoot: Path, branch: String, base: String? = null, protectedBranches: Set<String> = emptySet()) {
+    fun deleteMergedBranch(mainRoot: Path, branch: String, base: String? = null, protectedBranches: Set<String> = emptySet()) =
+        deleteMergedBranch(mainRoot, branch, base, protectedBranches, knownDefaultLocal = null, knownWorktrees = null)
+
+    fun deleteMergedBranch(
+        mainRoot: Path,
+        branch: String,
+        base: String?,
+        protectedBranches: Set<String>,
+        knownDefaultLocal: String?,
+        knownWorktrees: List<Worktree>?,
+    ) {
         require(!branch.startsWith("-")) { "invalid branch name: $branch" }
         check(isBranch(mainRoot, branch)) { "Branch $branch does not exist in $mainRoot." }
         check(branch !in protectedBranches) { "Branch $branch is protected and cannot be deleted." }
-        val defaultLocal = runCatching {
+        val defaultLocal = knownDefaultLocal ?: runCatching {
             val def = repo(mainRoot).default
             val remotes = remotes(mainRoot)
             remotes.firstOrNull { def.startsWith("$it/") }?.let { def.removePrefix("$it/") } ?: def
         }.getOrNull()
         check(branch != defaultLocal) { "Branch $branch is the repository's default branch and cannot be deleted." }
-        check(listWorktrees(mainRoot, prune = false).none { it.branch == branch }) { "Branch $branch is still checked out in a worktree." }
+        val trees = knownWorktrees ?: listWorktrees(mainRoot, prune = false)
+        check(trees.none { it.branch == branch }) { "Branch $branch is still checked out in a worktree." }
         val ref = "refs/heads/$branch"
         // Prefer `git branch -d` (merged into HEAD or upstream). If HEAD is behind `base` (e.g. `origin/main`),
         // allow deleting only after proving `ref` is an ancestor of `base`.
@@ -536,7 +547,7 @@ object Git {
     private fun isBranch(dir: Path, name: String) = run(dir, "rev-parse", "--verify", "-q", "refs/heads/$name", ok = setOf(0, 1)).isNotBlank()
 
     /** No modified, staged or untracked file; `git worktree remove` refuses any other tree. */
-    private fun isClean(dir: Path) = run(dir, "status", "--porcelain", "--untracked-files=all").isBlank()
+    fun isClean(dir: Path) = run(dir, "status", "--porcelain", "--untracked-files=all").isBlank()
 
     /**
      * A new [branch] off [base] checked out at [path], with [base] stored as its base; `--no-track` keeps a remote base
@@ -573,5 +584,75 @@ object Git {
         // check-ignore exits 1 when none of the paths is ignored.
         return run(mainRoot, "check-ignore", "-z", "--stdin", input = matching.joinToString("\u0000"), ok = setOf(0, 1))
             .split('\u0000').filter { it.isNotEmpty() }
+    }
+
+    /**
+     * Number of stash entries in the repository of [dir] created on [branch] (or all stashes when [branch] is null).
+     * Matches git's standard `WIP on <branch>:` / `On <branch>:` stash reflog subject format.
+     */
+    fun stashCount(dir: Path, branch: String? = null): Int {
+        val lines = run(dir, "stash", "list", "--format=%gs", ok = setOf(0, 128))
+            .lines()
+            .filter { it.isNotBlank() }
+        if (branch == null) return lines.size
+        val prefixes = listOf("WIP on $branch:", "On $branch:")
+        return lines.count { line -> prefixes.any { line.startsWith(it) } }
+    }
+
+    /**
+     * Saves all modified, staged, and untracked changes in [dir] into a git stash with [message] and verifies the worktree
+     * is clean afterward. Throws if [dir] has no changes to stash or remains dirty.
+     */
+    fun stashWorktree(dir: Path, message: String) {
+        check(!isClean(dir)) { "$dir has no uncommitted changes to stash." }
+        run(dir, "stash", "push", "--include-untracked", "-m", message)
+        check(isClean(dir)) { "$dir still has uncommitted changes after stashing." }
+    }
+
+    /**
+     * Concise text summary of uncommitted and untracked changes in [dir], bounded to [maxChars], for diff assessment.
+     */
+    fun uncommittedDiffExcerpt(dir: Path, maxChars: Int = 16_000): String {
+        val sb = StringBuilder()
+        fun appendCapped(section: String) {
+            if (section.isBlank() || sb.length >= maxChars) return
+            val remaining = maxChars - sb.length
+            if (section.length <= remaining) sb.append(section)
+            else sb.append(section, 0, remaining).append("\n... [truncated]")
+        }
+        val status = run(dir, "status", "--short", "--untracked-files=all").trimEnd()
+        if (status.isNotEmpty()) {
+            appendCapped("=== git status --short ===\n$status\n")
+        }
+        if (isCommit(dir, "HEAD")) {
+            val stat = run(dir, "diff", "HEAD", "--stat").trimEnd()
+            if (stat.isNotEmpty()) {
+                appendCapped("\n=== git diff HEAD --stat ===\n$stat\n")
+            }
+            val diff = run(dir, "diff", "HEAD", "--unified=2").trimEnd()
+            if (diff.isNotEmpty()) {
+                appendCapped("\n=== git diff HEAD ===\n$diff\n")
+            }
+        }
+        val untrackedFiles = nulSeparated(run(dir, "ls-files", "-z", "--others", "--exclude-standard"))
+            .filterNot { it.endsWith("/") }
+            .sorted()
+        if (untrackedFiles.isNotEmpty() && sb.length < maxChars) {
+            appendCapped("\n=== untracked files ===\n")
+            for (rel in untrackedFiles.take(10)) {
+                if (sb.length >= maxChars) break
+                val file = dir.resolve(rel)
+                if (!file.isRegularFile()) continue
+                val bytes = runCatching { file.readBytes() }.getOrNull() ?: continue
+                val isBinary = (0 until minOf(bytes.size, 8000)).any { bytes[it] == 0.toByte() }
+                if (isBinary) {
+                    appendCapped("--- $rel (binary, ${bytes.size} bytes) ---\n")
+                } else {
+                    val preview = bytes.toString(Charsets.UTF_8).take(1500)
+                    appendCapped("--- $rel ---\n$preview\n")
+                }
+            }
+        }
+        return sb.toString().trim()
     }
 }

@@ -39,7 +39,7 @@ import dev.myair.actions.openInTerminal
 import dev.myair.actions.showBaseDiff
 import dev.myair.actions.showContinueMenu
 import dev.myair.actions.showUncommittedDiff
-import dev.myair.actions.showWorktreeCleanup
+import dev.myair.worktrees.openWorktreesManager
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.ContextLevel
 import dev.myair.claude.LiveSession
@@ -700,21 +700,11 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
                         isEnabled = removableTargets.isNotEmpty()
                         addActionListener { confirmAndRemoveWorktrees(removableTargets, settleSessions = true) }
                     },
-                    JButton("Clean Up Worktrees...").apply {
+                    JButton("Worktrees Manager").apply {
                         isFocusable = false
-                        toolTipText = "Preview merged, empty, stale, and blocked worktrees with optional branch deletion"
+                        toolTipText = "Open the Worktrees Manager tab to inspect uncommitted changes, sessions, and clean up worktrees"
                         addActionListener {
-                            showWorktreeCleanup(project, collectCandidateDirsOnEdt()) { report ->
-                                val removedPaths = report.outcomes
-                                    .filter { it.worktreeRemoved }
-                                    .map { it.candidate.tree.path }
-                                if (removedPaths.isNotEmpty()) {
-                                    worktreeScan = worktreeScan?.withoutWorktrees(removedPaths)
-                                } else {
-                                    updateWorktrees(force = true)
-                                }
-                                rebuild(forceInspector = true)
-                            }
+                            openWorktreesManager(project, extraCandidateDirs = collectCandidateDirsOnEdt())
                         }
                     },
                     JButton("Settle Haiku done (${doneIds.size})").apply {

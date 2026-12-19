@@ -29,22 +29,32 @@ class InboxModelTest {
     }
 
     @Test
-    fun `inboxSections splits pinned sessions into needsYou, inMotion with unread first, and quiet`() {
+    fun `inboxSections splits sessions into needsYou, inMotion with unread first, openInTabs, and pinned`() {
         val s1 = session("s1", "/a", 10)
         val s2 = session("s2", "/a", 20)
         val s3 = session("s3", "/a", 30)
-        val s4 = session("s4", "/a", 40)
-        val s5 = session("s5", "/a", 50)
+        val s4 = session("s4", "/a", 40) // open in tab + also pinned -> stays in openInTabs (no duplicate)
+        val s5 = session("s5", "/a", 50) // offline + pinned -> pinned
+        val s6 = session("s6", "/a", 60) // offline + open in tab -> openInTabs
+        val s7 = session("s7", "/a", 70) // live idle + pinned, not open in tab -> pinned
         val live = mapOf(
             "s1" to live(SessionStatus.NEEDS_INPUT, "permission"),
             "s2" to live(SessionStatus.WORKING),
             "s3" to live(SessionStatus.IDLE),
             "s4" to live(SessionStatus.IDLE),
+            "s7" to live(SessionStatus.IDLE),
         )
-        val sections = inboxSections(listOf(s1, s3, s2, s4, s5), live, unread = setOf("s3"))
+        val sections = inboxSections(
+            sessions = listOf(s1, s3, s2, s4, s5, s6, s7),
+            live = live,
+            unread = setOf("s3"),
+            openTabs = setOf("s4", "s6"),
+            pinnedIds = setOf("s4", "s5", "s7"),
+        )
         assertEquals(listOf("s1"), sections.needsYou.map { it.id })
         assertEquals(listOf("s3", "s2"), sections.inMotion.map { it.id })
-        assertEquals(listOf("s4", "s5"), sections.quiet.map { it.id })
+        assertEquals(listOf("s4", "s6"), sections.openInTabs.map { it.id })
+        assertEquals(listOf("s5", "s7"), sections.pinned.map { it.id })
     }
 
     @Test
@@ -52,23 +62,27 @@ class InboxModelTest {
         val s1 = session("s1", "/a", 10)
         val s2 = session("s2", "/a", 20)
         val s3 = session("s3", "/a", 30)
-        val initial = InboxSections(needsYou = listOf(s1), inMotion = listOf(s2), quiet = listOf(s3))
+        val s4 = session("s4", "/a", 40)
+        val initial = InboxSections(needsYou = listOf(s1), inMotion = listOf(s2), openInTabs = listOf(s3), pinned = listOf(s4))
 
         // Background alert promotes s3 into needsYou while pointer hovers; s2 is settled by user.
         val s3Updated = s3.copy(title = "updated s3")
-        val fresh = InboxSections(needsYou = listOf(s3Updated, s1), inMotion = emptyList(), quiet = emptyList())
+        val fresh = InboxSections(needsYou = listOf(s3Updated, s1), inMotion = emptyList(), openInTabs = emptyList(), pinned = listOf(s4))
 
         val frozen = resolveInboxOrder(initial, fresh, hovering = true)
         assertEquals(listOf("s1"), frozen.shown.needsYou.map { it.id })
         assertEquals(emptyList(), frozen.shown.inMotion.map { it.id })
-        assertEquals(listOf("s3"), frozen.shown.quiet.map { it.id })
-        assertEquals("updated s3", frozen.shown.quiet.single().title)
+        assertEquals(listOf("s3"), frozen.shown.openInTabs.map { it.id })
+        assertEquals("updated s3", frozen.shown.openInTabs.single().title)
+        assertEquals(listOf("s4"), frozen.shown.pinned.map { it.id })
         assertEquals(fresh, frozen.pending)
         assertEquals(1, frozen.pendingNeedsYou)
 
         // When pointer leaves, fresh order applies immediately.
         val released = resolveInboxOrder(frozen.shown, fresh, hovering = false)
         assertEquals(listOf("s3", "s1"), released.shown.needsYou.map { it.id })
+        assertEquals(emptyList(), released.shown.openInTabs.map { it.id })
+        assertEquals(listOf("s4"), released.shown.pinned.map { it.id })
         assertNull(released.pending)
         assertEquals(0, released.pendingNeedsYou)
     }

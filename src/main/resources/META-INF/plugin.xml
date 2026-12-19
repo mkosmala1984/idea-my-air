@@ -51,6 +51,8 @@
     <fileEditorProvider implementation="dev.myair.dashboard.DashboardEditorProvider"/>
     <virtualFileSystem key="myair-scheduled" implementationClass="dev.myair.schedule.ui.ScheduledTasksFileSystem"/>
     <fileEditorProvider implementation="dev.myair.schedule.ui.ScheduledTasksEditorProvider"/>
+    <virtualFileSystem key="myair-worktrees" implementationClass="dev.myair.worktrees.WorktreesFileSystem"/>
+    <fileEditorProvider implementation="dev.myair.worktrees.WorktreesEditorProvider"/>
     <applicationConfigurable parentId="tools" instance="dev.myair.MyAirConfigurable" id="dev.myair.settings" displayName="My Air"/>
     <editorTabTitleProvider implementation="dev.myair.editor.ClaudeSessionTabTitleProvider"/>
     <editorTabColorProvider implementation="dev.myair.editor.ClaudeSessionTabColorProvider"/>
@@ -91,9 +93,9 @@
             description="Find the branches and worktrees a pasted text names, then start claude in one, in a new worktree or in a recreated one">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
-    <action id="dev.myair.CleanUpWorktrees" class="dev.myair.actions.CleanUpWorktreesAction"
-            text="Clean Up Worktrees..." icon="AllIcons.Actions.GC"
-            description="Preview and safely remove merged, empty, or stale linked git worktrees and optionally delete merged local branches">
+    <action id="dev.myair.CleanUpWorktrees" class="dev.myair.worktrees.OpenWorktreesAction"
+            text="Worktrees Manager" icon="AllIcons.Actions.GC"
+            description="Inspect, triage, and safely remove linked git worktrees across projects">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
     <action id="dev.myair.NewSessionWithPrompt" class="dev.myair.prompt.NewSessionWithPromptAction"

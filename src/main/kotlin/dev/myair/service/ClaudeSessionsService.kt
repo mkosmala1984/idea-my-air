@@ -84,8 +84,8 @@ class ClaudeSessionsService : Disposable {
     /** The work tree of every session's cwd, work dir and project, of every open tab's and of every open project's base. */
     val heads get() = state.heads
 
-    /** The branch checked out where [session] works now; null outside a repository and on a detached HEAD. */
-    fun branchOf(session: ClaudeSession): String? = heads.getValue(session.workDir)?.branch
+    /** The branch checked out where [session] works now; null outside a repository, on a detached HEAD, or if [session] predates [heads]. */
+    fun branchOf(session: ClaudeSession): String? = heads[session.workDir]?.branch
 
     /** Why `structure.json` could not be read; Folders mode shows it instead of the tree and allows no changes meanwhile. */
     val foldersError get() = state.foldersError
@@ -275,7 +275,7 @@ class ClaudeSessionsService : Disposable {
         changed()
     }
 
-    private fun changed() = listeners.forEach { it() }
+    private fun changed() = listeners.toList().forEach { it() }
 
     private data class Read(
         val scanned: List<ClaudeSession>, val live: Map<String, LiveSession>, val unscanned: List<ClaudeSession>, val heads: Map<Path, Git.Head?>,

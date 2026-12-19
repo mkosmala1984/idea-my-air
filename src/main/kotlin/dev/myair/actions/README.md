@@ -49,6 +49,9 @@ there by class name, so moving or renaming one means updating that file too.
   - `fastForwardIfUnused(mainRoot, branch, remoteRef)`: fast-forwards an existing local `branch` to `remoteRef` when not checked out in any worktree and an ancestor of `remoteRef`.
   - `setBase(dir, branch, base)` / `storedBase(dir, branch)`: config key `branch.<branch>.myAirBase`.
   - `includedFiles(mainRoot)`: gitignored untracked files matching `.worktreeinclude`.
+  - `stashCount(dir, branch)`: count of stash entries on `branch` (or all stashes when null).
+  - `stashWorktree(dir, message)`: `git stash push --include-untracked -m <message>` and verifies clean state.
+  - `uncommittedDiffExcerpt(dir, maxChars)`: bounded status + diff + untracked file excerpt for diff assessment.
   - `internal headerPath(line)`: the path of a `---`/`+++` diff header, null for `/dev/null`.
 - `data class BranchFate(unpushed, merged)` with `Merged(sha, pr)` (`pr` from a `(pull request #<n>)` subject).
 - `data class GitRepo(mainRoot, branches, default)`, `data class GitState(...)` (with `added`/`removed` sums), `data class FileChange(path, kind, added, removed, stage)` with `enum Kind { ADDED, MODIFIED, DELETED, UNTRACKED }` and `enum Stage { UNCOMMITTED, COMMITTED, PUSHED }`.

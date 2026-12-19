@@ -13,12 +13,15 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.KeepPopupOnPerform
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.ui.AnimatedIcon
@@ -40,6 +43,8 @@ import com.intellij.util.ui.StatusText
 import com.intellij.util.ui.tree.TreeUtil
 import com.intellij.openapi.application.ApplicationManager
 import dev.myair.planview.PlanOpener
+import dev.myair.planview.sessionFileOf
+import dev.myair.planview.shownSessionFiles
 import dev.myair.actions.Git
 import dev.myair.actions.NewSessionInDirAction
 import dev.myair.bots.BotService
@@ -61,7 +66,7 @@ import dev.myair.actions.PresetsGroup
 import dev.myair.actions.SameSettingsAction
 import dev.myair.actions.SaveAsPresetAction
 import dev.myair.actions.ShowChangesVsBaseAction
-import dev.myair.actions.showWorktreeCleanup
+import dev.myair.worktrees.openWorktreesManager
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.SessionStatus
 import dev.myair.editor.ClaudeSessionOpener
@@ -442,7 +447,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
                         else -> false
                     }
                     e.presentation.isEnabledAndVisible = visible
-                    e.presentation.text = if (selected is WorktreeRow || selected is WorkspaceWorktree) "Remove Worktree..." else "Clean Up Worktrees..."
+                    e.presentation.text = if (selected is WorktreeRow || selected is WorkspaceWorktree) "Manage Worktree..." else "Manage Worktrees..."
                 }
                 override fun actionPerformed(e: AnActionEvent) {
                     val selected = item() ?: return
@@ -454,10 +459,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
                         is Folder -> selected.dirs.map(Path::of) to null
                         else -> return
                     }
-                    showWorktreeCleanup(project, dirs, focusWorktree = focus) {
-                        readBranches()
-                        if (inboxMode) readWorkspaces()
-                    }
+                    openWorktreesManager(project, focusWorktree = focus, extraCandidateDirs = dirs)
                 }
             }
             PopupHandler.installPopupMenu(
@@ -508,6 +510,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         val newSessionInWorktree = ActionManager.getInstance().getAction("dev.myair.NewClaudeSessionInWorktree")
         val dashboard = ActionManager.getInstance().getAction("dev.myair.OpenSessionsDashboard")
         val scheduled = ActionManager.getInstance().getAction("dev.myair.OpenScheduledTasks")
+        val worktrees = ActionManager.getInstance().getAction("dev.myair.CleanUpWorktrees")
         val clickToOpen = object : ToggleAction("Open Sessions with Single Click"), DumbAware {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun isSelected(e: AnActionEvent) = singleClick
@@ -557,7 +560,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         fun bar(place: String, vararg actions: AnAction) =
             ActionManager.getInstance().createActionToolbar(place, DefaultActionGroup(*actions), true).apply { targetComponent = this@SessionsPanel }.component
         val actions = JPanel(BorderLayout()).apply {
-            add(bar("ClaudeSessions", withPrompt, newSession, newSessionInWorktree, PresetsGroup(), newFolder, dashboard, scheduled), BorderLayout.CENTER)
+            add(bar("ClaudeSessions", withPrompt, newSession, newSessionInWorktree, PresetsGroup(), newFolder, dashboard, scheduled, worktrees), BorderLayout.CENTER)
             add(bar("ClaudeSessionsView", workTree, options, search), BorderLayout.EAST)
         }
         val close = InplaceButton(IconButton("Close Search", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) { showSearch(false) }
@@ -628,6 +631,17 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         render()
         if (inboxMode) readWorkspaces()
         ActiveSession.getInstance(project).subscribe(toolWindow.disposable, ::activeChanged)
+        project.messageBus.connect(toolWindow.disposable).subscribe(
+            FileEditorManagerListener.FILE_EDITOR_MANAGER,
+            object : FileEditorManagerListener {
+                override fun fileOpened(source: FileEditorManager, file: VirtualFile) {
+                    if (sessionFileOf(file) != null) renderPinned()
+                }
+                override fun fileClosed(source: FileEditorManager, file: VirtualFile) {
+                    if (sessionFileOf(file) != null) renderPinned()
+                }
+            },
+        )
         activeChanged()
         val base = projectBase(project)
         ApplicationManager.getApplication().executeOnPooledThread {
@@ -825,10 +839,9 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
     /** Marks the session of the active session tab anew; when it is another one and [followActive] is on, [reveal]s it. */
     private fun activeChanged() {
         val id = ActiveSession.getInstance(project).tab?.sessionId
-        if (id != activeId) {
-            activeId = id
-            if (followActive && id != null) reveal(id)
-        }
+        if (id == activeId) return
+        activeId = id
+        if (followActive && id != null) reveal(id)
         tree.repaint()
         pinned.repaint()
         if (inboxMode) inboxPanel.repaintAll()
@@ -859,17 +872,37 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
     /** The session of a session's own row; null for any other. */
     private fun sessionAt(path: TreePath) = (path.lastPathComponent as DefaultMutableTreeNode).userObject as? ClaudeSession
 
+    /** Session ids currently open in an editor tab (including plan/review/canvas/bot managers) across open IDE windows. */
+    private fun openSessionTabIds(): Set<String> = ProjectManager.getInstance().openProjects
+        .asSequence()
+        .filter { !it.isDisposed }
+        .flatMap { shownSessionFiles(FileEditorManager.getInstance(it)).asSequence() }
+        .mapNotNull { it.sessionId }
+        .toSet()
+
     /** Rebuilt on every change, since a status change reorders it; the selection follows the session ids. */
     private fun renderPinned() {
         val selected = pinned.selectedValuesList.map { it.id }.toSet()
         pinned.emptyText.text = if (service.loaded) "No running or pinned sessions" else LOADING
-        val items = pinnedSessions(shownSessions(), service.live, service.pins, service.unread)
+        val visible = shownSessions()
+        val items = pinnedSessions(visible, service.live, service.pins, service.unread)
         pinned.setListData(items.toTypedArray())
         pinned.selectedIndices = items.indices.filter { items[it].id in selected }.toIntArray()
         fitPinned()
+        val openTabIds = openSessionTabIds()
+        val seenIds = items.mapTo(HashSet()) { it.id }
+        val inboxCandidates = items + visible.filter { it.id in openTabIds && seenIds.add(it.id) }
         val inboxFilter = treeFilter(filter.text.trim())
-        val inboxItems = if (inboxFilter != null) items.filter(inboxFilter) else items
-        inboxPanel.updateInbox(inboxSections(inboxItems, service.live, service.unread))
+        val inboxItems = if (inboxFilter != null) inboxCandidates.filter(inboxFilter) else inboxCandidates
+        inboxPanel.updateInbox(
+            inboxSections(
+                sessions = inboxItems,
+                live = service.live,
+                unread = service.unread,
+                openTabs = openTabIds,
+                pinnedIds = service.pins.sessions,
+            ),
+        )
     }
 
     /** Statuses alone only repaint, which keeps expansion and selection; anything else rebuilds the model. */
