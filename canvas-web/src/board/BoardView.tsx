@@ -7,6 +7,7 @@ import {
   BaseEdge,
   ControlButton,
   Controls,
+  EdgeLabelRenderer,
   Handle,
   MarkerType,
   MiniMap,
@@ -29,6 +30,7 @@ import { DEFAULT_UNIT, facingSides, midpoint, movedBox, report, resizedBox, rout
 import { boardSpec } from "./spec";
 import type { BoardEditOp } from "../protocol";
 import { selectionContext, selectionMessage } from "./selection";
+import { formatSourceRef, openFileParams, type SourceRef } from "../code/anchor";
 
 /** Whether the page shows the dark theme; main.tsx provides it from the plugin's frame. */
 export const DarkContext = createContext(false);
@@ -189,15 +191,52 @@ function useMeasured(ref: React.RefObject<HTMLDivElement | null>, data: ElementD
   }, [ref, measure, spec.id, autoHeight]);
 }
 
+/** Extracts a valid SourceRef from a board element's `ref` prop, or undefined when absent. */
+function refOf(value: unknown): SourceRef | undefined {
+  if (typeof value !== "object" || value == null) return undefined;
+  const r = value as Record<string, unknown>;
+  if (typeof r.path !== "string" || !r.path.trim()) return undefined;
+  return {
+    path: r.path,
+    line: typeof r.line === "number" ? r.line : undefined,
+    endLine: typeof r.endLine === "number" ? r.endLine : undefined,
+    side: r.side === "head" || r.side === "base" || r.side === "diff" ? r.side : undefined,
+    symbol: typeof r.symbol === "string" ? r.symbol : undefined,
+  };
+}
+
+/** Subtle clickable code-link badge on a board element that opens its `ref` in the IDE. */
+function RefBadge({ source }: { source: SourceRef | undefined }) {
+  const trigger = useTriggerAction();
+  if (!source) return null;
+  const label = formatSourceRef(source);
+  return (
+    <button
+      type="button"
+      className="myair-board-ref nodrag nopan"
+      title={`Open ${label} in the IDE`}
+      aria-label={`Open ${label}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        trigger("", undefined, { steps: [{ type: "custom_action", name: "OpenFile", params: openFileParams(source) }] });
+      }}
+    >
+      ↗
+    </button>
+  );
+}
+
 const NoteNode = memo(({ data, selected }: NodeProps<Node<ElementData>>) => {
   const ref = useRef<HTMLDivElement>(null);
   useMeasured(ref, data);
   const color = (data.node.props.color as string | undefined) ?? "yellow";
+  const source = refOf(data.node.props.ref);
   return (
     <>
       <Resizer data={data} selected={selected} />
       <div className={`myair-board-note myair-board-note-${color}`}>
         <Handles />
+        <RefBadge source={source} />
         <div ref={ref}>
           <EditableText text={String(data.node.props.text ?? "")} multiline className="myair-board-note-text" onSave={(t) => data.onText(data.spec.id, t)} />
         </div>
@@ -209,11 +248,13 @@ const NoteNode = memo(({ data, selected }: NodeProps<Node<ElementData>>) => {
 const FrameNode = memo(({ data, selected }: NodeProps<Node<ElementData>>) => {
   const ref = useRef<HTMLDivElement>(null);
   useMeasured(ref, data);
+  const source = refOf(data.node.props.ref);
   return (
     <>
       <Resizer data={data} selected={selected} />
       <div className="myair-board-frame">
         <Handles />
+        <RefBadge source={source} />
         <div ref={ref}>
           <EditableText text={String(data.node.props.title ?? "")} className="myair-board-frame-title myair-board-drag" onSave={(t) => data.onText(data.spec.id, t)} />
           {/* nodrag/nowheel/nopan: the content keeps the mouse, so forms, tabs and scrolling work inside. */}
@@ -248,6 +289,7 @@ function shapePath(kind: string, w: number, h: number): ReactNode {
 const ShapeNode = memo(({ data, width, height, selected }: NodeProps<Node<ElementData>>) => {
   const kind = String(data.node.props.kind ?? "rect");
   const container = data.spec.children.length > 0;
+  const source = refOf(data.node.props.ref);
   const w = width ?? 0;
   const h = height ?? 0;
   return (
@@ -257,6 +299,7 @@ const ShapeNode = memo(({ data, width, height, selected }: NodeProps<Node<Elemen
         <Handles />
         <svg className="myair-board-shape-svg" width={w} height={h}>{shapePath(kind, w, h)}</svg>
         <EditableText text={data.spec.label ?? ""} className="myair-board-shape-label" onSave={(t) => data.onText(data.spec.id, t)} />
+        <RefBadge source={source} />
       </div>
     </>
   );
@@ -270,6 +313,7 @@ const MULTI_SELECT_KEYS = ["Control", "Meta", "Shift"];
 interface EdgeData extends Record<string, unknown> {
   route: Route;
   unit: number;
+  ref?: SourceRef;
 }
 
 /** A node's rectangle in grid units, where it is now (while dragged too). */
@@ -282,14 +326,39 @@ const rectOf = (n: InternalNode, unit: number) => ({
 
 /** Draws the path [routeEdge] gives, the one the edge-crosses check follows, from the nodes' current rectangles. */
 const BoardEdge = memo(({ id, source, target, data, label, markerEnd, markerStart }: EdgeProps<Edge<EdgeData>>) => {
+  const trigger = useTriggerAction();
   const from = useInternalNode(source);
   const to = useInternalNode(target);
   if (!from || !to || !data) return null;
-  const { unit } = data;
+  const { unit, ref } = data;
   const path = routeEdge(rectOf(from, unit), rectOf(to, unit), data.route);
   const mid = midpoint(path);
+  const mx = mid.x * unit;
+  const my = mid.y * unit;
   const d = path.map((p, i) => `${i === 0 ? "M" : "L"}${p.x * unit},${p.y * unit}`).join(" ");
-  return <BaseEdge id={id} path={d} label={label} labelX={mid.x * unit} labelY={mid.y * unit} markerEnd={markerEnd} markerStart={markerStart} />;
+  if (!ref) {
+    return <BaseEdge id={id} path={d} label={label} labelX={mx} labelY={my} markerEnd={markerEnd} markerStart={markerStart} />;
+  }
+  const title = `Open ${formatSourceRef(ref)} in the IDE`;
+  return (
+    <>
+      <BaseEdge id={id} path={d} markerEnd={markerEnd} markerStart={markerStart} />
+      <EdgeLabelRenderer>
+        <button
+          type="button"
+          className="myair-board-edge-ref nodrag nopan"
+          style={{ position: "absolute", transform: `translate(-50%, -50%) translate(${mx}px,${my}px)`, pointerEvents: "all" }}
+          title={title}
+          onClick={(e) => {
+            e.stopPropagation();
+            trigger("", undefined, { steps: [{ type: "custom_action", name: "OpenFile", params: openFileParams(ref) }] });
+          }}
+        >
+          {label ? `${String(label)} ↗` : "↗"}
+        </button>
+      </EdgeLabelRenderer>
+    </>
+  );
 });
 
 const edgeTypes = { board: BoardEdge };
@@ -426,7 +495,7 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
             sourceHandle,
             targetHandle,
             type: "board",
-            data: { route: e.route ?? "orthogonal", unit },
+            data: { route: e.route ?? "orthogonal", unit, ref: refOf(node?.props.ref) },
             label: (node?.props.label as string | undefined) || undefined,
             markerEnd: arrow === "none" ? undefined : { type: MarkerType.ArrowClosed },
             markerStart: arrow === "both" ? { type: MarkerType.ArrowClosed } : undefined,
@@ -453,7 +522,7 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
   const warnings = geometry.problems.length - errors;
 
   return (
-    <div ref={boardRef} className="myair-board" style={{ height, background: bg, ["--xy-background-color" as string]: bg }}>
+    <div ref={boardRef} className="myair-board" data-canvas-section={`Board: ${boardName}`} style={{ height, background: bg, ["--xy-background-color" as string]: bg }}>
       <ReactFlow
         nodes={nodes}
         edges={edges}

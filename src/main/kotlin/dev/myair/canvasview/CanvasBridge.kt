@@ -6,12 +6,23 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.myair.canvas.BoardEdit
+import dev.myair.canvas.CanvasSnippet
 
 // The plugin's side of the canvas page's protocol: `canvas-web/src/protocol.ts` documents it, and
 // `canvas-web/src/protocol.json` lists its names for the tests of both sides (CanvasProtocolTest).
 
-/** What the canvas page shows: frame [frame]'s OpenUI Lang text [openui], its saved form [state], in the IDE's theme, read-only when [readOnly]. */
-data class CanvasFrame(val frame: String, val openui: String, val dark: Boolean, val state: JsonObject? = null, val readOnly: Boolean = false)
+/**
+ * What the canvas page shows: frame [frame]'s OpenUI Lang text [openui], its saved form [state], in the IDE's theme,
+ * read-only when [readOnly], and resolved `CodePeek` [snippets] (null when the frame has none).
+ */
+data class CanvasFrame(
+    val frame: String,
+    val openui: String,
+    val dark: Boolean,
+    val state: JsonObject? = null,
+    val readOnly: Boolean = false,
+    val snippets: Map<String, CanvasSnippet>? = null,
+)
 
 /** The script that shows [frame] in the page (`window.myAir.show`); the JSON goes in as a string literal. */
 fun showScript(frame: CanvasFrame): String = call("show", Gson().toJson(frame))

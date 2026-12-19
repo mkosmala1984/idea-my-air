@@ -40,8 +40,8 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
   `nextId(prefix)`, `toJson()`, `parseReview(text, source)`; internal `Keys`, the strict key reader `ReviewProfiles.kt`
   shares. `ReviewFiles(root)`: `file`, `readAll()`, `exists`, `read`, `write` of `<root>/<folderId>/review.json`
   (`~/.my-air/reviews`).
-- `Canvas(manager, next, frames)` with `frame(id)` and `newest`, `Frame(id, title, openui, created, author, state)` (`Canvases.kt`);
-  `CANVAS_FORMAT` (1), `MAX_FRAMES` (50), `pruneFrames(canvas, max)`, `toJson()`, `parseCanvas(text, source)`.
+- `Canvas(manager, next, frames)` with `frame(id)` and `newest`, `Frame(id, title, openui, created, author, state, sourceHashes)` (`Canvases.kt`);
+  `CANVAS_FORMAT` (2; format 1 written when no frame has `sourceHashes`), `MAX_FRAMES` (50), `pruneFrames(canvas, max)`, `toJson()`, `parseCanvas(text, source)`.
   `CanvasFiles(root)`: `file`, `readAll()`, `exists`, `read`, `write` (prunes, returns what it wrote) of
   `<root>/<folderId>/canvas.json` (`~/.my-air/canvases`).
 - `Reviewer`, `ReviewProfile`, `parseReviewProfiles(text, source)` (`ReviewProfiles.kt`). `ReviewProfileStore(file)`:

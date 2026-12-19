@@ -5,17 +5,24 @@ import com.intellij.mcpserver.McpToolset
 import com.intellij.mcpserver.annotations.McpDescription
 import com.intellij.mcpserver.annotations.McpTool
 import com.intellij.openapi.application.EDT
+import dev.myair.actions.Git
 import dev.myair.canvas.CanvasChanges
 import dev.myair.canvas.CanvasService
 import dev.myair.canvas.OpenUiMerge
-import dev.myair.canvas.patchFrame
+import dev.myair.canvas.ResolvedSource
 import dev.myair.canvas.addFrame
 import dev.myair.canvas.canvasLanguage
+import dev.myair.canvas.patchFrame
+import dev.myair.canvas.resolveCanvasSources
+import dev.myair.canvas.setSourceHashes
+import dev.myair.canvas.sourceHashesOf
 import dev.myair.canvasview.CanvasBrowser
 import dev.myair.canvasview.CanvasMessage
 import dev.myair.canvasview.CanvasRenderers
+import dev.myair.canvasview.canvasStartDir
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.Frame
+import java.nio.file.Path
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +66,9 @@ class CanvasMcpToolset : McpToolset {
             "path, hint, severity error or warning), unresolved (references never defined), orphaned (statements root does not reach, " +
             "which do not show), boards (each Board's geometry: board, unit, elements with id, kind, parent and x, y, w, h in grid units " +
             "and estimated when the height is a default because the page could not measure the content; edges; problems with severity, code, ids and message) " +
-            "and note. When ok is false, errors are listed or a board has problems, fix the document and show it again. With snapshot " +
+            "and note. When ok is false, errors are listed or a board has problems, fix the document and show it again. When the document " +
+            "uses CodePeek, FileRef, @OpenFile or board element ref links, the answer also includes sources (key, path, side, startLine, " +
+            "endLine, ok, firstLine, lastLine, totalLines, error) so you can verify every line quote immediately. With snapshot " +
             "true it also returns snapshot: the path of a PNG of the frame as the canvas tab shows it (Read it to see what the user " +
             "sees), or null with snapshotNote saying why.",
     )
@@ -69,9 +78,12 @@ class CanvasMcpToolset : McpToolset {
         @McpDescription("A short one-line title of the frame, shown above it; optional.") title: String? = null,
         @McpDescription("Whether to return a PNG of the frame as shown (about a second longer); default false.") snapshot: Boolean = false,
     ): String {
+        val roots = withCanvas(folder) { service, id -> canvasRoots(id, service) }
+        val sources = withContext(Dispatchers.IO) { resolveCanvasSources(openui, roots, readBase = ::readGitBase) }
+        val hashes = sourceHashesOf(sources)
         val shown = withCanvas(folder) { service, id ->
-            val frame = checkNotNull(service.update(id) { addFrame(it, title, openui, Instant.now()) }.newest)
-            startCheck(id, frame, null)
+            val frame = checkNotNull(service.update(id) { addFrame(it, title, openui, Instant.now(), hashes) }.newest)
+            startCheck(id, frame, null, sources)
         }
         return finishCheck(shown, snapshot)
     }
@@ -93,19 +105,29 @@ class CanvasMcpToolset : McpToolset {
         @McpDescription("The frame's rev the patch is based on.") expect: String,
         @McpDescription("Whether to return a PNG of the frame as shown, as for my_air_canvas_show; default false.") snapshot: Boolean = false,
     ): String {
-        val shown = withCanvas(folder) { service, id ->
+        val (id, patchedFrame, merge, roots) = withCanvas(folder) { service, id ->
             var merge: OpenUiMerge? = null
             val canvas = service.update(id) { c -> patchFrame(c, frame, patch, expect).let { (patched, m) -> merge = m; patched } }
-            startCheck(id, canvas.frame(frame), merge)
+            Quad(id, canvas.frame(frame), checkNotNull(merge), canvasRoots(id, service))
+        }
+        val sources = withContext(Dispatchers.IO) { resolveCanvasSources(patchedFrame.openui, roots, readBase = ::readGitBase) }
+        val hashes = sourceHashesOf(sources)
+        val shown = withCanvas(id) { service, resolvedId ->
+            val updated = if (hashes != patchedFrame.sourceHashes) {
+                service.update(resolvedId) { c ->
+                    if (c.frames.any { it.id == frame && it.openui == patchedFrame.openui }) setSourceHashes(c, frame, hashes) else c
+                }.frame(frame)
+            } else patchedFrame
+            startCheck(resolvedId, updated, merge, sources)
         }
         return finishCheck(shown, snapshot)
     }
 
     /** Has a canvas page of this IDE start checking [frame]'s document; call on the EDT. */
-    private fun startCheck(id: String, frame: Frame, merge: OpenUiMerge?): Shown {
+    private fun startCheck(id: String, frame: Frame, merge: OpenUiMerge?, sources: List<ResolvedSource>): Shown {
         val validation = UUID.randomUUID().toString()
         val browser = CanvasRenderers.getInstance().validator(id)
-        return Shown(id, ClaudeSessionsService.getInstance().folders.pathOf(id), frame, merge, browser?.let { it to validation }, browser?.validate(validation, frame.openui))
+        return Shown(id, ClaudeSessionsService.getInstance().folders.pathOf(id), frame, merge, sources, browser?.let { it to validation }, browser?.validate(validation, frame.openui))
     }
 
     /** Waits for the check [startCheck] started, at most [VALIDATION_MS], and returns the tool's answer, with a snapshot when [snapshot]. */
@@ -121,7 +143,7 @@ class CanvasMcpToolset : McpToolset {
                 shown.browser?.let { (b, v) -> withContext(NonCancellable + Dispatchers.EDT) { b.forget(v) } }
             }
         } ?: CanvasCheck.unchecked(CanvasCheck.NO_PAGE)
-        return canvasShowJson(shown.id, shown.path, shown.frame, check, shown.merge, if (snapshot) takeSnapshot(shown.id, shown.frame) else null)
+        return canvasShowJson(shown.id, shown.path, shown.frame, check, shown.merge, if (snapshot) takeSnapshot(shown.id, shown.frame) else null, shown.sources)
     }
 
     /**
@@ -206,11 +228,25 @@ class CanvasMcpToolset : McpToolset {
         throw McpExpectedError(e.message ?: e.toString())
     }
 
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
     private class Shown(
-        val id: String, val path: String, val frame: Frame, val merge: OpenUiMerge?,
+        val id: String, val path: String, val frame: Frame, val merge: OpenUiMerge?, val sources: List<ResolvedSource>,
         /** The page checking the frame and the id of its check. */
         val browser: Pair<CanvasBrowser, String>?, val answer: CompletableDeferred<CanvasMessage.Validated>?,
     )
+
+    private fun canvasRoots(id: String, service: CanvasService): List<Path> = listOfNotNull(
+        canvasStartDir(ClaudeSessionsService.getInstance().folders, id),
+        service.canvases[id]?.getOrNull()?.manager?.cwd,
+    ).distinct()
+
+    private fun readGitBase(root: Path, relativePath: String): ByteArray? = runCatching {
+        val state = Git.state(root) ?: return null
+        val mergeBase = state.mergeBase ?: return null
+        val rel = state.root.relativize(root.resolve(relativePath).normalize()).toString().replace('\\', '/')
+        Git.show(state.root, mergeBase, rel)
+    }.getOrNull()
 
     /**
      * Runs [block] on the EDT with the canvas folder [folder] names, a folder id or else a path; a folder that is no

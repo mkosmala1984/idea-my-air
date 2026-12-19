@@ -3,6 +3,7 @@
 import { createElement } from "react";
 import { z } from "zod/v4";
 import { defineComponent } from "@openuidev/react-lang";
+import { SourceRefSchema } from "../code/anchor";
 import { BoardView } from "./BoardView";
 
 const BoxSchema = z.object({
@@ -32,11 +33,13 @@ export const Shape = defineComponent({
     layout: z.enum(["free", "row", "column", "grid"]).optional(),
     gap: z.number().int().min(0).optional(),
     columns: z.number().int().positive().optional(),
+    ref: SourceRefSchema.optional(),
   }),
   description:
     "A board shape with a label. With children (Shape, Note, Frame, Edge) it is a container: layout 'free' (default) " +
     "places them by their own boxes relative to its content area, 'row', 'column' and 'grid' place them in order with gap; " +
-    "without w/h it grows to fit them. kind 'group' draws a dashed region.",
+    "without w/h it grows to fit them. kind 'group' draws a dashed region. Optional ref: {path, line?, endLine?, side?, symbol?} " +
+    "adds a code link button that opens the file in the IDE.",
   component: outsideBoard("Shape"),
 });
 
@@ -46,8 +49,9 @@ export const Note = defineComponent({
     text: z.string(),
     box: BoxSchema,
     color: z.enum(["yellow", "blue", "green", "pink", "gray"]).optional(),
+    ref: SourceRefSchema.optional(),
   }),
-  description: "A sticky note on a board. Without h its height fits the text.",
+  description: "A sticky note on a board. Without h its height fits the text. Optional ref links the note to code in the IDE.",
   component: outsideBoard("Note"),
 });
 
@@ -57,10 +61,11 @@ export const Frame = defineComponent({
     title: z.string(),
     box: BoxSchema,
     content: z.array(z.any()),
+    ref: SourceRefSchema.optional(),
   }),
   description:
     "A titled frame on a board holding any canvas components (tables, charts, forms, buttons...). Without h its height fits " +
-    "the content. Drag it by its title.",
+    "the content. Drag it by its title. Optional ref links the frame to code in the IDE.",
   component: outsideBoard("Frame"),
 });
 
@@ -72,8 +77,11 @@ export const Edge = defineComponent({
     label: z.string().optional(),
     route: z.enum(["orthogonal", "straight", "curved"]).optional(),
     arrow: z.enum(["end", "both", "none"]).optional(),
+    ref: SourceRefSchema.optional(),
   }),
-  description: "A connector between two board elements, named by their statement names. route default 'orthogonal', arrow default 'end'.",
+  description:
+    "A connector between two board elements, named by their statement names. route default 'orthogonal', arrow default 'end'. " +
+    "Optional ref links the edge to a call site or code range in the IDE.",
   component: outsideBoard("Edge"),
 });
 

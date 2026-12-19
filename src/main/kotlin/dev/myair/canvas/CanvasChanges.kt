@@ -20,10 +20,10 @@ private fun requireTitle(title: String?) =
     require(title == null || (title.isNotBlank() && title.none { it == '\n' || it == '\r' })) { "title must be one line, not blank, got '$title'" }
 
 /** [canvas] with a new newest frame `C<next>` of [openui], pruned to the frames kept; the new frame is `newest`. */
-fun addFrame(canvas: Canvas, title: String?, openui: String, now: Instant): Canvas {
+fun addFrame(canvas: Canvas, title: String?, openui: String, now: Instant, sourceHashes: Map<String, String> = emptyMap()): Canvas {
     require(openui.isNotBlank()) { "openui is empty" }
     requireTitle(title)
-    val frame = Frame("C${canvas.next}", title, openui, now, null, null)
+    val frame = Frame("C${canvas.next}", title, openui, now, null, null, sourceHashes)
     return pruneFrames(canvas.copy(next = canvas.next + 1, frames = canvas.frames + frame))
 }
 
@@ -92,15 +92,19 @@ object CanvasChanges {
  * state, and the merge. [expect] is the revision ([openUiRev]) the patch was written against; any other revision
  * throws, naming the current one and giving the current document, so a change made in between is never overwritten.
  */
-fun patchFrame(canvas: Canvas, frame: String, patch: String, expect: String): Pair<Canvas, OpenUiMerge> {
+fun patchFrame(canvas: Canvas, frame: String, patch: String, expect: String, sourceHashes: Map<String, String>? = null): Pair<Canvas, OpenUiMerge> {
     val f = canvas.frame(frame)
     val rev = openUiRev(f.openui)
     require(expect == rev) {
         "frame $frame is at rev $rev, not $expect: it changed since you read it. Patch it again with expect \"$rev\"; its document now is:\n${f.openui}"
     }
     val merge = mergeOpenUi(f.openui, patch)
-    return canvas.edit(frame) { it.copy(openui = merge.text) } to merge
+    return canvas.edit(frame) { it.copy(openui = merge.text, sourceHashes = sourceHashes ?: it.sourceHashes) } to merge
 }
+
+/** [canvas] with [hashes] stored as the verified source hashes of [frame]; a frame no longer kept throws. */
+fun setSourceHashes(canvas: Canvas, frame: String, hashes: Map<String, String>): Canvas =
+    canvas.edit(frame) { it.copy(sourceHashes = hashes) }
 
 /**
  * [canvas] with board element [element] of frame [frame] where the user dragged it ([moveBoardElement]), in place as a

@@ -1,7 +1,7 @@
 package dev.myair.canvasview
 
+import dev.myair.canvas.resolveCanvasPath
 import dev.myair.store.Canvas
-import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /** The frame number of id `C<n>`; null for another id. */
@@ -27,17 +27,7 @@ fun selectedFrame(previousSelection: String?, previousNewest: String?, canvas: C
  * and only when it lies under one of [roots] (lexically: `..` is resolved, links are not followed); null when it lies
  * outside them all, is not a path, or there is no root.
  */
-fun canvasFileTarget(path: String, roots: List<Path>): Path? {
-    val bases = roots.map { it.toAbsolutePath().normalize() }
-    val base = bases.firstOrNull() ?: return null
-    val given = try {
-        Path.of(path)
-    } catch (e: InvalidPathException) {
-        return null
-    }
-    val target = (if (given.isAbsolute) given else base.resolve(given)).normalize()
-    return target.takeIf { t -> t.isAbsolute && bases.any(t::startsWith) }
-}
+fun canvasFileTarget(path: String, roots: List<Path>): Path? = resolveCanvasPath(path, roots)
 
 /** What the canvas toolbar says about the frame shown: [summary] such as `2 errors, 1 warning`, and one line per problem for its tooltip. */
 data class CanvasProblems(val summary: String, val lines: List<String>)

@@ -54,9 +54,21 @@ class CanvasFilesTest {
     }
 
     @Test
+    fun `a frame with sourceHashes writes format 2 and round-trips cleanly`() {
+        val files = CanvasFiles(dir)
+        val withHashes = Canvas(
+            null, 2,
+            listOf(Frame("C1", "Peek", "root = Stack([])", at, null, null, mapOf("head:src/A.kt:1-5" to "abcdef012345"))),
+        )
+        files.write("f-hashes", withHashes)
+        assertContains(files.file("f-hashes").readText(), "\"format\": 2")
+        assertEquals(withHashes, files.read("f-hashes"))
+    }
+
+    @Test
     fun `a newer format throws saying so, even with keys this build does not know`() {
         val file = dir.resolve("f1").createDirectories().resolve("canvas.json")
-        file.writeText("""{"format": 2, "manager": null, "next": 1, "frames": [], "layout": {}}""")
+        file.writeText("""{"format": 3, "manager": null, "next": 1, "frames": [], "layout": {}}""")
         assertContains(assertThrows<IllegalStateException> { CanvasFiles(dir).read("f1") }.message!!, "newer")
         file.writeText("""{"format": 0, "manager": null, "next": 1, "frames": []}""")
         assertThrows<IllegalStateException> { CanvasFiles(dir).read("f1") }

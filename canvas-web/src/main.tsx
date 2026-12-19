@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Renderer } from "@openuidev/react-lang";
 import { ThemeProvider } from "@openuidev/react-ui";
@@ -11,6 +11,10 @@ import type { ShowCall } from "./protocol";
 import { BOARD_SAMPLE, SAMPLE } from "./sample";
 import { BoardEditContext, BoardMoveContext, BoardReportContext, DarkContext, ReadOnlyContext } from "./board/BoardView";
 import type { BoardReport } from "./board/layout";
+import { CodeSnippetsContext } from "./code/CodePeek";
+import { ContentsRail } from "./nav/ContentsRail";
+import { useCanvasEmbedScroll } from "./scroll/embedScroll";
+import { SelectionToolbar } from "./selection/SelectionToolbar";
 
 const started = performance.now();
 const elapsed = () => Math.round(performance.now() - started);
@@ -77,6 +81,8 @@ function repaintAll() {
 function Canvas() {
   // Until the plugin shows a frame (and in a plain browser), the spike's sample.
   const [frame, setFrame] = useState<ShowCall>({ frame: "sample", openui: location.hash === "#board" ? BOARD_SAMPLE : SAMPLE, dark: matchMedia("(prefers-color-scheme: dark)").matches });
+  const canvasRef = useRef<HTMLDivElement>(null);
+  useCanvasEmbedScroll(canvasRef);
   // After every frame switch, and again once a board has fitted its view and measured its notes.
   useEffect(() => {
     repaintAll();
@@ -90,10 +96,11 @@ function Canvas() {
   return (
     <DarkContext.Provider value={frame.dark}>
     <ReadOnlyContext.Provider value={frame.readOnly ?? false}>
+    <CodeSnippetsContext.Provider value={frame.snippets ?? {}}>
     <BoardMoveContext.Provider value={(move) => bridge.post({ type: "move", frame: frame.frame, ...move })}>
     <BoardEditContext.Provider value={(board, edit) => bridge.post({ type: "edit", frame: frame.frame, board, ...edit })}>
     <ThemeProvider mode={frame.dark ? "dark" : "light"}>
-      <div className="canvas">
+      <div ref={canvasRef} className="canvas" data-theme={frame.dark ? "dark" : "light"}>
         <Renderer
           key={frame.frame}
           response={frame.openui}
@@ -105,10 +112,21 @@ function Canvas() {
           onParseResult={(result) => bridge.post({ type: "parsed", frame: frame.frame, ms: elapsed(), ...parseSummary(result) })}
           onError={(errors) => bridge.post({ type: "errors", frame: frame.frame, errors: wireErrors(errors) })}
         />
+        <SelectionToolbar
+          rootRef={canvasRef}
+          onAsk={(message, context) =>
+            bridge.post({ type: "action", frame: frame.frame, event: { type: "continue_conversation", humanFriendlyMessage: message, params: { context } } })
+          }
+          onCopy={(text) =>
+            bridge.post({ type: "action", frame: frame.frame, event: { type: "CopyToClipboard", humanFriendlyMessage: "", params: { text } } })
+          }
+        />
+        <ContentsRail rootRef={canvasRef} contentKey={`${frame.frame}:${frame.openui.length}`} />
       </div>
     </ThemeProvider>
     </BoardEditContext.Provider>
     </BoardMoveContext.Provider>
+    </CodeSnippetsContext.Provider>
     </ReadOnlyContext.Provider>
     </DarkContext.Provider>
   );

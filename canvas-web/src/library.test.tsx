@@ -21,9 +21,10 @@ copy = Button("Copy command", @CopyToClipboard("./gradlew test"), "tertiary")`;
 const parse = (text: string) => createParser(canvasLibrary.toJSONSchema(), "Stack").parse(text);
 
 describe("canvasLibrary", () => {
-  it("keeps openuiLibrary's root and adds FileRef and the two actions", () => {
+  it("keeps openuiLibrary's root and adds FileRef, CodePeek and the two actions", () => {
     expect(canvasLibrary.root).toBe("Stack");
     expect(canvasLibrary.components.FileRef).toBeDefined();
+    expect(canvasLibrary.components.CodePeek).toBeDefined();
     expect(Object.keys(canvasLibrary.actions ?? {}).sort()).toEqual(["CopyToClipboard", "OpenFile"]);
   });
 
@@ -79,9 +80,10 @@ describe("clicks", () => {
 describe("the system prompt", () => {
   const prompt = systemPrompt();
 
-  it("teaches FileRef, @OpenFile and @CopyToClipboard", () => {
-    expect(prompt).toContain("FileRef(path: string, line?: number, label?: string)");
-    expect(prompt).toContain("@OpenFile(path: string, line?: number)");
+  it("teaches FileRef, CodePeek, @OpenFile and @CopyToClipboard", () => {
+    expect(prompt).toContain("FileRef(path: string, line?: number, label?: string");
+    expect(prompt).toContain("CodePeek(path: string, startLine?: number, endLine?: number");
+    expect(prompt).toContain("@OpenFile(path: string, line?: number");
     expect(prompt).toContain("@CopyToClipboard(text: string)");
   });
 

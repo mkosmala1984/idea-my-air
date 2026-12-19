@@ -50,7 +50,11 @@ fun canvasRules(): String = """
     - Query() and Mutation() and tool calls from the canvas are not available: put the data into the document itself.
       The canvas makes no network request: images from URLs do not load, and links open only through @OpenUrl (http and https).
     - @ToAssistant(message, context) sends the message to the canvas's manager session, with the context and the submitting form's fields.
-      @OpenFile(path, line) and FileRef open a file in the IDE; paths are relative to the canvas's working directory, or absolute.
+      @OpenFile(path, line?, endLine?, side?, symbol?) and FileRef(path, line?, label?, endLine?, side?, symbol?) open a file in the IDE
+      (side "head" default, "base" merge-base revision, or "diff" branch diff; symbol jumps via IntelliJ PSI; line..endLine selects the range).
+      CodePeek(path, startLine?, endLine?, side?, title?, symbol?) renders a live syntax-highlighted excerpt from the repository with
+      line-comment buttons and stale-change detection; Board elements (Shape, Note, Frame, Edge) accept an optional ref: {path, line?, endLine?, side?, symbol?}
+      so clicking links straight to code. Check sources in the answer of show/patch (firstLine, lastLine, ok, error) to verify line ranges.
 """.trimIndent()
 
 /** The first message of a canvas's manager, sent once, when its session starts with no transcript. */

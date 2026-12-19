@@ -101,6 +101,27 @@ class CanvasJsonTest {
     }
 
     @Test
+    fun `the show result carries verified sources and notes failed source anchors`() {
+        val check = CanvasCheck.of(CanvasMessage.Validated("v", true, emptyList(), emptyList(), emptyList()))
+        val okSource = dev.myair.canvas.ResolvedSource(
+            dev.myair.canvas.SourceAnchor("src/A.kt", 2, 4, dev.myair.canvas.SourceSide.HEAD, kind = dev.myair.canvas.SourceAnchor.Kind.PEEK),
+            ok = true, startLine = 2, endLine = 4, totalLines = 20, firstLine = "fun a() {", lastLine = "}", hash = "112233445566",
+        )
+        val badSource = dev.myair.canvas.ResolvedSource(
+            dev.myair.canvas.SourceAnchor("src/Missing.kt", 1, kind = dev.myair.canvas.SourceAnchor.Kind.REF),
+            ok = false, error = "file 'src/Missing.kt' does not exist",
+        )
+        val o = json(canvasShowJson("c1", "p", frame, check, sources = listOf(okSource, badSource)))
+        val sources = o["sources"].asJsonArray
+        assertEquals(2, sources.size())
+        assertEquals("fun a() {", sources[0].asJsonObject["firstLine"].asString)
+        assertEquals("}", sources[0].asJsonObject["lastLine"].asString)
+        assertEquals(false, sources[1].asJsonObject["ok"].asBoolean)
+        assertEquals("file 'src/Missing.kt' does not exist", sources[1].asJsonObject["error"].asString)
+        assertEquals(CanvasCheck.SOURCES_INVALID, o["note"].asString)
+    }
+
+    @Test
     fun `the show result carries the snapshot only when one was asked for`() {
         val check = CanvasCheck.unchecked(CanvasCheck.NO_PAGE)
         assertTrue("snapshot" !in json(canvasShowJson("c1", "p", frame, check)).keySet())

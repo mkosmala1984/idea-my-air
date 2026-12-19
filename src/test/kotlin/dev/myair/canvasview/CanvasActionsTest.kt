@@ -54,11 +54,20 @@ class CanvasActionsTest {
     }
 
     @Test
-    fun `OpenFile opens the path at its line, which is optional`() {
+    fun `OpenFile opens the path at its line, range, side and symbol`() {
         assertEquals(CanvasCommand.OpenFile("src/a.kt", 42), commandOf(action("OpenFile", """{"path":"src/a.kt","line":42}"""), "F", null))
+        assertEquals(
+            CanvasCommand.OpenFile("src/a.kt", 10, 25, dev.myair.canvas.SourceSide.DIFF, "Foo.bar"),
+            commandOf(action("OpenFile", """{"path":"src/a.kt","line":10,"endLine":25,"side":"diff","symbol":"Foo.bar"}"""), "F", null),
+        )
+        assertEquals(
+            CanvasCommand.OpenFile("src/a.kt", 5, null, dev.myair.canvas.SourceSide.BASE, null),
+            commandOf(action("OpenFile", """{"path":"src/a.kt","line":5,"endLine":2,"side":"base"}"""), "F", null),
+        )
         assertEquals(CanvasCommand.OpenFile("../outside.kt", null), commandOf(action("OpenFile", """{"path":"../outside.kt"}"""), "F", null))
         assertEquals(CanvasCommand.OpenFile("a.kt", null), commandOf(action("OpenFile", """{"path":"a.kt","line":0}"""), "F", null))
         assertEquals(CanvasCommand.Unknown("OpenFile"), commandOf(action("OpenFile", """{"line":3}"""), "F", null))
+        assertEquals(CanvasCommand.Unknown("OpenFile"), commandOf(action("OpenFile", """{"path":"a.kt","side":"invalid"}"""), "F", null))
     }
 
     @Test

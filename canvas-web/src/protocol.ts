@@ -14,8 +14,28 @@
 
 import type { BoardReport } from "./board/layout";
 
-/** `window.myAir.show`: frame [frame]'s OpenUI Lang text, its saved form state, in the IDE's theme, read-only when the plugin says so. */
-export type ShowCall = { frame: string; openui: string; state?: Record<string, unknown> | null; dark: boolean; readOnly?: boolean };
+/** A resolved `CodePeek` source excerpt pushed by the plugin alongside a frame; keyed by `sourceAnchorKey`. */
+export type WireSnippet = {
+  key: string;
+  path: string;
+  side: "head" | "base" | "diff";
+  startLine: number | null;
+  endLine: number | null;
+  totalLines: number | null;
+  lines: string[] | null;
+  stale: boolean;
+  error: string | null;
+};
+
+/** `window.myAir.show`: frame [frame]'s OpenUI Lang text, its saved form state, in the IDE's theme, read-only when the plugin says so, and resolved `CodePeek` snippets. */
+export type ShowCall = {
+  frame: string;
+  openui: string;
+  state?: Record<string, unknown> | null;
+  dark: boolean;
+  readOnly?: boolean;
+  snippets?: Record<string, WireSnippet> | null;
+};
 
 /** `window.myAir.validate`: check [openui] against the canvas library; the answer is `validated` with the same [id]. */
 export type ValidateCall = { id: string; openui: string };

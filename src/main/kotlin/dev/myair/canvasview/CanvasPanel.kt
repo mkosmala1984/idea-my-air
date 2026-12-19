@@ -12,13 +12,23 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.editor.ScrollType
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.fileEditor.TextEditor
+import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.PsiManager
+import com.intellij.psi.PsiNamedElement
+import com.intellij.psi.util.PsiTreeUtil
+import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
@@ -28,15 +38,23 @@ import com.intellij.ui.jcef.JBCefApp
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.NamedColorUtil
 import com.intellij.util.ui.UIUtil
+import dev.myair.actions.Git
+import dev.myair.actions.showBaseDiff
 import dev.myair.canvas.CanvasService
+import dev.myair.canvas.SourceAnchor
+import dev.myair.canvas.SourceSide
 import dev.myair.canvas.editInFrame
+import dev.myair.canvas.extractCanvasSources
 import dev.myair.canvas.moveInFrame
+import dev.myair.canvas.resolveCanvasSources
 import dev.myair.canvas.setState
+import dev.myair.canvas.snippetsOf
 import dev.myair.store.Canvas
 import dev.myair.store.Frame
 import java.awt.BorderLayout
 import java.awt.datatransfer.StringSelection
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicLong
 import javax.swing.JPanel
 
 /** The frame id the page is given while the canvas has no frame. */
@@ -73,6 +91,8 @@ class CanvasPanel(
     private var newest: String? = null
     /** The id, text, theme and read-only flag last pushed to the page. */
     private var pushed: Pushed? = null
+    /** Monotonic counter so a slow off-EDT CodePeek load never overwrites a newer frame. */
+    private val pushGeneration = AtomicLong(0)
     /** Whether the board is read-only: the page is told, and edit/move messages are ignored. */
     var readOnly = false
         set(value) {
@@ -159,7 +179,24 @@ class CanvasPanel(
             if (key != pushed) {
                 pushed = key
                 scriptErrors.clear()
-                browser.show(CanvasFrame(id, text, key.dark, frame?.state, readOnly))
+                val gen = pushGeneration.incrementAndGet()
+                val hasPeeks = extractCanvasSources(text).any { it.kind == SourceAnchor.Kind.PEEK }
+                if (!hasPeeks) {
+                    browser.show(CanvasFrame(id, text, key.dark, frame?.state, readOnly))
+                } else {
+                    val currentRoots = roots()
+                    val expectedHashes = frame?.sourceHashes.orEmpty()
+                    val frameState = frame?.state
+                    ApplicationManager.getApplication().executeOnPooledThread {
+                        val resolved = resolveCanvasSources(text, currentRoots, expectedHashes, ::readGitBaseFile)
+                        val snippets = snippetsOf(resolved).takeIf { it.isNotEmpty() }
+                        ApplicationManager.getApplication().invokeLater({
+                            if (pushGeneration.get() == gen) {
+                                browser.show(CanvasFrame(id, text, key.dark, frameState, readOnly, snippets))
+                            }
+                        }, project.disposed)
+                    }
+                }
             }
         } else if (source.text != frame?.openui.orEmpty()) {
             source.text = frame?.openui.orEmpty()
@@ -252,13 +289,109 @@ class CanvasPanel(
         val target = canvasFileTarget(command.path, roots)
             ?: return notify("The canvas opens files only under ${roots.joinToString(" or ")}, not ${command.path}.")
         ApplicationManager.getApplication().executeOnPooledThread {
-            val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(target)?.takeUnless { it.isDirectory }
-            ApplicationManager.getApplication().invokeLater({
-                if (file == null) notify("The canvas asked to open $target, which is not a file.")
-                else (command.line?.let { OpenFileDescriptor(project, file, it - 1, 0) } ?: OpenFileDescriptor(project, file)).navigate(true)
-            }, project.disposed)
+            when (command.side) {
+                SourceSide.DIFF -> openDiffTarget(target, command)
+                SourceSide.BASE -> openBaseTarget(target, roots, command)
+                SourceSide.HEAD -> openHeadTarget(target, command)
+            }
         }
     }
+
+    /** Opens [target] in the branch diff against its base; falls back to opening the file at [command.line] when unchanged. */
+    private fun openDiffTarget(target: Path, command: CanvasCommand.OpenFile) {
+        val state = runCatching { Git.state(target.parent) }.getOrNull()
+        val changes = state?.changes
+        if (state != null && changes != null) {
+            val rel = runCatching { state.root.relativize(target).toString().replace('\\', '/') }.getOrNull()
+            val idx = rel?.let { r -> changes.indexOfFirst { it.path == r } } ?: -1
+            if (idx >= 0) {
+                ApplicationManager.getApplication().invokeLater({ showBaseDiff(project, state, idx) }, project.disposed)
+                return
+            }
+        }
+        openHeadTarget(target, command)
+    }
+
+    /** Opens the merge-base version of [target] in a read-only editor tab at [command.line]. */
+    private fun openBaseTarget(target: Path, roots: List<Path>, command: CanvasCommand.OpenFile) {
+        val root = roots.map { it.toAbsolutePath().normalize() }.firstOrNull { target.startsWith(it) }
+        val rel = root?.let { it.relativize(target).toString().replace('\\', '/') }
+        val bytes = if (root != null && rel != null) readGitBaseFile(root, rel) else null
+        if (bytes == null) {
+            ApplicationManager.getApplication().invokeLater({ notify("The canvas asked for the base version of ${command.path}, which was not found in git.") }, project.disposed)
+            return
+        }
+        val text = bytes.toString(Charsets.UTF_8)
+        ApplicationManager.getApplication().invokeLater({
+            val fileType = FileTypeManager.getInstance().getFileTypeByFileName(target.fileName.toString())
+            val vf = LightVirtualFile("${target.fileName} (base)", fileType, text).apply { isWritable = false }
+            navigateAndSelect(vf, command.line, command.endLine, null)
+        }, project.disposed)
+    }
+
+    /** Opens [target] from disk, resolving an optional PSI [command.symbol] and highlighting [command.line]..[command.endLine]. */
+    private fun openHeadTarget(target: Path, command: CanvasCommand.OpenFile) {
+        val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(target)?.takeUnless { it.isDirectory }
+        if (file == null) {
+            ApplicationManager.getApplication().invokeLater({ notify("The canvas asked to open $target, which is not a file.") }, project.disposed)
+            return
+        }
+        val symbolOffset = command.symbol?.let { sym -> findPsiSymbolOffset(file, sym) }
+        ApplicationManager.getApplication().invokeLater({
+            navigateAndSelect(file, command.line, command.endLine, symbolOffset)
+        }, project.disposed)
+    }
+
+    /** Navigates to [file] at [symbolOffset] (or 1-based [line]) and highlights [line]..[endLine] when a range is given. */
+    private fun navigateAndSelect(file: VirtualFile, line: Int?, endLine: Int?, symbolOffset: Int?) {
+        val descriptor = when {
+            symbolOffset != null -> OpenFileDescriptor(project, file, symbolOffset)
+            line != null -> OpenFileDescriptor(project, file, line - 1, 0)
+            else -> OpenFileDescriptor(project, file)
+        }
+        val editor = FileEditorManager.getInstance(project).openTextEditor(descriptor, true)
+        if (editor == null) {
+            descriptor.navigate(true)
+            return
+        }
+        if (symbolOffset == null && line != null && endLine != null && endLine > line) {
+            val doc = editor.document
+            val startLineIdx = (line - 1).coerceIn(0, maxOf(0, doc.lineCount - 1))
+            val endLineIdx = (endLine - 1).coerceIn(startLineIdx, maxOf(0, doc.lineCount - 1))
+            val startOffset = doc.getLineStartOffset(startLineIdx)
+            val endOffset = doc.getLineEndOffset(endLineIdx)
+            editor.caretModel.moveToOffset(startOffset)
+            editor.selectionModel.setSelection(startOffset, endOffset)
+            editor.scrollingModel.scrollToCaret(ScrollType.CENTER)
+        } else {
+            val textEditor = FileEditorManager.getInstance(project).getSelectedEditor(file) as? TextEditor
+            textEditor?.editor?.scrollingModel?.scrollToCaret(ScrollType.CENTER)
+        }
+    }
+
+    /** Resolves a PSI named element matching [symbol] (exact name, or `Owner.member`) inside [file]; call off the EDT. */
+    private fun findPsiSymbolOffset(file: VirtualFile, symbol: String): Int? = runCatching {
+        ReadAction.compute<Int?, Throwable> {
+            val psiFile = PsiManager.getInstance(project).findFile(file) ?: return@compute null
+            val elements = PsiTreeUtil.findChildrenOfType(psiFile, PsiNamedElement::class.java)
+            val parts = symbol.split('.').filter { it.isNotEmpty() }
+            val targetName = parts.lastOrNull() ?: return@compute null
+            val ownerName = if (parts.size >= 2) parts[parts.size - 2] else null
+            val exact = elements.firstOrNull { el ->
+                if (el.name != targetName) return@firstOrNull false
+                if (ownerName == null) return@firstOrNull true
+                generateSequence(el.parent) { it.parent }.filterIsInstance<PsiNamedElement>().any { it.name == ownerName }
+            }
+            (exact ?: elements.firstOrNull { it.name == targetName })?.textOffset
+        }
+    }.getOrNull()
+
+    private fun readGitBaseFile(root: Path, relativePath: String): ByteArray? = runCatching {
+        val state = Git.state(root) ?: return null
+        val mergeBase = state.mergeBase ?: return null
+        val rel = state.root.relativize(root.resolve(relativePath).normalize()).toString().replace('\\', '/')
+        Git.show(state.root, mergeBase, rel)
+    }.getOrNull()
 
     private fun notify(text: String) =
         NotificationGroupManager.getInstance().getNotificationGroup("My Air").createNotification(text, NotificationType.WARNING).notify(project)

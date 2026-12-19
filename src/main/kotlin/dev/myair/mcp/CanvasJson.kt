@@ -8,6 +8,7 @@ import dev.myair.canvasview.CanvasBoard
 import dev.myair.canvasview.CanvasError
 import dev.myair.canvasview.CanvasMessage
 import dev.myair.canvas.OpenUiMerge
+import dev.myair.canvas.ResolvedSource
 import dev.myair.canvas.openUiRev
 import dev.myair.folders.SessionFolders
 import dev.myair.store.Canvas
@@ -40,6 +41,7 @@ data class CanvasCheck(
         const val INVALID = "the document or a board's layout has errors and was stored as it is, so the canvas shows what it can of it: " +
             "fix the errors (and the error problems of boards) and show the frame again"
         const val WARNINGS = "the document renders, with warnings"
+        const val SOURCES_INVALID = "one or more code references (CodePeek/FileRef/@OpenFile/ref) could not be resolved; check sources and fix the paths or line ranges"
 
         fun unchecked(note: String) = CanvasCheck(false, null, emptyList(), emptyList(), emptyList(), note)
 
@@ -115,36 +117,63 @@ data class CanvasSnapshot(val file: String?, val note: String?) {
     }
 }
 
+private fun sourceJson(s: ResolvedSource) = JsonObject().apply {
+    addProperty("key", s.anchor.key)
+    addProperty("path", s.anchor.path)
+    addProperty("side", s.anchor.side.wire)
+    addProperty("startLine", s.startLine ?: s.anchor.startLine)
+    addProperty("endLine", s.endLine ?: s.anchor.endLine)
+    addProperty("ok", s.ok)
+    if (s.firstLine != null) addProperty("firstLine", s.firstLine)
+    if (s.lastLine != null) addProperty("lastLine", s.lastLine)
+    if (s.totalLines != null) addProperty("totalLines", s.totalLines)
+    if (s.error != null) addProperty("error", s.error)
+}
+
 /**
  * What `my_air_canvas_show` returns: the folder (id and path), the new [frame]'s id and revision, and [check]; for
- * `my_air_canvas_patch` also the statements the [merge] set and removed; the [snapshot] when one was asked for.
+ * `my_air_canvas_patch` also the statements the [merge] set and removed; the [snapshot] when one was asked for; and
+ * [sources] (verified code anchors with their first/last lines or error) when the document has any.
  */
 fun canvasShowJson(
-    folderId: String, path: String, frame: Frame, check: CanvasCheck, merge: OpenUiMerge? = null, snapshot: CanvasSnapshot? = null,
-): String = gson.toJson(
-    JsonObject().apply {
-        addProperty("folder", folderId)
-        addProperty("path", path)
-        addProperty("frame", frame.id)
-        addProperty("rev", openUiRev(frame.openui))
-        if (merge != null) {
-            add("set", strings(merge.set))
-            add("removed", strings(merge.removed))
-        }
-        addProperty("stored", true)
-        addProperty("validated", check.validated)
-        addProperty("ok", check.ok)
-        add("errors", JsonArray().also { a -> check.errors.forEach { a.add(errorJson(it)) } })
-        add("unresolved", strings(check.unresolved))
-        add("orphaned", strings(check.orphaned))
-        add("boards", JsonArray().also { a -> check.boards.forEach { a.add(boardJson(it)) } })
-        addProperty("note", check.note)
-        if (snapshot != null) {
-            addProperty("snapshot", snapshot.file)
-            addProperty("snapshotNote", snapshot.note)
-        }
-    },
-)
+    folderId: String,
+    path: String,
+    frame: Frame,
+    check: CanvasCheck,
+    merge: OpenUiMerge? = null,
+    snapshot: CanvasSnapshot? = null,
+    sources: List<ResolvedSource> = emptyList(),
+): String {
+    val badSources = sources.any { !it.ok }
+    val note = listOfNotNull(check.note, if (badSources) CanvasCheck.SOURCES_INVALID else null).joinToString("; ").ifEmpty { null }
+    return gson.toJson(
+        JsonObject().apply {
+            addProperty("folder", folderId)
+            addProperty("path", path)
+            addProperty("frame", frame.id)
+            addProperty("rev", openUiRev(frame.openui))
+            if (merge != null) {
+                add("set", strings(merge.set))
+                add("removed", strings(merge.removed))
+            }
+            addProperty("stored", true)
+            addProperty("validated", check.validated)
+            addProperty("ok", check.ok)
+            add("errors", JsonArray().also { a -> check.errors.forEach { a.add(errorJson(it)) } })
+            add("unresolved", strings(check.unresolved))
+            add("orphaned", strings(check.orphaned))
+            add("boards", JsonArray().also { a -> check.boards.forEach { a.add(boardJson(it)) } })
+            if (sources.isNotEmpty()) {
+                add("sources", JsonArray().also { a -> sources.forEach { a.add(sourceJson(it)) } })
+            }
+            addProperty("note", note)
+            if (snapshot != null) {
+                addProperty("snapshot", snapshot.file)
+                addProperty("snapshotNote", snapshot.note)
+            }
+        },
+    )
+}
 
 /**
  * What `my_air_canvas_get` and `my_air_canvas_apply` return: the frames without their documents, the newest frame whole
