@@ -36,8 +36,8 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
 - `PlanManager(session, cwd, project, profile)`, `PlanManagers` (`PlanManagers.kt`): `set`, `moveSession`, `prune`, `folderOf`,
   `toJson`, `PlanManagers.parse`. `PlanManagerStore(file)`: `read()`, `update(op)`.
 - `PromptFiles` (`PromptFiles.kt`): `write(dir, text, pid)`, `prune(dir)`.
-- `BranchReview` (`Reviews.kt`) with `Severity`, `FindingState`, `Report`, `Finding`, `Run`, `Chapter`, `Question`;
-  `nextId(prefix)`, `toJson()`, `parseReview(text, source)`; internal `Keys`, the strict key reader `ReviewProfiles.kt`
+- `BranchReview` (`Reviews.kt`) with `Severity`, `FindingState`, `Report`, `Finding`, `Run`, `Chapter`, `ChapterRange`, `Question`, `viewed`;
+  `nextId(prefix)`, `toJson()`, `parseReview(text, source)` (format 1..2; format 2 written only when `ranges` or `viewed` is non-empty); internal `Keys`, the strict key reader `ReviewProfiles.kt`
   shares. `ReviewFiles(root)`: `file`, `readAll()`, `exists`, `read`, `write` of `<root>/<folderId>/review.json`
   (`~/.my-air/reviews`).
 - `Canvas(manager, next, frames)` with `frame(id)` and `newest`, `Frame(id, title, openui, created, author, state, sourceHashes)` (`Canvases.kt`);
@@ -56,7 +56,7 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
   `sessions`/`dismissed`/`settled`; `parsePresets` only `presets` at the root and `PRESET_KEYS` per preset;
   `PlanManagers.parse` exactly `session`/`cwd`/`project`, optionally `profile` (`toJson` writes it only when not
   `default`); `parseProfiles` exactly `version` (1) and `profiles` at the root and `name`/`dir` per entry;
-  `parseReview` its `format` (1) and an explicit key set per object (`Keys`); `parseCanvas` its `format` first (a newer
+  `parseReview` its `format` (1..2) and an explicit key set per object (`Keys`); `parseCanvas` its `format` first (a newer
   one throws saying so, before any key it may bring), then an explicit key set per object, `state` an object or null; `parseReviewProfiles` only `profiles` at
   the root, `name`/`reviewers` per profile and `name`/`prompt`, optionally `model`/`effort`/`profile`, per reviewer.
 - Profile names are not blank, not `default` in any case, and unique; directories are absolute, unique, hold no quote

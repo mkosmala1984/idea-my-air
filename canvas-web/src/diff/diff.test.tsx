@@ -61,4 +61,44 @@ describe("Diff", () => {
     await act(async () => button("Split").click());
     expect(host.querySelector(".myair-diff-split")).not.toBeNull();
   });
+
+  it("folds semantic noise files and import-only hunks when Hide noise is toggled", async () => {
+    const noisyPatch = [
+      "diff --git a/src/core.ts b/src/core.ts",
+      "--- a/src/core.ts",
+      "+++ b/src/core.ts",
+      "@@ -1,1 +1,2 @@",
+      "-import { a } from './a';",
+      "+import { a, b } from './a';",
+      "@@ -10,1 +11,1 @@",
+      "-return a;",
+      "+return a + b;",
+      "diff --git a/src/core.test.ts b/src/core.test.ts",
+      "--- a/src/core.test.ts",
+      "+++ b/src/core.test.ts",
+      "@@ -1,1 +1,2 @@",
+      " expect(1).toBe(1);",
+      "+expect(2).toBe(2);",
+    ].join("\\n");
+    const noisyDoc = `root = Stack([diff])\ndiff = Diff("${noisyPatch}")`;
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<Renderer response={noisyDoc} library={canvasLibrary} isStreaming={false} onAction={() => {}} />));
+
+    const noiseBtn = host.querySelector<HTMLButtonElement>(".myair-diff-noise-btn")!;
+    expect(noiseBtn.textContent).toContain("Hide noise (2)");
+    expect(host.querySelector(".myair-diff-tag-test")?.textContent).toBe("test");
+
+    await act(async () => noiseBtn.click());
+    expect(noiseBtn.textContent).toContain("Noise hidden (2)");
+    const details = [...host.querySelectorAll<HTMLDetailsElement>(".myair-diff-file")];
+    expect(details[0].open).toBe(true);
+    expect(details[1].open).toBe(false);
+    const expandBtn = host.querySelector<HTMLButtonElement>(".myair-diff-expand-btn")!;
+    expect(expandBtn.textContent).toContain("imports");
+
+    await act(async () => expandBtn.click());
+    expect(host.querySelector(".myair-diff-expand-btn")).toBeNull();
+  });
 });

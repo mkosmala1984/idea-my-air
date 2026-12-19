@@ -28,6 +28,7 @@ import dev.myair.actions.Git
 import dev.myair.actions.background
 import dev.myair.actions.basePopup
 import dev.myair.actions.showBaseDiff
+import dev.myair.actions.showFilteredBaseDiff
 import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.SessionPane
 import dev.myair.planview.CardPage
@@ -53,12 +54,15 @@ import dev.myair.planview.selectable
 import dev.myair.prompt.Chip
 import dev.myair.prompt.Rounded
 import dev.myair.prompt.choose
+import dev.myair.review.DiffNoiseTag
 import dev.myair.review.ReviewService
 import dev.myair.review.Reviewers
 import dev.myair.review.RunStatus
+import dev.myair.review.SemanticFileInfo
 import dev.myair.review.acceptIfOpen
 import dev.myair.review.addRun
 import dev.myair.review.blockerCount
+import dev.myair.review.formatChapterRanges
 import dev.myair.review.precision
 import dev.myair.review.rangeFor
 import dev.myair.review.reviewedCommit
@@ -73,8 +77,10 @@ import dev.myair.service.ActiveSession
 import dev.myair.review.setJob
 import dev.myair.review.setState
 import dev.myair.review.toDecide
+import dev.myair.review.toggleViewed
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.BranchReview
+import dev.myair.store.ChapterRange
 import dev.myair.store.Finding
 import dev.myair.store.FindingState
 import dev.myair.store.ProfileStore
@@ -90,6 +96,7 @@ import dev.myair.toolwindow.shortAge
 import java.awt.BorderLayout
 import java.awt.Font
 import java.awt.Point
+import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -119,6 +126,13 @@ class ReviewPanel(
     private var focusOpen = false
     /** Cards and the resolved questions ([RESOLVED]) folded or unfolded against their default. */
     private var toggled = emptySet<String>()
+    /** Whether semantic noise files (tests, generated, docs, lockfiles) are collapsed in Explanation. */
+    private var hideNoise = false
+    /** Chapter keys (or [UNEXPLAINED_NOISE]) explicitly expanded while [hideNoise] is active. */
+    private var showNoiseIn = emptySet<String>()
+    /** Native IntelliJ PSI semantic classification per repository-relative path, populated off-EDT. */
+    private var semantic: Map<String, SemanticFileInfo> = emptyMap()
+    private var semanticKey: Pair<Path, List<String>>? = null
     /** Why a reviewer's job did not start at the last Run, by reviewer name; cleared by the next Run. */
     private var startErrors = emptyMap<String, String>()
     private var profileName: String?
@@ -138,13 +152,14 @@ class ReviewPanel(
         val review = (result ?: return).getOrElse { return showError(it) }
         open = open?.takeIf { it.edit.current(review) != null }
         val git = reviews.facts[folderId]
-        val view = reviewViewOf(review, git, reviews.liveJobs, precision(reviews.readable), filter, service.sessions.associateBy { it.id })
+        refreshSemanticIfNeeded(git)
+        val view = reviewViewOf(review, git, reviews.liveJobs, precision(reviews.readable), filter, service.sessions.associateBy { it.id }, semantic)
         val profiles = ReviewProfileStore.INSTANCE.read()
         val now = Instant.now()
         val shown = mapOf(
             Card.HEADER to listOf(view.header, git?.error),
             Card.SUMMARY to listOf(view.summary, open?.edit == ReviewEdit.Summary),
-            Card.EXPLANATION to listOf(view.chapters, view.unexplained, git?.state?.problem),
+            Card.EXPLANATION to listOf(view.chapters, view.unexplained, view.coverage, view.viewed, view.semantic, hideNoise, showNoiseIn, git?.state?.problem),
             // Not whole sessions: a working reviewer's transcript changes them on every refresh.
             Card.REVIEWERS to listOf(view.runs.map { listOf(it.run, it.status, it.findings, it.precision, it.session?.id, it.session?.title, runTime(it.run, it.status, now)) }, profiles, profileName, startErrors, git?.head, git?.state?.mergeBase, git?.sinceReviewed),
             Card.FINDINGS to listOf(view.findings, filter, review.findings.map { it.state to it.severity }, open?.edit?.takeIf { it != ReviewEdit.Summary },
@@ -195,7 +210,17 @@ class ReviewPanel(
                 send("Set the description of PR #${checkNotNull(pr())} to the review's summary (my_air_review_get).")
             },
         )) { listOf(card { markdownOrArea(openArea(ReviewEdit.Summary), view.summary, "No summary yet.", colors, ::save, ::cancel) }) }
-        Card.EXPLANATION -> section(card, "Explanation", listOf("${view.chapters.size} chapters", "${view.unexplained.size} not explained"), null) { explanation(view) }
+        Card.EXPLANATION -> section(
+            card,
+            "Explanation",
+            buildList {
+                add("${view.chapters.size} chapters")
+                if (view.coverage.total > 0) add("${view.coverage.viewed}/${view.coverage.total} viewed (${view.coverage.percent}%)")
+                add("${view.unexplained.size} uncategorized")
+            },
+            null,
+            explanationTrail(view),
+        ) { explanation(view) }
         Card.REVIEWERS -> section(card, "Reviewers", emptyList(), null, reviewersTrail(profiles)) { reviewers(view, profiles) }
         Card.FINDINGS -> section(card, "Findings", listOf("${blockerCount(review)} blockers", "${toDecide(review)} to decide"), null) { findings(review, view) }
         Card.QUESTIONS -> section(card, "Questions", listOf("${view.questions.size} open"), null) { questions(review, view) }
@@ -266,34 +291,138 @@ class ReviewPanel(
         }
     }
 
+    private fun refreshSemanticIfNeeded(git: dev.myair.review.ReviewGit?) {
+        val state = git?.state ?: return
+        val paths = state.changes?.map { it.path } ?: return
+        val key = state.root to paths
+        if (key == semanticKey) return
+        semanticKey = key
+        ApplicationManager.getApplication().executeOnPooledThread {
+            if (project.isDisposed) return@executeOnPooledThread
+            val classified = classifyProjectFiles(project, state.root, paths)
+            ApplicationManager.getApplication().invokeLater {
+                if (project.isDisposed || semanticKey != key) return@invokeLater
+                if (semantic != classified) {
+                    semantic = classified
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun explanationTrail(view: ReviewView): List<JComponent> {
+        val state = reviews.facts[folderId]?.state
+        val changes = state?.changes.orEmpty()
+        if (changes.isEmpty()) return emptyList()
+        val noisePaths = changes.map { it.path }.filter { view.semantic[it]?.foldByDefault == true }.toSet()
+        val trail = mutableListOf<JComponent>()
+        if (noisePaths.isNotEmpty()) {
+            trail += Chip(null) {
+                hideNoise = !hideNoise
+                showNoiseIn = emptySet()
+                render()
+            }.apply {
+                text = if (hideNoise) "Noise hidden (${noisePaths.size})" else "Hide noise (${noisePaths.size})"
+                chevron = false
+                selected = hideNoise
+            }
+        }
+        val visiblePaths = changes.map { it.path }.filter { !hideNoise || it !in noisePaths }.toSet()
+        if (visiblePaths.isNotEmpty()) {
+            val title = if (hideNoise && noisePaths.isNotEmpty()) "Signal changes vs ${state!!.base}" else "Changes vs ${state!!.base}"
+            trail += buttons(action(if (hideNoise && noisePaths.isNotEmpty()) "Open Signal Diff" else "Open All Diff") {
+                showFilteredBaseDiff(project, state, visiblePaths, title)
+            }.apply { templatePresentation.icon = AllIcons.Actions.Diff })
+        }
+        return trail
+    }
+
     private fun explanation(view: ReviewView): List<JComponent> {
-        val problem = reviews.facts[folderId]?.state?.problem
-        return view.chapters.map { c ->
+        val state = reviews.facts[folderId]?.state
+        val problem = state?.problem
+        return view.chapters.mapIndexed { idx, c ->
+            val chapterKey = "chapter:$idx"
+            val changedPaths = c.files.mapNotNull { it.change?.path }.toSet()
+            val viewedInChapter = c.files.count { it.change != null && it.viewed }
+            val (hiddenNoise, visibleFiles) = if (hideNoise && chapterKey !in showNoiseIn) {
+                c.files.partition { it.noiseTags.isNotEmpty() }
+            } else emptyList<ChapterFile>() to c.files
             card {
-                row { label(c.chapter.title).applyToComponent { font = JBFont.label().asBold() } }
+                row {
+                    label(c.chapter.title).applyToComponent { font = JBFont.label().asBold() }
+                    if (changedPaths.isNotEmpty()) {
+                        comment("$viewedInChapter/${changedPaths.size} viewed")
+                        if (state != null) {
+                            link("Open Chapter Diff") {
+                                showFilteredBaseDiff(project, state, changedPaths, "Chapter: ${c.chapter.title}")
+                            }
+                        }
+                    }
+                }
                 row { text(markdownHtml(c.chapter.text, colors), MAX_LINE_LENGTH_WORD_WRAP).selectable() }
-                c.files.forEach { f -> fileRow(f.path, f.change, f.unchanged) }
+                visibleFiles.forEach { f -> fileRow(f.path, f.change, f.unchanged, f.ranges, f.viewed, f.noiseTags) }
+                if (hiddenNoise.isNotEmpty()) {
+                    val tags = hiddenNoise.flatMap { it.noiseTags }.distinct().joinToString(", ") { it.label }
+                    row {
+                        comment("${hiddenNoise.size} noise ${if (hiddenNoise.size == 1) "file" else "files"} hidden ($tags)")
+                        link("Show") { showNoiseIn = showNoiseIn + chapterKey; render() }
+                    }
+                }
             }
         } + listOfNotNull(
             view.unexplained.takeIf { it.isNotEmpty() }?.let { files ->
+                val unexplainedPaths = files.map { it.path }.toSet()
+                val (hiddenNoise, visibleFiles) = if (hideNoise && UNEXPLAINED_NOISE !in showNoiseIn) {
+                    files.partition { view.semantic[it.path]?.foldByDefault == true }
+                } else emptyList<FileChange>() to files
                 card {
-                    row { label("Not explained").applyToComponent { font = JBFont.label().asBold() } }
-                    files.forEach { fileRow(it.path, it, false) }
+                    row {
+                        label("Uncategorized").applyToComponent { font = JBFont.label().asBold() }
+                        comment("${files.count { it.path in view.viewed }}/${files.size} viewed")
+                        if (state != null) {
+                            link("Open Diff") { showFilteredBaseDiff(project, state, unexplainedPaths, "Uncategorized changes") }
+                        }
+                    }
+                    visibleFiles.forEach { fc ->
+                        fileRow(fc.path, fc, false, emptyList(), fc.path in view.viewed, view.semantic[fc.path]?.tags.orEmpty())
+                    }
+                    if (hiddenNoise.isNotEmpty()) {
+                        val tags = hiddenNoise.flatMap { view.semantic[it.path]?.tags.orEmpty() }.distinct().joinToString(", ") { it.label }
+                        row {
+                            comment("${hiddenNoise.size} noise ${if (hiddenNoise.size == 1) "file" else "files"} hidden ($tags)")
+                            link("Show") { showNoiseIn = showNoiseIn + UNEXPLAINED_NOISE; render() }
+                        }
+                    }
                 }
             },
             problem?.let { p -> card { row { comment(StringUtil.escapeXmlEntities(p), MAX_LINE_LENGTH_WORD_WRAP) } } },
         )
     }
 
-    /** A file of the explanation: a link to its base diff with `+added −removed`, grey "not changed" when [unchanged]. */
-    private fun Panel.fileRow(path: String, change: FileChange?, unchanged: Boolean) = row {
-        when {
-            change != null -> {
-                link(path) { openDiff(path) }
-                comment("+${change.added} −${change.removed}")
+    /** A file of the explanation: viewed checkbox, a link to its base diff with optional line ranges, `+added −removed` and semantic noise tags. */
+    private fun Panel.fileRow(
+        path: String,
+        change: FileChange?,
+        unchanged: Boolean,
+        ranges: List<ChapterRange>,
+        viewed: Boolean,
+        noiseTags: Set<DiffNoiseTag>,
+    ) = row {
+        if (change != null) {
+            checkBox("").applyToComponent {
+                isSelected = viewed
+                toolTipText = if (viewed) "Mark as unviewed" else "Mark as viewed"
+                addActionListener { reviews.update(folderId) { it.toggleViewed(path) } }
             }
-            unchanged -> comment("$path · not changed")
-            else -> label(path)
+            link(path) { openDiff(path) }
+            if (ranges.isNotEmpty()) comment(formatChapterRanges(ranges))
+            comment("+${change.added} −${change.removed}")
+            if (noiseTags.isNotEmpty()) comment(noiseTags.joinToString(" · ") { it.label })
+        } else if (unchanged) {
+            comment("$path · not changed")
+        } else {
+            label(path)
+            if (ranges.isNotEmpty()) comment(formatChapterRanges(ranges))
         }
     }
 
@@ -545,6 +674,7 @@ class ReviewPanel(
         const val GAP = 6
         const val SHA = 8
         const val RESOLVED = "resolved"
+        const val UNEXPLAINED_NOISE = "unexplained"
         /** Prefixes of [toggled]: a finding unfolded, a severity group folded. */
         const val FINDING = "finding:"
         const val SEVERITY = "severity:"

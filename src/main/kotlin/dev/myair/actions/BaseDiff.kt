@@ -130,6 +130,25 @@ fun showCombinedBaseDiff(project: Project, state: GitState) {
     }
 }
 
+/**
+ * Combined diff of only the files of [state] whose repository-relative path is in [paths], titled [title]
+ * (used for Review File Lenses / chapters and signal-only diff views).
+ */
+fun showFilteredBaseDiff(project: Project, state: GitState, paths: Set<String>, title: String) {
+    val filtered = checkNotNull(state.changes) { "base ${state.base} names no commit" }.filter { it.path in paths }
+    if (filtered.isEmpty()) return
+    val blocks = {
+        runReadAction {
+            workTreeChanges(state.root, filtered, state.mergeBase, "${state.base} (merge base)").map {
+                CombinedBlockProducer(CombinedPathBlockId(ChangesUtil.getFilePath(it), it.fileStatus), checkNotNull(ChangeDiffRequestProducer.create(project, it)) { "no diff for $it" })
+            }
+        }
+    }
+    background(project, "Reading changes", blocks) {
+        DiffEditorTabFilesManager.getInstance(project).showDiffFile(CombinedDiffVirtualFileImpl(project, it, title), true)
+    }
+}
+
 /** [state]'s changes as a tree of folders in a dialog, as Show Changes lists a commit's; a file opens its diff. */
 fun showBaseChangesTree(project: Project, state: GitState) =
     withChanges(project, state, { it }) { VcsDiffUtil.showChangesDialog(project, "Changes vs ${state.base}", it) }

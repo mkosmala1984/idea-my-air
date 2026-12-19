@@ -2,15 +2,24 @@ package dev.myair.reviewview
 
 import dev.myair.actions.FileChange
 import dev.myair.claude.ClaudeSession
-import dev.myair.review.Precision
-import dev.myair.review.ReviewGit
 import dev.myair.claude.SessionStatus
+import dev.myair.review.DiffNoiseTag
+import dev.myair.review.Precision
+import dev.myair.review.ReviewCoverage
+import dev.myair.review.ReviewGit
 import dev.myair.review.RunStatus
+import dev.myair.review.SemanticFileInfo
+import dev.myair.review.classifyFilePath
+import dev.myair.review.coveredFiles
+import dev.myair.review.explainedFiles
 import dev.myair.review.maybeFixed
+import dev.myair.review.rangesFor
+import dev.myair.review.reviewCoverage
 import dev.myair.review.reviewedCommit
 import dev.myair.review.runStatus
 import dev.myair.store.BranchReview
 import dev.myair.store.Chapter
+import dev.myair.store.ChapterRange
 import dev.myair.store.Finding
 import dev.myair.store.FindingState
 import dev.myair.store.Question
@@ -38,7 +47,14 @@ data class Header(
 )
 
 /** A file a chapter names; [unchanged] when git was read and the file is not among the changed ones, [change] null then. */
-data class ChapterFile(val path: String, val change: FileChange?, val unchanged: Boolean)
+data class ChapterFile(
+    val path: String,
+    val change: FileChange?,
+    val unchanged: Boolean,
+    val ranges: List<ChapterRange> = emptyList(),
+    val viewed: Boolean = false,
+    val noiseTags: Set<DiffNoiseTag> = emptySet(),
+)
 
 data class ChapterView(val chapter: Chapter, val files: List<ChapterFile>)
 
@@ -49,8 +65,17 @@ data class RunView(val run: Run, val status: RunStatus, val findings: Int, val p
 data class FindingView(val finding: Finding, val maybeFixed: Boolean, val agreeing: Int, val ran: Int)
 
 data class ReviewView(
-    val header: Header, val summary: String?, val chapters: List<ChapterView>, val unexplained: List<FileChange>, val runs: List<RunView>,
-    val findings: List<FindingView>, val questions: List<Question>, val resolvedQuestions: Int,
+    val header: Header,
+    val summary: String?,
+    val chapters: List<ChapterView>,
+    val unexplained: List<FileChange>,
+    val runs: List<RunView>,
+    val findings: List<FindingView>,
+    val questions: List<Question>,
+    val resolvedQuestions: Int,
+    val coverage: ReviewCoverage = ReviewCoverage(0, 0, 0, 100),
+    val viewed: Set<String> = emptySet(),
+    val semantic: Map<String, SemanticFileInfo> = emptyMap(),
 )
 
 private val BITBUCKET = Regex("""^(?:git@bitbucket\.org:|(?:https|ssh)://(?:[^@/]+@)?bitbucket\.org/)([^/]+)/([^/]+?)(?:\.git)?/?$""")
@@ -70,7 +95,13 @@ private fun agreement(review: BranchReview): (Finding) -> Pair<Int, Int> {
 
 /** What the review panel shows of [review], its findings narrowed by [filter], [git] null before its git facts are read. */
 fun reviewViewOf(
-    review: BranchReview, git: ReviewGit?, liveJobs: Map<String, SessionStatus>, precision: Map<String, Precision>, filter: FindingFilter, sessions: Map<String, ClaudeSession>,
+    review: BranchReview,
+    git: ReviewGit?,
+    liveJobs: Map<String, SessionStatus>,
+    precision: Map<String, Precision>,
+    filter: FindingFilter,
+    sessions: Map<String, ClaudeSession>,
+    semantic: Map<String, SemanticFileInfo> = emptyMap(),
 ): ReviewView {
     val reviewed = reviewedCommit(review)
     val header = Header(
@@ -80,8 +111,26 @@ fun reviewViewOf(
     )
     val changes = git?.state?.changes
     val byPath = changes.orEmpty().associateBy { it.path }
-    val chapters = review.chapters.map { c -> ChapterView(c, c.files.map { ChapterFile(it, byPath[it], changes != null && it !in byPath) }) }
-    val named = review.chapters.flatMap { it.files }.toSet()
+    val allPaths = (changes.orEmpty().map { it.path } + review.chapters.flatMap { it.coveredFiles() }).distinct()
+    val resolvedSemantic = allPaths.associateWith { path -> semantic[path] ?: classifyFilePath(path) }
+    val chapters = review.chapters.map { c ->
+        ChapterView(
+            c,
+            c.coveredFiles().map { path ->
+                ChapterFile(
+                    path = path,
+                    change = byPath[path],
+                    unchanged = changes != null && path !in byPath,
+                    ranges = c.rangesFor(path),
+                    viewed = path in review.viewed,
+                    noiseTags = resolvedSemantic[path]?.tags.orEmpty(),
+                )
+            },
+        )
+    }
+    val named = explainedFiles(review)
+    val unexplained = changes.orEmpty().filter { it.path !in named }
+    val coverage = reviewCoverage(review, changes.orEmpty().map { it.path })
     val runs = review.runs.sortedWith(compareByDescending<Run> { it.started }.thenBy { it.id }).map { run ->
         RunView(run, runStatus(run, liveJobs), review.findings.count { f -> f.reports.any { it.run == run.id } }, precision[run.reviewer]?.takeIf { it.triaged > 0 }, run.session?.let(sessions::get))
     }
@@ -91,8 +140,17 @@ fun reviewViewOf(
         FindingView(f, maybeFixed(f, git?.changed?.get(f.reports.last().commit)), agreeing, ran)
     }
     return ReviewView(
-        header, review.summary, chapters, changes.orEmpty().filter { it.path !in named }, runs, findings,
-        review.questions.filter { !it.resolved }, review.questions.count { it.resolved },
+        header = header,
+        summary = review.summary,
+        chapters = chapters,
+        unexplained = unexplained,
+        runs = runs,
+        findings = findings,
+        questions = review.questions.filter { !it.resolved },
+        resolvedQuestions = review.questions.count { it.resolved },
+        coverage = coverage,
+        viewed = review.viewed,
+        semantic = resolvedSemantic,
     )
 }
 

@@ -5,6 +5,7 @@ import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
 import dev.myair.store.BranchReview
 import dev.myair.store.Chapter
+import dev.myair.store.ChapterRange
 import dev.myair.store.FindingState
 import dev.myair.store.Keys
 import dev.myair.store.Question
@@ -29,6 +30,13 @@ fun BranchReview.acceptIfOpen(id: String) = if (finding(id).state == FindingStat
 fun BranchReview.setSummary(text: String?) = copy(summary = text)
 
 fun BranchReview.setChapters(chapters: List<Chapter>) = copy(chapters = chapters)
+
+/** Marks [files] as viewed (or unviewed) in the review's coverage tracker. */
+fun BranchReview.setViewed(files: Collection<String>, viewed: Boolean): BranchReview =
+    copy(viewed = if (viewed) this.viewed + files else this.viewed - files.toSet())
+
+/** Toggles whether [file] is marked viewed. */
+fun BranchReview.toggleViewed(file: String): BranchReview = setViewed(listOf(file), file !in viewed)
 
 fun BranchReview.setPr(pr: Int?) = copy(pr = pr)
 
@@ -69,6 +77,7 @@ object ReviewChanges {
         "set_state" to setOf("id", "state"),
         "set_summary" to setOf("text"),
         "set_chapters" to setOf("chapters"),
+        "set_viewed" to setOf("files", "viewed"),
         "set_pr" to setOf("pr"),
         "set_base" to setOf("base"),
         "add_question" to setOf("text"),
@@ -116,7 +125,17 @@ object ReviewChanges {
         return when (op) {
             "set_state" -> review.setState(k.string("id"), k.enum("state", FindingState.entries.toTypedArray()), k.optionalString("reason"), k.optionalString("commit"), k.optionalString("comment"))
             "set_summary" -> review.setSummary(k.stringOrNull("text"))
-            "set_chapters" -> review.setChapters(k.array("chapters").map { Keys(it, "chapter", SOURCE, setOf("title", "text", "files")).run { Chapter(string("title"), string("text"), strings("files")) } })
+            "set_chapters" -> review.setChapters(k.array("chapters").map {
+                Keys(it, "chapter", SOURCE, setOf("title", "text", "files"), setOf("ranges")).run {
+                    val ranges = if (has("ranges")) array("ranges").map { r ->
+                        Keys(r, "chapter range", SOURCE, setOf("file", "start", "end")).run {
+                            ChapterRange(string("file"), int("start"), int("end"))
+                        }
+                    } else emptyList()
+                    Chapter(string("title"), string("text"), strings("files"), ranges)
+                }
+            })
+            "set_viewed" -> review.setViewed(k.strings("files"), k.boolean("viewed"))
             "set_pr" -> review.setPr(k.intOrNull("pr"))
             "set_base" -> review.setBase(k.string("base"))
             "add_question" -> review.addQuestion(k.string("text"), k.optionalString("reviewer"))

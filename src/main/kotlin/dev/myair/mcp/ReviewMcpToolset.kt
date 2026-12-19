@@ -33,7 +33,8 @@ class ReviewMcpToolset : McpToolset {
         "The review of a My Air review folder as JSON: folder (its path), branch, base, dir (the work tree under review), " +
             "pr (the pull request number or null), plan (the path of the linked plan's folder, which my_air_plan_apply takes and " +
             "whose review and blockers follow this review, or null), manager (the session managing the review: session, cwd, project; or null), summary (Markdown or null), " +
-            "chapters (the explanation of the changes: title, text in Markdown, files), runs (reviewer runs: id W<n>, reviewer, session, " +
+            "chapters (the explanation File Lenses: title, text in Markdown, files, optional ranges [{file, start, end}]), viewed (repository-relative paths marked viewed by the user), " +
+            "uncategorized (changed paths not covered by any chapter, null without git), coverage ({total, viewed, unexplained, percent}, null without git), runs (reviewer runs: id W<n>, reviewer, session, " +
             "job, range (the git range it reviews), started, reported (when it reported, or null), commit (the commit it reported on, " +
             "or null), status: running, waiting (its job needs input), stopped (its job is idle without a report), reported or failed " +
             "(its job ended without a report)), findings (id F<n>, file, category, " +
@@ -57,8 +58,9 @@ class ReviewMcpToolset : McpToolset {
         "Changes the review of a My Air review folder, all or none. Change the state of a finding only on the user's word. " +
             "changes is a JSON array applied in order: " +
             "{\"op\":\"set_summary\",\"text\":\"...\"} (the branch's summary, Markdown; null clears it), " +
-            "{\"op\":\"set_chapters\",\"chapters\":[{\"title\":\"...\",\"text\":\"...\",\"files\":[\"src/a.kt\"]}]} (replaces the " +
-            "explanation: chapters in reading order, text Markdown, files repository-relative paths the chapter explains), " +
+            "{\"op\":\"set_chapters\",\"chapters\":[{\"title\":\"...\",\"text\":\"...\",\"files\":[\"src/a.kt\"],\"ranges\":[{\"file\":\"src/a.kt\",\"start\":10,\"end\":42}]}]} (replaces the " +
+            "explanation File Lenses: chapters in reading order, text Markdown, files repository-relative paths, optional 1-based inclusive line ranges), " +
+            "{\"op\":\"set_viewed\",\"files\":[\"src/a.kt\"],\"viewed\":true} (marks files viewed or unviewed in review coverage), " +
             "{\"op\":\"set_pr\",\"pr\":123} (the pull request number; null clears it), " +
             "{\"op\":\"set_base\",\"base\":\"origin/main\"} (the branch or commit the branch is reviewed against: changes, the " +
             "explanation's diff and new reviewer runs count from its merge base with HEAD; refused when git in the review's work " +

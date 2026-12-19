@@ -9,7 +9,8 @@ The review tab and New Review. A review folder opens as an editor tab, the revie
 - `ReviewFiles.kt`: `class ReviewVirtualFile(folderId)`, `class ReviewFileSystem` (`PROTOCOL = "myair-review"`), `reviewManagerStart(review, newId, mainCheckout, hasTranscript)` and `@Service(APP) class ReviewTabs` with `tabs`, `startManager(folderId)`, `profileToCheck(folderId)` (the stored manager's profile, `default` for none; null while its process runs or for `default`), `reviewOf(file)` and `managerPrompt(file)`.
 - `ReviewEditor.kt`: `class ReviewEditorProvider` and `class ReviewEditor`.
 - `ReviewOpener.kt`: `object ReviewOpener` with `open(project, folderId)`.
-- `ReviewPanel.kt`: `class ReviewPanel(project, folderId, parent, pane, managerRuns)` with `show(result)`.
+- `ReviewPanel.kt`: `class ReviewPanel(project, folderId, parent, pane, managerRuns)` with `show(result)`, File Lens viewed checkboxes, chapter/signal diff actions (`showFilteredBaseDiff`), and semantic noise folding.
+- `PsiSemanticDiff.kt`: `classifyProjectFiles(project, root, paths, changedLinesByPath)` — off-EDT native IntelliJ PSI + project roots (`TestSourcesFilter`, `GeneratedSourcesFilter`, `PsiManager`) semantic noise enrichment.
 - `ReviewView.kt`: `enum FindingFilter`, `Finding.standing` (open or accepted), `data class Header`, `ChapterFile`, `ChapterView`, `RunView`, `FindingView`, `ReviewView`, `bitbucketPrUrl(originUrl, pr)`, `reviewViewOf(...)` and `findingMessage(finding)`.
 - `ReviewEdits.kt`: `sealed interface ReviewEdit`, `ReviewEdit.current(review)` and `ReviewEdit.apply(text)`.
 - `ReviewTabsProviders.kt`: `class ReviewTabTitleProvider` and `class ReviewFileIconProvider`.

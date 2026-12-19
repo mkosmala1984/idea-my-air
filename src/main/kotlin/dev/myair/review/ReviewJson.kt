@@ -1,7 +1,11 @@
 package dev.myair.review
 
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import dev.myair.claude.SessionStatus
 import dev.myair.folders.SessionFolders
 import dev.myair.store.BranchReview
@@ -38,17 +42,34 @@ fun reviewJson(structure: SessionFolders, folderId: String, review: BranchReview
     json.addProperty("files", git?.size?.files)
     json.addProperty("stored_base", git?.storedBase)
     json.addProperty("git_error", git?.error)
+    if (!json.has("viewed")) json.add("viewed", JsonArray())
+    val changedPaths = git?.state?.changes?.map { it.path }
+    if (changedPaths != null) {
+        val uncat = uncategorizedFiles(review, changedPaths)
+        val cov = reviewCoverage(review, changedPaths)
+        json.add("uncategorized", JsonArray().apply { uncat.forEach { add(JsonPrimitive(it)) } })
+        json.add("coverage", JsonObject().apply {
+            addProperty("total", cov.total)
+            addProperty("viewed", cov.viewed)
+            addProperty("unexplained", cov.unexplained)
+            addProperty("percent", cov.percent)
+        })
+    } else {
+        json.add("uncategorized", JsonNull.INSTANCE)
+        json.add("coverage", JsonNull.INSTANCE)
+    }
     return GSON.toJson(json)
 }
 
 /** Compact confirmation for `my_air_review_apply` when `full` is not requested (skips git and full markdown/reports). */
 fun reviewApplyJson(structure: SessionFolders, folderId: String, review: BranchReview, applied: Int): String {
     val counts = review.findings.groupingBy { it.state.name }.eachCount()
-    val json = com.google.gson.JsonObject().apply {
+    val json = JsonObject().apply {
         addProperty("folder", structure.pathOf(folderId))
         addProperty("applied", applied)
-        add("findings", com.google.gson.JsonObject().apply { counts.forEach { (k, v) -> addProperty(k, v) } })
+        add("findings", JsonObject().apply { counts.forEach { (k, v) -> addProperty(k, v) } })
         addProperty("unresolvedQuestions", review.questions.count { !it.resolved })
+        addProperty("viewed", review.viewed.size)
     }
     return GSON.toJson(json)
 }

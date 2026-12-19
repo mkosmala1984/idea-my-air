@@ -65,7 +65,21 @@ data class Run(
     val commit: String? = null,
 )
 
-data class Chapter(val title: String, val text: String, val files: List<String>)
+/** A 1-based inclusive line range inside [file] covered by a chapter (a File Lens slice). */
+data class ChapterRange(val file: String, val start: Int, val end: Int) {
+    init {
+        require(file.isNotBlank()) { "chapter range file must not be blank" }
+        require(start >= 1) { "chapter range start must be >= 1, got $start" }
+        require(end >= start) { "chapter range end ($end) must be >= start ($start)" }
+    }
+}
+
+data class Chapter(
+    val title: String,
+    val text: String,
+    val files: List<String>,
+    val ranges: List<ChapterRange> = emptyList(),
+)
 
 data class Question(val id: String, val text: String, val reviewer: String?, val resolved: Boolean = false, val run: String? = null)
 
@@ -84,6 +98,7 @@ data class BranchReview(
     val questions: List<Question>,
     val next: Map<String, Int>,
     val blockers: Map<String, String> = emptyMap(),
+    val viewed: Set<String> = emptySet(),
 ) {
     fun nextId(prefix: String): Pair<String, BranchReview> {
         val n = next[prefix] ?: 1
@@ -91,7 +106,8 @@ data class BranchReview(
     }
 }
 
-private const val FORMAT = 1
+private const val MIN_FORMAT = 1
+private const val FORMAT = 2
 
 private val GSON = GsonBuilder().setPrettyPrinting().serializeNulls().create()
 
@@ -113,36 +129,46 @@ private fun obj(vararg entries: Pair<String, Any?>) = obj(entries.toMap())
 
 private fun <T> List<T>.array(f: (T) -> JsonElement) = JsonArray().also { a -> forEach { a.add(f(it)) } }
 
-fun BranchReview.toJson(): String = GSON.toJson(
-    obj(
-        "format" to FORMAT,
-        "branch" to branch,
-        "base" to base,
-        "dir" to dir.toString(),
-        "pr" to pr,
-        "plan" to plan,
-        "manager" to manager?.let { obj(it.fields()) },
-        "summary" to summary,
-        "chapters" to chapters.array { c -> obj("title" to c.title, "text" to c.text, "files" to c.files.array(::JsonPrimitive)) },
-        "runs" to runs.array { r ->
-            obj("id" to r.id, "reviewer" to r.reviewer, "session" to r.session, "job" to r.job, "range" to r.range, "started" to r.started, "reported" to r.reported, "commit" to r.commit)
+fun BranchReview.toJson(): String {
+    val usesV2 = viewed.isNotEmpty() || chapters.any { it.ranges.isNotEmpty() }
+    return GSON.toJson(
+        obj(
+            "format" to if (usesV2) FORMAT else MIN_FORMAT,
+            "branch" to branch,
+            "base" to base,
+            "dir" to dir.toString(),
+            "pr" to pr,
+            "plan" to plan,
+            "manager" to manager?.let { obj(it.fields()) },
+            "summary" to summary,
+            "chapters" to chapters.array { c ->
+                obj("title" to c.title, "text" to c.text, "files" to c.files.array(::JsonPrimitive)).also { co ->
+                    if (c.ranges.isNotEmpty()) co.add("ranges", c.ranges.array { r -> obj("file" to r.file, "start" to r.start, "end" to r.end) })
+                }
+            },
+            "runs" to runs.array { r ->
+                obj("id" to r.id, "reviewer" to r.reviewer, "session" to r.session, "job" to r.job, "range" to r.range, "started" to r.started, "reported" to r.reported, "commit" to r.commit)
+            },
+            "findings" to findings.array { f ->
+                obj(
+                    "id" to f.id, "file" to f.file, "category" to f.category,
+                    "reports" to f.reports.array { r ->
+                        obj(
+                            "run" to r.run, "reviewer" to r.reviewer, "commit" to r.commit, "line" to r.line, "severity" to r.severity.name,
+                            "summary" to r.summary, "failure_scenario" to r.failureScenario,
+                        )
+                    },
+                    "state" to f.state.name, "reason" to f.reason, "fixCommit" to f.fixCommit, "comment" to f.comment,
+                )
+            },
+            "questions" to questions.array { q -> obj("id" to q.id, "text" to q.text, "reviewer" to q.reviewer, "resolved" to q.resolved, "run" to q.run) },
+            "next" to obj(next),
+        ).also {
+            if (blockers.isNotEmpty()) it.add("blockers", obj(blockers))
+            if (viewed.isNotEmpty()) it.add("viewed", viewed.sorted().array(::JsonPrimitive))
         },
-        "findings" to findings.array { f ->
-            obj(
-                "id" to f.id, "file" to f.file, "category" to f.category,
-                "reports" to f.reports.array { r ->
-                    obj(
-                        "run" to r.run, "reviewer" to r.reviewer, "commit" to r.commit, "line" to r.line, "severity" to r.severity.name,
-                        "summary" to r.summary, "failure_scenario" to r.failureScenario,
-                    )
-                },
-                "state" to f.state.name, "reason" to f.reason, "fixCommit" to f.fixCommit, "comment" to f.comment,
-            )
-        },
-        "questions" to questions.array { q -> obj("id" to q.id, "text" to q.text, "reviewer" to q.reviewer, "resolved" to q.resolved, "run" to q.run) },
-        "next" to obj(next),
-    ).also { if (blockers.isNotEmpty()) it.add("blockers", obj(blockers)) },
-)
+    )
+}
 
 /** A JSON object of [source] read with an explicit key set: unknown and missing required keys throw naming file and key. */
 internal class Keys(element: JsonElement, private val what: String, private val source: Path, required: Set<String>, optional: Set<String> = emptySet()) {
@@ -200,9 +226,10 @@ fun parseReview(text: String, source: Path): BranchReview {
     val root = Keys(
         JsonParser.parseString(text), "review", source,
         required = setOf("format", "branch", "base", "dir", "pr", "plan", "manager", "summary", "chapters", "runs", "findings", "questions", "next"),
-        optional = setOf("blockers"),
+        optional = setOf("blockers", "viewed"),
     )
-    check(root.int("format") == FORMAT) { "$source: format is ${root.element("format")}, not $FORMAT" }
+    val format = root.int("format")
+    check(format in MIN_FORMAT..FORMAT) { "$source: format is ${root.element("format")}, not $MIN_FORMAT..$FORMAT" }
     return BranchReview(
         branch = root.string("branch"),
         base = root.string("base"),
@@ -214,7 +241,18 @@ fun parseReview(text: String, source: Path): BranchReview {
         } else null,
         summary = root.stringOrNull("summary"),
         chapters = root.array("chapters").map {
-            Keys(it, "chapter", source, setOf("title", "text", "files")).run { Chapter(string("title"), string("text"), strings("files")) }
+            Keys(it, "chapter", source, setOf("title", "text", "files"), setOf("ranges")).run {
+                val ranges = if (has("ranges")) array("ranges").map { r ->
+                    Keys(r, "chapter range", source, setOf("file", "start", "end")).run {
+                        try {
+                            ChapterRange(string("file"), int("start"), int("end"))
+                        } catch (e: IllegalArgumentException) {
+                            throw IllegalStateException("$source: ${e.message}", e)
+                        }
+                    }
+                } else emptyList()
+                Chapter(string("title"), string("text"), strings("files"), ranges)
+            }
         },
         runs = root.array("runs").map {
             Keys(it, "run", source, setOf("id", "reviewer", "session", "job", "range", "started", "reported", "commit")).run {
@@ -249,6 +287,7 @@ fun parseReview(text: String, source: Path): BranchReview {
             check(v.isJsonPrimitive && v.asJsonPrimitive.isString) { "$source: blockers.$k is not a string: $v" }
             v.asString
         } else emptyMap(),
+        viewed = if (root.has("viewed")) root.strings("viewed").toSet() else emptySet(),
     )
 }
 

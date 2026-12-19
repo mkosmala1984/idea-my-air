@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openLine, parseDiff, splitRows } from "./parse";
+import { classifyDiffFile, classifyDiffHunk, openLine, parseDiff, splitRows } from "./parse";
 
 const GIT = String.raw`diff --git a/src/a.ts b/src/a.ts
 index 1111111..2222222 100644
@@ -84,5 +84,46 @@ describe("splitRows and openLine", () => {
     expect(openLine(h, h.lines[1])).toBe(11);
     expect(openLine(h, h.lines[3])).toBe(12);
     expect(openLine(h, h.lines[5])).toBe(14);
+  });
+});
+
+describe("semantic noise classification", () => {
+  it("tags test, docs, lockfile, generated, imports-only and formatting-only diffs", () => {
+    const patch = [
+      "diff --git a/src/foo.test.ts b/src/foo.test.ts",
+      "--- a/src/foo.test.ts",
+      "+++ b/src/foo.test.ts",
+      "@@ -1 +1,2 @@",
+      " test('a', () => {});",
+      "+test('b', () => {});",
+      "diff --git a/docs/guide.md b/docs/guide.md",
+      "--- a/docs/guide.md",
+      "+++ b/docs/guide.md",
+      "@@ -1 +1,2 @@",
+      " # Guide",
+      "+More text",
+      "diff --git a/src/imports.ts b/src/imports.ts",
+      "--- a/src/imports.ts",
+      "+++ b/src/imports.ts",
+      "@@ -1 +1,2 @@",
+      "-import { a } from './a';",
+      "+import { a, b } from './a';",
+      "diff --git a/src/signal.ts b/src/signal.ts",
+      "--- a/src/signal.ts",
+      "+++ b/src/signal.ts",
+      "@@ -1 +1,2 @@",
+      "-import { x } from './x';",
+      "+import { x, y } from './x';",
+      "@@ -20 +21 @@",
+      "-return x;",
+      "+return x + y;",
+    ].join("\n");
+    const parsed = parseDiff(patch);
+    expect(classifyDiffFile(parsed[0])).toEqual(["test"]);
+    expect(classifyDiffFile(parsed[1])).toEqual(["docs"]);
+    expect(classifyDiffFile(parsed[2])).toEqual(["imports"]);
+    expect(classifyDiffFile(parsed[3])).toEqual([]);
+    expect(classifyDiffHunk(parsed[3].hunks[0])).toEqual(["imports"]);
+    expect(classifyDiffHunk(parsed[3].hunks[1])).toEqual([]);
   });
 });

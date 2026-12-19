@@ -72,9 +72,26 @@ class ReviewsTest {
         assertTrue(src.toString() in e.message!! && "base" in e.message!!, e.message)
     }
 
-    @Test fun `a format other than 1 throws`() {
-        val json = JsonParser.parseString(review().toJson()).asJsonObject.also { it.addProperty("format", 2) }.toString()
+    @Test fun `a format other than 1 or 2 throws`() {
+        val json = JsonParser.parseString(review().toJson()).asJsonObject.also { it.addProperty("format", 3) }.toString()
         assertThrows<IllegalStateException> { parseReview(json, src) }
+    }
+
+    @Test fun `chapter ranges and viewed files bump format to 2 and round-trip`() {
+        val v1 = JsonParser.parseString(review().toJson()).asJsonObject
+        assertEquals(1, v1["format"].asInt)
+        assertFalse(v1.has("viewed"))
+
+        val withLenses = review().copy(
+            chapters = listOf(Chapter("Auth", "text", listOf("a.kt"), listOf(ChapterRange("a.kt", 10, 42)))),
+            viewed = setOf("b.kt", "a.kt"),
+        )
+        val raw = withLenses.toJson()
+        val parsed = JsonParser.parseString(raw).asJsonObject
+        assertEquals(2, parsed["format"].asInt)
+        assertEquals(withLenses, parseReview(raw, src))
+        assertThrows<IllegalArgumentException> { ChapterRange("a.kt", 0, 10) }
+        assertThrows<IllegalArgumentException> { ChapterRange("a.kt", 20, 10) }
     }
 
     @Test fun `a rejected finding needs a reason`() {

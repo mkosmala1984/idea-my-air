@@ -2,13 +2,15 @@
 // file in the IDE and a comment box on any line whose text goes to the canvas's manager with the file and line.
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useTriggerAction } from "@openuidev/react-lang";
-import { openLine, parseDiff, splitRows, type DiffFile, type DiffHunk, type DiffLine } from "./parse";
+import { classifyDiffFile, classifyDiffHunk, openLine, parseDiff, splitRows, type DiffFile, type DiffHunk, type DiffLine, type DiffNoiseTag } from "./parse";
 
 export interface DiffProps {
   patch: string;
   view?: "unified" | "split";
   /** Whether files start collapsed beyond this many; default: all open. */
   collapseAfter?: number;
+  /** Whether semantic noise files and hunks (tests, generated, docs, imports, formatting) start collapsed. */
+  hideNoise?: boolean;
 }
 
 type Trigger = ReturnType<typeof useTriggerAction>;
@@ -32,12 +34,18 @@ export function DiffView({ props }: { props: DiffProps }) {
   const trigger = useTriggerAction();
   // Parsed once per patch: a comment's target is a line object, compared by identity.
   const files = useMemo(() => parseDiff(props.patch ?? ""), [props.patch]);
+  const fileTags = useMemo(() => files.map(classifyDiffFile), [files]);
+  const hunkTags = useMemo(() => files.map((f) => f.hunks.map(classifyDiffHunk)), [files]);
   const [view, setView] = useState<"unified" | "split">(props.view ?? "unified");
+  const [hideNoise, setHideNoise] = useState<boolean>(props.hideNoise ?? false);
+  const [expandedHunks, setExpandedHunks] = useState<Record<string, boolean>>({});
   const [target, setTarget] = useState<Target | null>(null);
   if (files.length === 0)
     return <div className="myair-diff-empty">Diff: the patch holds no file header and no @@ hunk, so there is nothing to show.</div>;
   const additions = files.reduce((a, f) => a + f.additions, 0);
   const deletions = files.reduce((a, f) => a + f.deletions, 0);
+  const noiseCount = fileTags.filter((t) => t.length > 0).length +
+    hunkTags.reduce((acc, hs, fi) => acc + (fileTags[fi].length > 0 ? 0 : hs.filter((t) => t.length > 0).length), 0);
   return (
     <div className="myair-diff">
       <div className="myair-diff-bar">
@@ -45,17 +53,44 @@ export function DiffView({ props }: { props: DiffProps }) {
         <span className="myair-diff-add">+{additions}</span>
         <span className="myair-diff-del">−{deletions}</span>
         <span className="myair-diff-spacer" />
+        {noiseCount > 0 ? (
+          <button
+            type="button"
+            className="myair-diff-noise-btn"
+            aria-pressed={hideNoise}
+            onClick={() => { setHideNoise((v) => !v); setExpandedHunks({}); }}
+          >
+            {hideNoise ? `Noise hidden (${noiseCount})` : `Hide noise (${noiseCount})`}
+          </button>
+        ) : null}
         <div className="myair-diff-toggle" role="group" aria-label="Diff view">
           {(["unified", "split"] as const).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>{v === "unified" ? "Unified" : "Split"}</button>
           ))}
         </div>
       </div>
-      {files.map((file, i) => (
-        <FileView key={`${file.path}#${i}`} file={file} view={view} open={props.collapseAfter == null || i < props.collapseAfter}
-          trigger={trigger} target={target?.file === `${i}` ? target : null}
-          onComment={(hunk, line) => setTarget({ file: `${i}`, hunk, line })} onDone={() => setTarget(null)} />
-      ))}
+      {files.map((file, i) => {
+        const tags = fileTags[i];
+        const defaultOpen = (props.collapseAfter == null || i < props.collapseAfter) && !(hideNoise && tags.length > 0);
+        return (
+          <FileView
+            key={`${file.path}#${i}#${hideNoise ? "n" : "a"}`}
+            file={file}
+            tags={tags}
+            hunkTags={hunkTags[i]}
+            hideNoise={hideNoise}
+            expandedHunks={expandedHunks}
+            onExpandHunk={(h) => setExpandedHunks((prev) => ({ ...prev, [`${i}:${h}`]: true }))}
+            fileIndex={i}
+            view={view}
+            open={defaultOpen}
+            trigger={trigger}
+            target={target?.file === `${i}` ? target : null}
+            onComment={(hunk, line) => setTarget({ file: `${i}`, hunk, line })}
+            onDone={() => setTarget(null)}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -63,7 +98,9 @@ export function DiffView({ props }: { props: DiffProps }) {
 const STATUS: Record<DiffFile["status"], string> = { modified: "", added: "new", deleted: "deleted", renamed: "renamed" };
 
 function FileView(p: {
-  file: DiffFile; view: "unified" | "split"; open: boolean; trigger: Trigger;
+  file: DiffFile; tags: DiffNoiseTag[]; hunkTags: DiffNoiseTag[][]; hideNoise: boolean;
+  expandedHunks: Record<string, boolean>; onExpandHunk: (h: number) => void; fileIndex: number;
+  view: "unified" | "split"; open: boolean; trigger: Trigger;
   target: Target | null; onComment: (hunk: number, line: DiffLine) => void; onDone: () => void;
 }) {
   const { file } = p;
@@ -76,6 +113,9 @@ function FileView(p: {
           {file.status === "renamed" && file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
         </button>
         {STATUS[file.status] ? <span className={`myair-diff-status myair-diff-status-${file.status}`}>{STATUS[file.status]}</span> : null}
+        {p.tags.map((tag) => (
+          <span key={tag} className={`myair-diff-tag myair-diff-tag-${tag}`}>{tag}</span>
+        ))}
         <span className="myair-diff-add">+{file.additions}</span>
         <span className="myair-diff-del">−{file.deletions}</span>
       </summary>
@@ -88,14 +128,31 @@ function FileView(p: {
             : [<col key="a" className="myair-diff-col-num" />, <col key="b" className="myair-diff-col-num" />, <col key="c" />]}
         </colgroup>
         <tbody>
-          {file.hunks.map((hunk, h) => (
-            <Fragment key={h}>
-              <tr className="myair-diff-hunk">
-                <td colSpan={p.view === "split" ? 4 : 3}>@@ −{hunk.oldStart} +{hunk.newStart} @@ {hunk.section}</td>
-              </tr>
-              {p.view === "split" ? splitView(p, hunk, h) : unifiedView(p, hunk, h)}
-            </Fragment>
-          ))}
+          {file.hunks.map((hunk, h) => {
+            const hTags = p.hunkTags[h] ?? [];
+            const folded = p.hideNoise && hTags.length > 0 && !p.expandedHunks[`${p.fileIndex}:${h}`];
+            const span = p.view === "split" ? 4 : 3;
+            if (folded) {
+              const changed = hunk.lines.filter((l) => l.kind === "add" || l.kind === "del").length;
+              return (
+                <tr key={h} className="myair-diff-hunk-folded">
+                  <td colSpan={span}>
+                    <button type="button" className="myair-diff-expand-btn" onClick={() => p.onExpandHunk(h)}>
+                      {hTags.join(" · ")} · {changed} changed {changed === 1 ? "line" : "lines"} (@@ −{hunk.oldStart} +{hunk.newStart} @@) — click to expand
+                    </button>
+                  </td>
+                </tr>
+              );
+            }
+            return (
+              <Fragment key={h}>
+                <tr className="myair-diff-hunk">
+                  <td colSpan={span}>@@ −{hunk.oldStart} +{hunk.newStart} @@ {hunk.section}</td>
+                </tr>
+                {p.view === "split" ? splitView(p, hunk, h) : unifiedView(p, hunk, h)}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
     </details>
