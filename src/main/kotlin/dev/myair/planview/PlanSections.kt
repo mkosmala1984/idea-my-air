@@ -24,6 +24,7 @@ import dev.myair.folders.PlanQuestion
 import dev.myair.folders.Requirement
 import dev.myair.folders.RequirementStatus
 import dev.myair.folders.ReviewStatus
+import dev.myair.folders.parseTraceEvidence
 import dev.myair.prompt.Rounded
 import dev.myair.toolwindow.Chip
 import dev.myair.toolwindow.commentLabel
@@ -266,6 +267,9 @@ private fun PlanPanel.decisionRow(d: Decision, divider: Boolean): JComponent {
     val content = entryBlock(
         listOf(commentLabel(d.id).apply { font = JBFont.label().asBold() }),
         listOfNotNull(
+            d.session?.let { sid ->
+                card { row { link("session ${sid.take(8)} ↗") { openSessionById(sid) } } }
+            },
             d.status.takeIf { !active }?.let { Chip(it.label) },
             buttons(more(
                 action(if (active) "Revoke" else "Reactivate") {
@@ -311,8 +315,19 @@ private fun PlanPanel.requirementRows(r: Requirement): List<JComponent> {
         top = true,
     )
     if (r.evidence.isEmpty()) return listOf(line)
-    val evidence = card { r.evidence.forEach { row { comment(StringUtil.escapeXmlEntities(it), MAX_LINE_LENGTH_WORD_WRAP) } } }
-        .apply { border = JBUI.Borders.emptyLeft(ID_COLUMN + EVIDENCE_INDENT) }
+    val evidence = card {
+        r.evidence.forEach { item ->
+            val trace = parseTraceEvidence(item)
+            row {
+                if (trace != null) {
+                    val label = "trace ${trace.session.take(8)}#${trace.event}" + (trace.quote?.let { " — \"$it\"" } ?: "") + " ↗"
+                    link(label) { openSessionById(trace.session) }
+                } else {
+                    comment(StringUtil.escapeXmlEntities(item), MAX_LINE_LENGTH_WORD_WRAP)
+                }
+            }
+        }
+    }.apply { border = JBUI.Borders.emptyLeft(ID_COLUMN + EVIDENCE_INDENT) }
     return listOf(line, evidence)
 }
 

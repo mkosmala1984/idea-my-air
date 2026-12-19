@@ -94,6 +94,12 @@ class PlanPanel(
     private var rendered: Any? = null
     internal var folding = Folding()
         private set
+
+    /** Opens or focuses the Claude Code session [sessionId] (exact or unique prefix) in My Air. */
+    internal fun openSessionById(sessionId: String) {
+        val session = service.listed.firstOrNull { it.id == sessionId } ?: service.listed.singleOrNull { it.id.startsWith(sessionId) }
+        if (session != null) ClaudeSessionOpener.open(project, session)
+    }
     /** In-progress answers per open question id, preserved across refreshes until sent or the question closes. */
     internal val questionDrafts = mutableMapOf<String, QuestionDraft>()
     private val answerFields = mutableMapOf<String, JBTextField>()

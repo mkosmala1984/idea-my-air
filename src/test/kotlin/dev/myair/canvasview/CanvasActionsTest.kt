@@ -77,6 +77,13 @@ class CanvasActionsTest {
     }
 
     @Test
+    fun `OpenSession opens the named session id`() {
+        assertEquals(CanvasCommand.OpenSession("sess-1"), commandOf(action("OpenSession", """{"session":"sess-1"}"""), "F", null))
+        assertEquals(CanvasCommand.Unknown("OpenSession"), commandOf(action("OpenSession", """{"session":"  "}"""), "F", null))
+        assertEquals(CanvasCommand.Unknown("OpenSession"), commandOf(action("OpenSession"), "F", null))
+    }
+
+    @Test
     fun `any other action is unknown, by its name`() {
         assertEquals(CanvasCommand.Unknown("Zoom"), commandOf(action("Zoom", """{"level":2}"""), "F", null))
     }

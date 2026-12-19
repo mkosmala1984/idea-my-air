@@ -33,6 +33,7 @@ class CanvasProtocolTest {
         "open_url" to """{"url":"https://x.dev"}""",
         "OpenFile" to """{"path":"a.kt","line":1}""",
         "CopyToClipboard" to """{"text":"t"}""",
+        "OpenSession" to """{"session":"s1"}""",
     )
 
     @Test

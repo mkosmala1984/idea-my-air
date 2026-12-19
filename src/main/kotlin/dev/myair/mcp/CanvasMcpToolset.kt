@@ -10,10 +10,13 @@ import dev.myair.canvas.CanvasChanges
 import dev.myair.canvas.CanvasService
 import dev.myair.canvas.OpenUiMerge
 import dev.myair.canvas.ResolvedSource
+import dev.myair.canvas.ResolvedTrace
+import dev.myair.canvas.TraceSessionLookup
 import dev.myair.canvas.addFrame
 import dev.myair.canvas.canvasLanguage
 import dev.myair.canvas.patchFrame
 import dev.myair.canvas.resolveCanvasSources
+import dev.myair.canvas.resolveCanvasTraces
 import dev.myair.canvas.setSourceHashes
 import dev.myair.canvas.sourceHashesOf
 import dev.myair.canvasview.CanvasBrowser
@@ -78,12 +81,16 @@ class CanvasMcpToolset : McpToolset {
         @McpDescription("A short one-line title of the frame, shown above it; optional.") title: String? = null,
         @McpDescription("Whether to return a PNG of the frame as shown (about a second longer); default false.") snapshot: Boolean = false,
     ): String {
-        val roots = withCanvas(folder) { service, id -> canvasRoots(id, service) }
-        val sources = withContext(Dispatchers.IO) { resolveCanvasSources(openui, roots, readBase = ::readGitBase) }
+        val (roots, sessionMap) = withCanvas(folder) { service, id -> canvasRoots(id, service) to traceLookupMap() }
+        val (sources, traces) = withContext(Dispatchers.IO) {
+            resolveCanvasSources(openui, roots, readBase = ::readGitBase) to resolveCanvasTraces(openui) { sid ->
+                sessionMap[sid] ?: sessionMap.values.singleOrNull { it.id.startsWith(sid) }
+            }
+        }
         val hashes = sourceHashesOf(sources)
         val shown = withCanvas(folder) { service, id ->
             val frame = checkNotNull(service.update(id) { addFrame(it, title, openui, Instant.now(), hashes) }.newest)
-            startCheck(id, frame, null, sources)
+            startCheck(id, frame, null, sources, traces)
         }
         return finishCheck(shown, snapshot)
     }
@@ -105,12 +112,16 @@ class CanvasMcpToolset : McpToolset {
         @McpDescription("The frame's rev the patch is based on.") expect: String,
         @McpDescription("Whether to return a PNG of the frame as shown, as for my_air_canvas_show; default false.") snapshot: Boolean = false,
     ): String {
-        val (id, patchedFrame, merge, roots) = withCanvas(folder) { service, id ->
+        val (id, patchedFrame, merge, roots, sessionMap) = withCanvas(folder) { service, id ->
             var merge: OpenUiMerge? = null
             val canvas = service.update(id) { c -> patchFrame(c, frame, patch, expect).let { (patched, m) -> merge = m; patched } }
-            Quad(id, canvas.frame(frame), checkNotNull(merge), canvasRoots(id, service))
+            Quin(id, canvas.frame(frame), checkNotNull(merge), canvasRoots(id, service), traceLookupMap())
         }
-        val sources = withContext(Dispatchers.IO) { resolveCanvasSources(patchedFrame.openui, roots, readBase = ::readGitBase) }
+        val (sources, traces) = withContext(Dispatchers.IO) {
+            resolveCanvasSources(patchedFrame.openui, roots, readBase = ::readGitBase) to resolveCanvasTraces(patchedFrame.openui) { sid ->
+                sessionMap[sid] ?: sessionMap.values.singleOrNull { it.id.startsWith(sid) }
+            }
+        }
         val hashes = sourceHashesOf(sources)
         val shown = withCanvas(id) { service, resolvedId ->
             val updated = if (hashes != patchedFrame.sourceHashes) {
@@ -118,16 +129,16 @@ class CanvasMcpToolset : McpToolset {
                     if (c.frames.any { it.id == frame && it.openui == patchedFrame.openui }) setSourceHashes(c, frame, hashes) else c
                 }.frame(frame)
             } else patchedFrame
-            startCheck(resolvedId, updated, merge, sources)
+            startCheck(resolvedId, updated, merge, sources, traces)
         }
         return finishCheck(shown, snapshot)
     }
 
     /** Has a canvas page of this IDE start checking [frame]'s document; call on the EDT. */
-    private fun startCheck(id: String, frame: Frame, merge: OpenUiMerge?, sources: List<ResolvedSource>): Shown {
+    private fun startCheck(id: String, frame: Frame, merge: OpenUiMerge?, sources: List<ResolvedSource>, traces: List<ResolvedTrace>): Shown {
         val validation = UUID.randomUUID().toString()
         val browser = CanvasRenderers.getInstance().validator(id)
-        return Shown(id, ClaudeSessionsService.getInstance().folders.pathOf(id), frame, merge, sources, browser?.let { it to validation }, browser?.validate(validation, frame.openui))
+        return Shown(id, ClaudeSessionsService.getInstance().folders.pathOf(id), frame, merge, sources, traces, browser?.let { it to validation }, browser?.validate(validation, frame.openui))
     }
 
     /** Waits for the check [startCheck] started, at most [VALIDATION_MS], and returns the tool's answer, with a snapshot when [snapshot]. */
@@ -143,7 +154,7 @@ class CanvasMcpToolset : McpToolset {
                 shown.browser?.let { (b, v) -> withContext(NonCancellable + Dispatchers.EDT) { b.forget(v) } }
             }
         } ?: CanvasCheck.unchecked(CanvasCheck.NO_PAGE)
-        return canvasShowJson(shown.id, shown.path, shown.frame, check, shown.merge, if (snapshot) takeSnapshot(shown.id, shown.frame) else null, shown.sources)
+        return canvasShowJson(shown.id, shown.path, shown.frame, check, shown.merge, if (snapshot) takeSnapshot(shown.id, shown.frame) else null, shown.sources, shown.traces)
     }
 
     /**
@@ -228,13 +239,16 @@ class CanvasMcpToolset : McpToolset {
         throw McpExpectedError(e.message ?: e.toString())
     }
 
-    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    private data class Quin<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 
     private class Shown(
-        val id: String, val path: String, val frame: Frame, val merge: OpenUiMerge?, val sources: List<ResolvedSource>,
+        val id: String, val path: String, val frame: Frame, val merge: OpenUiMerge?, val sources: List<ResolvedSource>, val traces: List<ResolvedTrace>,
         /** The page checking the frame and the id of its check. */
         val browser: Pair<CanvasBrowser, String>?, val answer: CompletableDeferred<CanvasMessage.Validated>?,
     )
+
+    private fun traceLookupMap(): Map<String, TraceSessionLookup> =
+        ClaudeSessionsService.getInstance().listed.associate { it.id to TraceSessionLookup(it.id, it.title, it.transcript) }
 
     private fun canvasRoots(id: String, service: CanvasService): List<Path> = listOfNotNull(
         canvasStartDir(ClaudeSessionsService.getInstance().folders, id),

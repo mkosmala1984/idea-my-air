@@ -21,11 +21,12 @@ copy = Button("Copy command", @CopyToClipboard("./gradlew test"), "tertiary")`;
 const parse = (text: string) => createParser(canvasLibrary.toJSONSchema(), "Stack").parse(text);
 
 describe("canvasLibrary", () => {
-  it("keeps openuiLibrary's root and adds FileRef, CodePeek and the two actions", () => {
+  it("keeps openuiLibrary's root and adds FileRef, CodePeek, TraceQuote and the three actions", () => {
     expect(canvasLibrary.root).toBe("Stack");
     expect(canvasLibrary.components.FileRef).toBeDefined();
     expect(canvasLibrary.components.CodePeek).toBeDefined();
-    expect(Object.keys(canvasLibrary.actions ?? {}).sort()).toEqual(["CopyToClipboard", "OpenFile"]);
+    expect(canvasLibrary.components.TraceQuote).toBeDefined();
+    expect(Object.keys(canvasLibrary.actions ?? {}).sort()).toEqual(["CopyToClipboard", "OpenFile", "OpenSession"]);
   });
 
   it("parses a document with FileRef, @OpenFile and @CopyToClipboard with no errors", () => {
@@ -80,10 +81,12 @@ describe("clicks", () => {
 describe("the system prompt", () => {
   const prompt = systemPrompt();
 
-  it("teaches FileRef, CodePeek, @OpenFile and @CopyToClipboard", () => {
+  it("teaches FileRef, CodePeek, TraceQuote, @OpenFile, @OpenSession and @CopyToClipboard", () => {
     expect(prompt).toContain("FileRef(path: string, line?: number, label?: string");
     expect(prompt).toContain("CodePeek(path: string, startLine?: number, endLine?: number");
+    expect(prompt).toContain("TraceQuote(session: string, event: number, quote: string");
     expect(prompt).toContain("@OpenFile(path: string, line?: number");
+    expect(prompt).toContain("@OpenSession(session: string)");
     expect(prompt).toContain("@CopyToClipboard(text: string)");
   });
 

@@ -70,11 +70,23 @@ enum class ReviewStatus {
 
 enum class RequirementStatus { UNPROVEN, NOT_DONE, PROVEN }
 
-private val EVIDENCE = Regex("""(test \S+ › .+|commit [0-9a-f]{7,40}|checked: .+|not done: .+)""")
+private val EVIDENCE = Regex("""(test \S+ › .+|commit [0-9a-f]{7,40}|checked: .+|not done: .+|trace \S+#\d+(?: ".+")?)""")
+private val TRACE_EVIDENCE = Regex("""trace (\S+)#(\d+)(?: "(.+)")?""")
+
+/** A parsed `trace <session>#<event> ["<quote>"]` evidence item on a plan requirement. */
+data class TraceEvidence(val session: String, val event: Int, val quote: String?)
+
+/** Parses a `trace <session>#<event> ["<quote>"]` evidence string, or returns null for other evidence kinds. */
+fun parseTraceEvidence(item: String): TraceEvidence? {
+    val m = TRACE_EVIDENCE.matchEntire(item.trim()) ?: return null
+    val event = m.groupValues[2].toIntOrNull() ?: return null
+    val quote = m.groupValues[3].takeIf { it.isNotEmpty() }
+    return TraceEvidence(m.groupValues[1], event, quote)
+}
 
 /** Throws unless [item] is exactly one evidence format, with no surrounding whitespace. */
 fun requireEvidence(item: String) = require(EVIDENCE.matches(item) && item == item.trim()) {
-    "bad evidence '$item', expected one of 'test <Class> › <name>', 'commit <7-40 lowercase hex>', 'checked: <text>', 'not done: <text>'"
+    "bad evidence '$item', expected one of 'test <Class> › <name>', 'commit <7-40 lowercase hex>', 'checked: <text>', 'not done: <text>', 'trace <session>#<event> [\"<quote>\"]'"
 }
 
 /** A checkable requirement `R<n>` of a plan, the [tasks] of that plan delivering it, and the [evidence] proving it. */

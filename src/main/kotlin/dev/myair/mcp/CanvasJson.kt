@@ -9,6 +9,7 @@ import dev.myair.canvasview.CanvasError
 import dev.myair.canvasview.CanvasMessage
 import dev.myair.canvas.OpenUiMerge
 import dev.myair.canvas.ResolvedSource
+import dev.myair.canvas.ResolvedTrace
 import dev.myair.canvas.openUiRev
 import dev.myair.folders.SessionFolders
 import dev.myair.store.Canvas
@@ -42,6 +43,7 @@ data class CanvasCheck(
             "fix the errors (and the error problems of boards) and show the frame again"
         const val WARNINGS = "the document renders, with warnings"
         const val SOURCES_INVALID = "one or more code references (CodePeek/FileRef/@OpenFile/ref) could not be resolved; check sources and fix the paths or line ranges"
+        const val TRACES_INVALID = "one or more TraceQuote citations failed verification against local transcripts; check traces and fix the session/event/quote"
 
         fun unchecked(note: String) = CanvasCheck(false, null, emptyList(), emptyList(), emptyList(), note)
 
@@ -130,10 +132,19 @@ private fun sourceJson(s: ResolvedSource) = JsonObject().apply {
     if (s.error != null) addProperty("error", s.error)
 }
 
+private fun traceJson(t: ResolvedTrace) = JsonObject().apply {
+    addProperty("key", t.anchor.key)
+    addProperty("session", t.anchor.session)
+    addProperty("event", t.anchor.event)
+    addProperty("ok", t.ok)
+    if (t.turnIndex != null) addProperty("turn", t.turnIndex)
+    if (t.error != null) addProperty("error", t.error)
+}
+
 /**
  * What `my_air_canvas_show` returns: the folder (id and path), the new [frame]'s id and revision, and [check]; for
- * `my_air_canvas_patch` also the statements the [merge] set and removed; the [snapshot] when one was asked for; and
- * [sources] (verified code anchors with their first/last lines or error) when the document has any.
+ * `my_air_canvas_patch` also the statements the [merge] set and removed; the [snapshot] when one was asked for;
+ * [sources] (verified code anchors) and [traces] (verified `TraceQuote` citations) when the document has any.
  */
 fun canvasShowJson(
     folderId: String,
@@ -143,9 +154,15 @@ fun canvasShowJson(
     merge: OpenUiMerge? = null,
     snapshot: CanvasSnapshot? = null,
     sources: List<ResolvedSource> = emptyList(),
+    traces: List<ResolvedTrace> = emptyList(),
 ): String {
     val badSources = sources.any { !it.ok }
-    val note = listOfNotNull(check.note, if (badSources) CanvasCheck.SOURCES_INVALID else null).joinToString("; ").ifEmpty { null }
+    val badTraces = traces.any { !it.ok }
+    val note = listOfNotNull(
+        check.note,
+        if (badSources) CanvasCheck.SOURCES_INVALID else null,
+        if (badTraces) CanvasCheck.TRACES_INVALID else null,
+    ).joinToString("; ").ifEmpty { null }
     return gson.toJson(
         JsonObject().apply {
             addProperty("folder", folderId)
@@ -165,6 +182,9 @@ fun canvasShowJson(
             add("boards", JsonArray().also { a -> check.boards.forEach { a.add(boardJson(it)) } })
             if (sources.isNotEmpty()) {
                 add("sources", JsonArray().also { a -> sources.forEach { a.add(sourceJson(it)) } })
+            }
+            if (traces.isNotEmpty()) {
+                add("traces", JsonArray().also { a -> traces.forEach { a.add(traceJson(it)) } })
             }
             addProperty("note", note)
             if (snapshot != null) {

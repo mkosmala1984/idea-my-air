@@ -30,6 +30,9 @@ sealed interface CanvasCommand {
     /** Copy [text] to the clipboard (`@CopyToClipboard`). */
     data class Copy(val text: String) : CanvasCommand
 
+    /** Open the Claude Code session [session] in My Air (`@OpenSession`, `TraceQuote`). */
+    data class OpenSession(val session: String) : CanvasCommand
+
     /** An action of type [type] the plugin does not run: unknown, or with arguments it refuses (an `open_url` that is not http). */
     data class Unknown(val type: String) : CanvasCommand
 }
@@ -47,6 +50,7 @@ fun commandOf(action: CanvasMessage.Action, folder: String, author: String?): Ca
     "open_url" -> action.params.string("url")?.takeIf(::isWebUrl)?.let(CanvasCommand::Browse) ?: CanvasCommand.Unknown(action.type)
     "OpenFile" -> openFileCommand(action.params) ?: CanvasCommand.Unknown(action.type)
     "CopyToClipboard" -> action.params.string("text")?.let(CanvasCommand::Copy) ?: CanvasCommand.Unknown(action.type)
+    "OpenSession" -> action.params.string("session")?.trim()?.takeIf { it.isNotEmpty() }?.let(CanvasCommand::OpenSession) ?: CanvasCommand.Unknown(action.type)
     else -> CanvasCommand.Unknown(action.type)
 }
 

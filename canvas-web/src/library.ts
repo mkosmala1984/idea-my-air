@@ -9,6 +9,7 @@ import { formatSourceRef, openFileParams, SourceSideSchema } from "./code/anchor
 import { CodePeek } from "./code/component";
 import { CallStackDiff, DatabaseLens, FlowTour, SequenceDiagram } from "./diagrams/components";
 import { Diff } from "./diff/component";
+import { TraceQuote } from "./trace/component";
 
 /** `@OpenFile(path, line?, endLine?, side?, symbol?)`: the plugin opens the file in the IDE's editor (`CanvasCommand.OpenFile`). */
 export const OpenFile = defineAction({
@@ -32,6 +33,13 @@ export const CopyToClipboard = defineAction({
   name: "CopyToClipboard",
   description: "Copies the given text to the user's clipboard, e.g. a command, a path or a snippet the user may want to paste.",
   params: z.object({ text: z.string() }),
+});
+
+/** `@OpenSession(session)`: the plugin opens or focuses the Claude Code session tab in My Air (`CanvasCommand.OpenSession`). */
+export const OpenSession = defineAction({
+  name: "OpenSession",
+  description: "Opens or focuses a Claude Code session in My Air by its session id (full or unique prefix).",
+  params: z.object({ session: z.string() }),
 });
 
 const FileRefProps = z.object({
@@ -83,6 +91,7 @@ export const canvasLibrary = openuiLibrary.extend({
     add: [
       { component: FileRef, slots: ["Card.children"] },
       { component: CodePeek, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
+      { component: TraceQuote, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
       { component: Diff, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
       { component: SequenceDiagram, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
       { component: CallStackDiff, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
@@ -95,7 +104,7 @@ export const canvasLibrary = openuiLibrary.extend({
       Edge,
     ],
   },
-  actions: { add: [OpenFile, CopyToClipboard] },
+  actions: { add: [OpenFile, CopyToClipboard, OpenSession] },
 });
 
 /** The OpenUI system prompt of canvasLibrary, shipped as `src/main/resources/canvas/system-prompt.txt`. */

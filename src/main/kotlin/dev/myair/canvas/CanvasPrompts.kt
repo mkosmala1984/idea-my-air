@@ -55,6 +55,9 @@ fun canvasRules(): String = """
       CodePeek(path, startLine?, endLine?, side?, title?, symbol?) renders a live syntax-highlighted excerpt from the repository with
       line-comment buttons and stale-change detection; Board elements (Shape, Note, Frame, Edge) accept an optional ref: {path, line?, endLine?, side?, symbol?}
       so clicking links straight to code. Check sources in the answer of show/patch (firstLine, lastLine, ok, error) to verify line ranges.
+    - TraceQuote(session, event, quote, label?) cites a verbatim quote from a local Claude Code session transcript (read event indices with
+      my_air_trace_read, find sessions for code lines with my_air_trace_blame); quotes are verified on write and open an interactive Trace Peek
+      drawer with a button to open the session (@OpenSession).
     - For specialized code-linked diagrams (SequenceDiagram, CallStackDiff, DatabaseLens, FlowTour), call
       my_air_canvas_language(components: "SequenceDiagram, CallStackDiff, DatabaseLens, FlowTour") on demand to read their exact props;
       they are omitted from the default manager prompt to keep it compact. Board also supports layout: "elk" (direction: "right"|"down")

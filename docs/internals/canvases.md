@@ -109,9 +109,12 @@ A click on a frame goes through `commandOf` with the frame's author:
 - `@OpenUrl` opens the browser (`BrowserUtil`), http and https only.
 - `@OpenFile(path, line?, endLine?, side?, symbol?)`, `FileRef`, `CodePeek` and board element `ref` links open a file under the folder's start directory or the manager's cwd (`canvasFileTarget`, delegating to `resolveCanvasPath`: a relative path resolves against the first, `..` is resolved lexically, links are not followed, and an absolute path must lie under one of them). `side: "diff"` opens the branch diff against base (`showBaseDiff`, falling back to the file when unchanged); `side: "base"` opens the merge-base revision read-only (`LightVirtualFile`); `side: "head"` (default) resolves an optional IntelliJ PSI `symbol` (`PsiNamedElement`) off the EDT and highlights `line..endLine` when a range is given. A path outside, a missing file or no directory at all gives a balloon.
 - `@CopyToClipboard(text)` copies the text.
+- `@OpenSession(session)` (and `TraceQuote`'s drawer) opens or focuses the named Claude Code session via `ClaudeSessionOpener.open`.
 - Any other action gives a balloon naming it.
 
-## CodePeek, Selection Toolbar, Scroll Latching and Contents Rail
+## CodePeek, TraceQuote, Selection Toolbar, Scroll Latching and Contents Rail
+
+- `canvas-web/src/trace/` adds `TraceQuote(session, event, quote, label?)` (joining `Card`, `TabItem` and `AccordionItem` content): `my_air_canvas_show` / `patch` verify every citation against local `~/.claude` JSONL transcripts (`canvas/CanvasTraces.kt`, `claude/TraceParser.kt`) and return `traces` in the MCP answer; `CanvasPanel` pushes turn previews in `CanvasFrame.traces`, and clicking a quote toggles a Trace Peek drawer highlighting the quote with an **Open Session** button. Local commit-to-session archaeology (`my_air_trace_blame`, `my_air_trace_read`, `my_air_trace_link`) uses local transcripts and unpushed `refs/notes/my-air-sessions` without writing commit trailers.
 
 - `canvas-web/src/code/` adds `CodePeek(path, startLine?, endLine?, side?, title?, symbol?)` (joining `Card`, `TabItem` and `AccordionItem` content): renders a live offline syntax-highlighted excerpt (`highlight.ts`) pushed in `CanvasFrame.snippets` by `CanvasPanel` (read off the EDT, comparing against `Frame.sourceHashes` to display a "Changed since frame" stale badge). Includes clickable line numbers (`OpenFile`), per-line comment boxes (`@ToAssistant`), Copy (`@CopyToClipboard`) and collapse toggle.
 - Board elements (`Shape`, `Note`, `Frame`, `Edge`) accept an optional `ref: {path, line?, endLine?, side?, symbol?}`, rendering a clickable `↗` code-link badge (also in read-only mode) that emits `OpenFile`.

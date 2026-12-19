@@ -15,6 +15,7 @@ import { CodeSnippetsContext } from "./code/CodePeek";
 import { ContentsRail } from "./nav/ContentsRail";
 import { useCanvasEmbedScroll } from "./scroll/embedScroll";
 import { SelectionToolbar } from "./selection/SelectionToolbar";
+import { TraceSnippetsContext } from "./trace/TraceQuote";
 
 const started = performance.now();
 const elapsed = () => Math.round(performance.now() - started);
@@ -97,6 +98,7 @@ function Canvas() {
     <DarkContext.Provider value={frame.dark}>
     <ReadOnlyContext.Provider value={frame.readOnly ?? false}>
     <CodeSnippetsContext.Provider value={frame.snippets ?? {}}>
+    <TraceSnippetsContext.Provider value={frame.traces ?? {}}>
     <BoardMoveContext.Provider value={(move) => bridge.post({ type: "move", frame: frame.frame, ...move })}>
     <BoardEditContext.Provider value={(board, edit) => bridge.post({ type: "edit", frame: frame.frame, board, ...edit })}>
     <ThemeProvider mode={frame.dark ? "dark" : "light"}>
@@ -126,6 +128,7 @@ function Canvas() {
     </ThemeProvider>
     </BoardEditContext.Provider>
     </BoardMoveContext.Provider>
+    </TraceSnippetsContext.Provider>
     </CodeSnippetsContext.Provider>
     </ReadOnlyContext.Provider>
     </DarkContext.Provider>

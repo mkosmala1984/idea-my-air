@@ -43,12 +43,18 @@ import dev.myair.actions.showBaseDiff
 import dev.myair.canvas.CanvasService
 import dev.myair.canvas.SourceAnchor
 import dev.myair.canvas.SourceSide
+import dev.myair.canvas.TraceSessionLookup
 import dev.myair.canvas.editInFrame
 import dev.myair.canvas.extractCanvasSources
+import dev.myair.canvas.extractCanvasTraces
 import dev.myair.canvas.moveInFrame
 import dev.myair.canvas.resolveCanvasSources
+import dev.myair.canvas.resolveCanvasTraces
 import dev.myair.canvas.setState
 import dev.myair.canvas.snippetsOf
+import dev.myair.canvas.traceSnippetsOf
+import dev.myair.editor.ClaudeSessionOpener
+import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.Canvas
 import dev.myair.store.Frame
 import java.awt.BorderLayout
@@ -181,18 +187,28 @@ class CanvasPanel(
                 scriptErrors.clear()
                 val gen = pushGeneration.incrementAndGet()
                 val hasPeeks = extractCanvasSources(text).any { it.kind == SourceAnchor.Kind.PEEK }
-                if (!hasPeeks) {
+                val hasTraces = extractCanvasTraces(text).isNotEmpty()
+                if (!hasPeeks && !hasTraces) {
                     browser.show(CanvasFrame(id, text, key.dark, frame?.state, readOnly))
                 } else {
                     val currentRoots = roots()
                     val expectedHashes = frame?.sourceHashes.orEmpty()
                     val frameState = frame?.state
+                    val sessionMap = if (hasTraces) {
+                        ClaudeSessionsService.getInstance().listed.associate { it.id to TraceSessionLookup(it.id, it.title, it.transcript) }
+                    } else emptyMap()
                     ApplicationManager.getApplication().executeOnPooledThread {
-                        val resolved = resolveCanvasSources(text, currentRoots, expectedHashes, ::readGitBaseFile)
-                        val snippets = snippetsOf(resolved).takeIf { it.isNotEmpty() }
+                        val snippets = if (hasPeeks) {
+                            snippetsOf(resolveCanvasSources(text, currentRoots, expectedHashes, ::readGitBaseFile)).takeIf { it.isNotEmpty() }
+                        } else null
+                        val traces = if (hasTraces) {
+                            traceSnippetsOf(resolveCanvasTraces(text) { sid ->
+                                sessionMap[sid] ?: sessionMap.values.singleOrNull { it.id.startsWith(sid) }
+                            }).takeIf { it.isNotEmpty() }
+                        } else null
                         ApplicationManager.getApplication().invokeLater({
                             if (pushGeneration.get() == gen) {
-                                browser.show(CanvasFrame(id, text, key.dark, frameState, readOnly, snippets))
+                                browser.show(CanvasFrame(id, text, key.dark, frameState, readOnly, snippets, traces))
                             }
                         }, project.disposed)
                     }
@@ -279,8 +295,16 @@ class CanvasPanel(
             is CanvasCommand.Browse -> BrowserUtil.browse(command.url)
             is CanvasCommand.OpenFile -> openFile(command)
             is CanvasCommand.Copy -> CopyPasteManager.getInstance().setContents(StringSelection(command.text))
+            is CanvasCommand.OpenSession -> openSession(command.session)
             is CanvasCommand.Unknown -> notify("The canvas asked for the action '${command.type}', which My Air does not run.")
         }
+    }
+
+    private fun openSession(sessionId: String) {
+        val listed = ClaudeSessionsService.getInstance().listed
+        val session = listed.firstOrNull { it.id == sessionId } ?: listed.singleOrNull { it.id.startsWith(sessionId) }
+        if (session == null) notify("Session '$sessionId' was not found in My Air.")
+        else ClaudeSessionOpener.open(project, session)
     }
 
     private fun openFile(command: CanvasCommand.OpenFile) {

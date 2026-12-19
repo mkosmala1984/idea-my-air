@@ -27,7 +27,24 @@ export type WireSnippet = {
   error: string | null;
 };
 
-/** `window.myAir.show`: frame [frame]'s OpenUI Lang text, its saved form state, in the IDE's theme, read-only when the plugin says so, and resolved `CodePeek` snippets. */
+/** A resolved `TraceQuote` turn preview pushed by the plugin alongside a frame; keyed by `<session>#<event>`. */
+export type WireTraceSnippet = {
+  key: string;
+  session: string;
+  event: number;
+  quote: string;
+  sessionTitle: string | null;
+  turnIndex: number | null;
+  userPrompt: string | null;
+  workSummary: string | null;
+  workSteps: string[];
+  replyText: string | null;
+  citedText: string | null;
+  citedKind: string | null;
+  error: string | null;
+};
+
+/** `window.myAir.show`: frame [frame]'s OpenUI Lang text, its saved form state, in the IDE's theme, read-only when the plugin says so, resolved `CodePeek` snippets and `TraceQuote` previews. */
 export type ShowCall = {
   frame: string;
   openui: string;
@@ -35,6 +52,7 @@ export type ShowCall = {
   dark: boolean;
   readOnly?: boolean;
   snippets?: Record<string, WireSnippet> | null;
+  traces?: Record<string, WireTraceSnippet> | null;
 };
 
 /** `window.myAir.validate`: check [openui] against the canvas library; the answer is `validated` with the same [id]. */
