@@ -278,13 +278,30 @@ fun extractCanvasSources(openui: String): List<SourceAnchor> {
     fun strOf(expr: Expr?): String? = (deref(expr) as? Expr.Str)?.value?.takeIf { it.isNotBlank() }
     fun intOf(expr: Expr?): Int? = (deref(expr) as? Expr.Num)?.value?.takeIf { it >= 1 && it == kotlin.math.floor(it) && it <= Int.MAX_VALUE }?.toInt()
 
-    fun anchorFromObj(obj: Expr.Obj): SourceAnchor? {
+    fun anchorFromObj(obj: Expr.Obj, kind: SourceAnchor.Kind = SourceAnchor.Kind.REF): SourceAnchor? {
         val path = strOf(obj.fields["path"]) ?: return null
         val side = SourceSide.parse(strOf(obj.fields["side"])) ?: return null
         val start = intOf(obj.fields["line"] ?: obj.fields["startLine"])
         val end = intOf(obj.fields["endLine"])
         val symbol = strOf(obj.fields["symbol"])
-        return SourceAnchor(path, start, end, side, symbol, SourceAnchor.Kind.REF)
+        return SourceAnchor(path, start, end, side, symbol, kind)
+    }
+
+    /** Recursively collects `ref` / `callSite` source objects nested inside a diagram component's structured props. */
+    fun collectNestedRefs(expr: Expr?, peekRef: Boolean) {
+        when (val d = deref(expr)) {
+            is Expr.Arr -> d.items.forEach { collectNestedRefs(it, peekRef) }
+            is Expr.Obj -> {
+                val refObj = deref(d.fields["ref"]) as? Expr.Obj
+                if (refObj != null) record(anchorFromObj(refObj, if (peekRef) SourceAnchor.Kind.PEEK else SourceAnchor.Kind.REF))
+                val callSiteObj = deref(d.fields["callSite"]) as? Expr.Obj
+                if (callSiteObj != null) record(anchorFromObj(callSiteObj, SourceAnchor.Kind.REF))
+                for ((k, v) in d.fields) {
+                    if (k != "ref" && k != "callSite") collectNestedRefs(v, peekRef)
+                }
+            }
+            else -> {}
+        }
     }
 
     fun walk(expr: Expr) {
@@ -342,8 +359,8 @@ fun extractCanvasSources(openui: String): List<SourceAnchor> {
                             )
                         }
                     }
-                    // Board elements: Shape(kind, label, box, children?, layout?, gap?, columns?, ref?)
-                    // Note(text, box, color?, ref?), Frame(title, box, content, ref?), Edge(from, to, label?, route?, arrow?, ref?)
+                    // Board elements: Shape(kind, label, box?, children?, layout?, gap?, columns?, ref?)
+                    // Note(text, box?, color?, ref?), Frame(title, box?, content, ref?), Edge(from, to, label?, route?, arrow?, ref?)
                     "Shape", "Note", "Frame", "Edge" -> {
                         val refIndex = when (expr.name) {
                             "Shape" -> 7
@@ -353,6 +370,21 @@ fun extractCanvasSources(openui: String): List<SourceAnchor> {
                         }
                         val refExpr = deref(expr.args.getOrNull(refIndex))
                         if (refExpr is Expr.Obj) record(anchorFromObj(refExpr))
+                    }
+                    // SequenceDiagram(actors, steps, title?): step.ref loads live CodePeek snippets in GuidedTourPanel.
+                    "SequenceDiagram" -> collectNestedRefs(expr.args.getOrNull(1), peekRef = true)
+                    // CallStackDiff(frames, title?): frame.ref and frame.callSite verified in sources.
+                    "CallStackDiff" -> collectNestedRefs(expr.args.getOrNull(0), peekRef = false)
+                    // DatabaseLens(stores, actors?, cases?, title?): collection.ref and operation.ref verified in sources.
+                    "DatabaseLens" -> {
+                        collectNestedRefs(expr.args.getOrNull(0), peekRef = false)
+                        collectNestedRefs(expr.args.getOrNull(2), peekRef = false)
+                    }
+                    // FlowTour(nodes, edges, steps, ...): step.ref loads live CodePeek; node.ref and edge.ref verified in sources.
+                    "FlowTour" -> {
+                        collectNestedRefs(expr.args.getOrNull(0), peekRef = false)
+                        collectNestedRefs(expr.args.getOrNull(1), peekRef = false)
+                        collectNestedRefs(expr.args.getOrNull(2), peekRef = true)
                     }
                 }
                 expr.args.forEach(::walk)

@@ -55,6 +55,10 @@ fun canvasRules(): String = """
       CodePeek(path, startLine?, endLine?, side?, title?, symbol?) renders a live syntax-highlighted excerpt from the repository with
       line-comment buttons and stale-change detection; Board elements (Shape, Note, Frame, Edge) accept an optional ref: {path, line?, endLine?, side?, symbol?}
       so clicking links straight to code. Check sources in the answer of show/patch (firstLine, lastLine, ok, error) to verify line ranges.
+    - For specialized code-linked diagrams (SequenceDiagram, CallStackDiff, DatabaseLens, FlowTour), call
+      my_air_canvas_language(components: "SequenceDiagram, CallStackDiff, DatabaseLens, FlowTour") on demand to read their exact props;
+      they are omitted from the default manager prompt to keep it compact. Board also supports layout: "elk" (direction: "right"|"down")
+      and C4 Shape kinds (person, system, container, database, queue, external).
 """.trimIndent()
 
 /** The first message of a canvas's manager, sent once, when its session starts with no transcript. */
@@ -74,9 +78,22 @@ fun canvasHandoverMessage(folderId: String, name: String, canvas: Canvas): Strin
 
 /**
  * The canvas manager's system prompt (`--append-system-prompt-file`, so it may span lines): the canvas it manages, named
- * by id, which a rename keeps, how clicks from the canvas arrive, then [canvasRules] and the OpenUI reference.
+ * by id, which a rename keeps, how clicks from the canvas arrive, then [canvasRules] and [openUiDefaultReference]
+ * (omitting the on-demand `### Diagrams` group body so the base prompt stays compact).
  */
-fun canvasManagerPrompt(folderId: String, canvas: Canvas): String = withReference(managerBrief(folderId, canvas), openUiPrompt)
+fun canvasManagerPrompt(folderId: String, canvas: Canvas): String = withReference(managerBrief(folderId, canvas), openUiDefaultReference())
+
+/**
+ * The default OpenUI reference embedded in a canvas manager's prompt: full [openUiPrompt] minus the on-demand
+ * `### Diagrams` group body, replaced by a short note pointing to `my_air_canvas_language(components)`.
+ */
+fun openUiDefaultReference(): String {
+    val diagrams = openUiBlocks.firstOrNull { heading(it) == "### Diagrams" } ?: return openUiPrompt
+    val names = componentsOf(diagrams)
+    val stub = "### Diagrams (on demand)\nNot expanded here to keep the prompt compact: ${names.joinToString()}. " +
+        "Call my_air_canvas_language(components: \"${names.joinToString()}\") to read their props.\n\n"
+    return openUiBlocks.joinToString("") { if (it === diagrams) stub else it }
+}
 
 /** [canvasManagerPrompt] without the OpenUI reference. */
 private fun managerBrief(folderId: String, canvas: Canvas): String = """

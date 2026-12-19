@@ -2,11 +2,12 @@
 // The bundle renders with it and scripts/prompt.ts writes its system prompt, so the two cannot drift apart.
 import { createElement } from "react";
 import { z } from "zod/v4";
-import { defineAction, defineComponent, useTriggerAction } from "@openuidev/react-lang";
+import { defineAction, defineComponent, generatePrompt, useTriggerAction } from "@openuidev/react-lang";
 import { openuiLibrary, openuiPromptOptions } from "@openuidev/react-ui/genui-lib";
 import { Board, Edge, Frame, Note, Shape } from "./board/components";
 import { formatSourceRef, openFileParams, SourceSideSchema } from "./code/anchor";
 import { CodePeek } from "./code/component";
+import { CallStackDiff, DatabaseLens, FlowTour, SequenceDiagram } from "./diagrams/components";
 import { Diff } from "./diff/component";
 
 /** `@OpenFile(path, line?, endLine?, side?, symbol?)`: the plugin opens the file in the IDE's editor (`CanvasCommand.OpenFile`). */
@@ -77,12 +78,16 @@ export const FileRef = defineComponent({
 
 /** The library the canvas renders with; created at module scope, as parsers memoize by library identity. */
 export const canvasLibrary = openuiLibrary.extend({
-  // Stack's children take any component; Card's children are a union, which FileRef, CodePeek and Diff join.
+  // Stack's children take any component; Card's children are a union, which FileRef, CodePeek, Diff and the diagram components join.
   components: {
     add: [
       { component: FileRef, slots: ["Card.children"] },
       { component: CodePeek, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
       { component: Diff, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
+      { component: SequenceDiagram, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
+      { component: CallStackDiff, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
+      { component: DatabaseLens, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
+      { component: FlowTour, slots: ["Card.children", "TabItem.content", "AccordionItem.content"] },
       Board,
       Shape,
       Note,
@@ -95,5 +100,16 @@ export const canvasLibrary = openuiLibrary.extend({
 
 /** The OpenUI system prompt of canvasLibrary, shipped as `src/main/resources/canvas/system-prompt.txt`. */
 export function systemPrompt(): string {
-  return canvasLibrary.prompt(openuiPromptOptions);
+  const spec = canvasLibrary.toSpec();
+  return generatePrompt({
+    ...spec,
+    ...openuiPromptOptions,
+    componentGroups: [
+      ...(spec.componentGroups ?? []),
+      {
+        name: "Diagrams",
+        components: ["SequenceDiagram", "CallStackDiff", "DatabaseLens", "FlowTour"],
+      },
+    ],
+  });
 }

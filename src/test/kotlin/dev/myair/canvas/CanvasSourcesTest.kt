@@ -138,4 +138,29 @@ class CanvasSourcesTest {
         assertEquals(listOf("old 1", "old 2"), snippets.getValue("base:src/Base.kt:1-2").lines)
         assertEquals(2, sourceHashesOf(resolved).size)
     }
+
+    @Test
+    fun `extractCanvasSources extracts refs and callSites from Phase 2 diagram components`() {
+        val doc = """
+            root = Stack([seq, tree, db, ft])
+            seq = SequenceDiagram([{id: "a", label: "A"}], [{from: "a", to: "a", label: "go", ref: {path: "src/Seq.kt", line: 5, endLine: 9}}])
+            tree = CallStackDiff([{id: "f", name: "run", ref: {path: "src/Run.kt", line: 1}, callSite: {path: "src/Call.kt", line: 12}}])
+            db = DatabaseLens([{id: "s", name: "DB", collections: [{id: "t", name: "t", fields: [], ref: {path: "db/t.sql", line: 2}}]}], null, [{id: "c", name: "C", operations: [{actor: "a", target: "t", op: "read", ref: {path: "src/Dao.kt", line: 4}}]}])
+            ft = FlowTour([{id: "n", label: "N", ref: {path: "src/Node.kt", line: 3}}], [{from: "n", to: "n", ref: {path: "src/Edge.kt", line: 6}}], [{caption: "Step", ref: {path: "src/Step.kt", line: 7, endLine: 11}}])
+        """.trimIndent()
+        val extracted = extractCanvasSources(doc)
+        assertEquals(
+            listOf(
+                SourceAnchor("src/Seq.kt", 5, 9, SourceSide.HEAD, null, SourceAnchor.Kind.PEEK),
+                SourceAnchor("src/Run.kt", 1, null, SourceSide.HEAD, null, SourceAnchor.Kind.REF),
+                SourceAnchor("src/Call.kt", 12, null, SourceSide.HEAD, null, SourceAnchor.Kind.REF),
+                SourceAnchor("db/t.sql", 2, null, SourceSide.HEAD, null, SourceAnchor.Kind.REF),
+                SourceAnchor("src/Dao.kt", 4, null, SourceSide.HEAD, null, SourceAnchor.Kind.REF),
+                SourceAnchor("src/Node.kt", 3, null, SourceSide.HEAD, null, SourceAnchor.Kind.REF),
+                SourceAnchor("src/Edge.kt", 6, null, SourceSide.HEAD, null, SourceAnchor.Kind.REF),
+                SourceAnchor("src/Step.kt", 7, 11, SourceSide.HEAD, null, SourceAnchor.Kind.PEEK),
+            ),
+            extracted,
+        )
+    }
 }

@@ -15,15 +15,19 @@ class CanvasPromptsTest {
     private val prompt = canvasManagerPrompt("f1", Canvas(null, 1, emptyList()))
 
     @Test
-    fun `the manager prompt names every canvas tool and the folder, and holds the OpenUI prompt`() {
+    fun `the manager prompt names every canvas tool and the folder, and holds the compact default OpenUI prompt`() {
         assertEquals(setOf("my_air_canvas_show", "my_air_canvas_patch", "my_air_canvas_get", "my_air_canvas_apply", "my_air_canvas_language"), tools)
         tools.forEach { assertContains(prompt, it) }
         assertContains(prompt, "folder 'f1'")
         assertContains(prompt, "[canvas <folder> · <frame>]")
         assertTrue(openUiPrompt.length > 30_000)
-        assertTrue(prompt.endsWith(openUiPrompt))
+        val defaultRef = openUiDefaultReference()
+        assertTrue(prompt.endsWith(defaultRef))
+        assertTrue(defaultRef.length < openUiPrompt.length)
+        assertContains(defaultRef, "SequenceDiagram")
+        assertFalse("\nSequenceDiagram(" in defaultRef)
         // trimMargin took every margin off My Air's part.
-        assertFalse(prompt.removeSuffix(openUiPrompt).lines().any { it.startsWith("|") })
+        assertFalse(prompt.removeSuffix(defaultRef).lines().any { it.startsWith("|") })
     }
 
     @Test
@@ -63,9 +67,19 @@ class CanvasPromptsTest {
     }
 
     @Test
+    fun `the language for named diagram components loads their full signatures on demand`() {
+        val language = canvasLanguage(setOf("SequenceDiagram", "FlowTour"))
+        assertContains(language, "\nSequenceDiagram(")
+        assertContains(language, "\nCallStackDiff(")
+        assertContains(language, "\nDatabaseLens(")
+        assertContains(language, "\nFlowTour(")
+        assertFalse("## Examples" in language)
+    }
+
+    @Test
     fun `a session handed a canvas gets the manager's brief without the OpenUI reference`() {
         val message = canvasHandoverMessage("f1", "Canvas: x", Canvas(null, 1, emptyList()))
-        assertEquals(prompt.removeSuffix(openUiPrompt).removeSuffix("\n\n# OpenUI Lang reference\n\n"), message.substringAfter("\n\n").substringBeforeLast("\n\n"))
+        assertEquals(prompt.removeSuffix(openUiDefaultReference()).removeSuffix("\n\n# OpenUI Lang reference\n\n"), message.substringAfter("\n\n").substringBeforeLast("\n\n"))
         listOf("\"Canvas: x\"", "folder 'f1'", "[canvas <folder> · <frame>]", "Say each thing once", "my_air_canvas_language").forEach { assertContains(message, it) }
         assertFalse(openUiPrompt.lines().first() in message)
     }

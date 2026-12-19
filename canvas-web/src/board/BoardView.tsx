@@ -26,11 +26,12 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { useTriggerAction, type ElementNode } from "@openuidev/react-lang";
-import { DEFAULT_UNIT, facingSides, midpoint, movedBox, report, resizedBox, routeEdge, solve, type BoardReport, type ElementSpec, type Route } from "./layout";
+import { DEFAULT_UNIT, facingSides, midpoint, movedBox, report, resizedBox, routeEdge, solve, type BoardLayout, type BoardReport, type ElementSpec, type Route } from "./layout";
 import { boardSpec } from "./spec";
 import type { BoardEditOp } from "../protocol";
 import { selectionContext, selectionMessage } from "./selection";
 import { formatSourceRef, openFileParams, type SourceRef } from "../code/anchor";
+import { runElkLayout, type LayoutDirection } from "../diagrams/elkLayout";
 
 /** Whether the page shows the dark theme; main.tsx provides it from the plugin's frame. */
 export const DarkContext = createContext(false);
@@ -265,6 +266,15 @@ const FrameNode = memo(({ data, selected }: NodeProps<Node<ElementData>>) => {
   );
 });
 
+const C4_BADGES: Record<string, string> = {
+  person: "PERSON",
+  system: "SYSTEM",
+  container: "CONTAINER",
+  database: "DATABASE",
+  queue: "QUEUE",
+  external: "EXTERNAL",
+};
+
 function shapePath(kind: string, w: number, h: number): ReactNode {
   const s = { className: "myair-board-shape-outline" };
   switch (kind) {
@@ -272,7 +282,8 @@ function shapePath(kind: string, w: number, h: number): ReactNode {
       return <ellipse {...s} cx={w / 2} cy={h / 2} rx={w / 2 - 1} ry={h / 2 - 1} />;
     case "diamond":
       return <polygon {...s} points={`${w / 2},1 ${w - 1},${h / 2} ${w / 2},${h - 1} 1,${h / 2}`} />;
-    case "cylinder": {
+    case "cylinder":
+    case "database": {
       const ry = Math.min(12, h / 6);
       return (
         <>
@@ -281,6 +292,19 @@ function shapePath(kind: string, w: number, h: number): ReactNode {
         </>
       );
     }
+    case "queue": {
+      const rx = Math.min(12, w / 6);
+      return (
+        <>
+          <path {...s} d={`M${rx},1 L${w - rx},1 A${rx},${h / 2 - 1} 0 0 1 ${w - rx},${h - 1} L${rx},${h - 1} A${rx},${h / 2 - 1} 0 0 1 ${rx},1 Z`} />
+          <ellipse {...s} cx={w - rx} cy={h / 2} rx={rx - 1} ry={h / 2 - 1} />
+        </>
+      );
+    }
+    case "person":
+      return <rect {...s} x={1} y={1} width={w - 2} height={h - 2} rx={Math.min(18, h / 3)} />;
+    case "external":
+      return <rect {...s} x={1} y={1} width={w - 2} height={h - 2} rx={6} strokeDasharray="5 3" />;
     default:
       return <rect {...s} x={1} y={1} width={w - 2} height={h - 2} rx={kind === "rect" ? 2 : 10} strokeDasharray={kind === "group" ? "6 4" : undefined} />;
   }
@@ -290,6 +314,7 @@ const ShapeNode = memo(({ data, width, height, selected }: NodeProps<Node<Elemen
   const kind = String(data.node.props.kind ?? "rect");
   const container = data.spec.children.length > 0;
   const source = refOf(data.node.props.ref);
+  const badge = C4_BADGES[kind];
   const w = width ?? 0;
   const h = height ?? 0;
   return (
@@ -298,6 +323,7 @@ const ShapeNode = memo(({ data, width, height, selected }: NodeProps<Node<Elemen
       <div className={`myair-board-shape myair-board-shape-${kind}${container ? " myair-board-container" : ""}`}>
         <Handles />
         <svg className="myair-board-shape-svg" width={w} height={h}>{shapePath(kind, w, h)}</svg>
+        {badge && !container ? <span className="myair-board-c4-badge">{badge}</span> : null}
         <EditableText text={data.spec.label ?? ""} className="myair-board-shape-label" onSave={(t) => data.onText(data.spec.id, t)} />
         <RefBadge source={source} />
       </div>
@@ -367,6 +393,8 @@ export interface BoardProps {
   items: unknown[];
   unit?: number;
   height?: number;
+  layout?: BoardLayout;
+  direction?: LayoutDirection;
 }
 
 /**
@@ -398,6 +426,8 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
   const edit = useCallback((op: BoardEditOp) => onEditBoard(boardName, op), [onEditBoard, boardName]);
   const onText = useCallback((id: string, text: string) => edit({ op: "text", element: id, text }), [edit]);
   const unit = props.unit ?? DEFAULT_UNIT;
+  const boardLayout: BoardLayout = props.layout ?? "free";
+  const direction: LayoutDirection = props.direction ?? "right";
   const spec = useMemo(() => boardSpec(props.items ?? []), [props.items]);
 
   // Natural heights in pixels, as the nodes measured them; the solver gets whole grid units.
@@ -405,7 +435,35 @@ export function BoardView({ props, renderNode, statementId }: { props: BoardProp
   const measure = useCallback<Measure>((id, px) => setMeasuredPx((m) => (m[id] === px ? m : { ...m, [id]: px })), []);
   const measured = useMemo(() => new Map(Object.entries(measuredPx).map(([id, px]) => [id, Math.ceil(px / unit)])), [measuredPx, unit]);
 
-  const solved = useMemo(() => solve(spec.elements, spec.edges, measured), [spec, measured]);
+  const [elkPositions, setElkPositions] = useState<Map<string, { x: number; y: number }> | undefined>(undefined);
+  const preSolved = useMemo(() => solve(spec.elements, spec.edges, measured, boardLayout, direction), [spec, measured, boardLayout, direction]);
+  useEffect(() => {
+    if (boardLayout !== "elk") {
+      setElkPositions(undefined);
+      return;
+    }
+    let cancelled = false;
+    const topIds = new Set(spec.elements.map((e) => e.id));
+    const nodes = spec.elements.map((el) => {
+      const r = preSolved.local.get(el.id)!;
+      return { id: el.id, w: r.w * unit, h: r.h * unit };
+    });
+    const edges = spec.edges.filter((e) => topIds.has(e.from) && topIds.has(e.to));
+    void runElkLayout(nodes, edges, direction, unit * 2, unit * 3).then((res) => {
+      if (cancelled) return;
+      const next = new Map<string, { x: number; y: number }>();
+      for (const [id, box] of res.nodes) {
+        next.set(id, { x: Math.max(0, Math.round(box.x / unit)), y: Math.max(0, Math.round(box.y / unit)) });
+      }
+      setElkPositions(next);
+    });
+    return () => { cancelled = true; };
+  }, [boardLayout, direction, spec, preSolved, unit]);
+
+  const solved = useMemo(
+    () => (boardLayout === "elk" && elkPositions ? solve(spec.elements, spec.edges, measured, boardLayout, direction, elkPositions) : preSolved),
+    [boardLayout, elkPositions, spec, measured, direction, preSolved],
+  );
   const geometry = useMemo(() => report(statementId ?? "board", spec.elements, spec.edges, solved, unit, spec.problems), [statementId, spec, solved, unit]);
 
   // Positions the user dragged to, in pixels relative to the parent; the spike keeps them on the page only.

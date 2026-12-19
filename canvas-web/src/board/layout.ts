@@ -1,6 +1,8 @@
 // The board's layout solver: element specs in grid units in, rectangles and problems out. Pure, so the agent-facing
 // report can be computed and tested without a page; the board view only converts units to pixels.
 
+import { fallbackLayeredLayout, type LayoutDirection } from "../diagrams/elkLayout";
+
 /** Where an element goes, in grid units: absolute (x, y) or next to a sibling (rightOf, leftOf, below, above). */
 export interface Box {
   x?: number;
@@ -113,7 +115,16 @@ export type Measured = ReadonlyMap<string, number>;
 
 const ANCHORS = ["rightOf", "leftOf", "below", "above"] as const;
 
-export function solve(elements: ElementSpec[], edges: EdgeSpec[], measured: Measured = new Map()): Solved {
+export type BoardLayout = "free" | "elk";
+
+export function solve(
+  elements: ElementSpec[],
+  edges: EdgeSpec[],
+  measured: Measured = new Map(),
+  boardLayout: BoardLayout = "free",
+  direction: LayoutDirection = "right",
+  elkPositions?: ReadonlyMap<string, { x: number; y: number }>,
+): Solved {
   const out: Solved = { absolute: new Map(), local: new Map(), parent: new Map(), estimated: new Set(), problems: [] };
   const problem = (severity: Problem["severity"], code: string, ids: string[], message: string) =>
     out.problems.push({ severity, code, ids, message });
@@ -252,7 +263,9 @@ export function solve(elements: ElementSpec[], edges: EdgeSpec[], measured: Meas
     }
   }
 
-  const top = arrange("", elements, "free", 1);
+  const top = boardLayout === "elk"
+    ? arrangeElk(elements, edges, size, direction, elkPositions, measure)
+    : arrange("", elements, "free", 1);
   const toAbsolute = (list: ElementSpec[], rects: Map<string, Rect>, origin: { x: number; y: number }, offset: { x: number; y: number }) => {
     for (const el of list) {
       const r = rects.get(el.id)!;
@@ -268,6 +281,54 @@ export function solve(elements: ElementSpec[], edges: EdgeSpec[], measured: Meas
 
   checkEdges(edges, out, problem);
   return out;
+}
+
+/** Places top-level elements of an `elk` board using pinned boxes, async ELK coordinates, or the pure layered fallback. */
+function arrangeElk(
+  elements: ElementSpec[],
+  edges: EdgeSpec[],
+  size: Map<string, { w: number; h: number }>,
+  direction: LayoutDirection,
+  elkPositions: ReadonlyMap<string, { x: number; y: number }> | undefined,
+  measure: (el: ElementSpec) => void,
+) {
+  for (const el of elements) measure(el);
+  const topIds = new Set(elements.map((e) => e.id));
+  const fallback = fallbackLayeredLayout(
+    elements.map((el) => ({ id: el.id, w: size.get(el.id)!.w, h: size.get(el.id)!.h })),
+    edges.filter((e) => topIds.has(e.from) && topIds.has(e.to)),
+    direction,
+    2,
+    2,
+  );
+  const rects = new Map<string, Rect>();
+  let w = 0;
+  let h = 0;
+  for (const el of elements) {
+    const s = size.get(el.id)!;
+    const b = el.box;
+    let x: number;
+    let y: number;
+    if (b.pinned && b.x != null && b.y != null) {
+      x = b.x;
+      y = b.y;
+    } else if (elkPositions?.has(el.id)) {
+      const p = elkPositions.get(el.id)!;
+      x = p.x;
+      y = p.y;
+    } else if (b.x != null && b.y != null) {
+      x = b.x;
+      y = b.y;
+    } else {
+      const f = fallback.nodes.get(el.id);
+      x = f ? Math.max(0, Math.round(f.x - 24)) : 0;
+      y = f ? Math.max(0, Math.round(f.y - 24)) : 0;
+    }
+    rects.set(el.id, { x, y, ...s });
+    w = Math.max(w, x + s.w);
+    h = Math.max(h, y + s.h);
+  }
+  return { rects, w, h };
 }
 
 function ancestors(id: string, parent: Map<string, string | null>): Set<string> {
@@ -420,7 +481,9 @@ export function report(board: string, elements: ElementSpec[], edges: EdgeSpec[]
 }
 
 /** The reports of every Board in a parsed document, from the parse alone: nothing is measured, see `estimated`. */
-export function boardReports(boards: { board: string; spec: { elements: ElementSpec[]; edges: EdgeSpec[]; problems: Problem[] }; unit?: number }[]): BoardReport[] {
-  return boards.map(({ board, spec, unit }) =>
-    report(board, spec.elements, spec.edges, solve(spec.elements, spec.edges), unit ?? DEFAULT_UNIT, spec.problems));
+export function boardReports(
+  boards: { board: string; spec: { elements: ElementSpec[]; edges: EdgeSpec[]; problems: Problem[] }; unit?: number; layout?: BoardLayout; direction?: LayoutDirection }[],
+): BoardReport[] {
+  return boards.map(({ board, spec, unit, layout, direction }) =>
+    report(board, spec.elements, spec.edges, solve(spec.elements, spec.edges, new Map(), layout ?? "free", direction ?? "right"), unit ?? DEFAULT_UNIT, spec.problems));
 }

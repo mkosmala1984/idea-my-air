@@ -287,8 +287,8 @@ sealed interface BoardEdit {
     data class Text(val element: String, val text: String) : BoardEdit
 }
 
-/** The Shape kinds a board may add. */
-val SHAPE_KINDS = setOf("rect", "rounded", "ellipse", "diamond", "cylinder", "group")
+/** The Shape kinds a board may add (basic geometric + C4 architecture shapes). */
+val SHAPE_KINDS = setOf("rect", "rounded", "ellipse", "diamond", "cylinder", "group", "person", "system", "container", "database", "queue", "external")
 
 /** [text] as an OpenUI string literal. */
 fun openUiString(text: String): String = buildString {

@@ -26,9 +26,9 @@ const outsideBoard = (name: string) => () =>
 export const Shape = defineComponent({
   name: "Shape",
   props: z.object({
-    kind: z.enum(["rect", "rounded", "ellipse", "diamond", "cylinder", "group"]),
+    kind: z.enum(["rect", "rounded", "ellipse", "diamond", "cylinder", "group", "person", "system", "container", "database", "queue", "external"]),
     label: z.string(),
-    box: BoxSchema,
+    box: BoxSchema.optional(),
     children: z.array(z.any()).optional(),
     layout: z.enum(["free", "row", "column", "grid"]).optional(),
     gap: z.number().int().min(0).optional(),
@@ -36,10 +36,10 @@ export const Shape = defineComponent({
     ref: SourceRefSchema.optional(),
   }),
   description:
-    "A board shape with a label. With children (Shape, Note, Frame, Edge) it is a container: layout 'free' (default) " +
-    "places them by their own boxes relative to its content area, 'row', 'column' and 'grid' place them in order with gap; " +
-    "without w/h it grows to fit them. kind 'group' draws a dashed region. Optional ref: {path, line?, endLine?, side?, symbol?} " +
-    "adds a code link button that opens the file in the IDE.",
+    "A board shape with a label (basic kinds: rect, rounded, ellipse, diamond, cylinder, group; C4 kinds: person, system, container, database, queue, external). " +
+    "With children (Shape, Note, Frame, Edge) it is a container: layout 'free' (default) places them by their own boxes relative to its content area, 'row', 'column' and 'grid' " +
+    "place them in order with gap; without w/h it grows to fit them. kind 'group' draws a dashed region. box may be omitted or {} on a Board with layout 'elk'. " +
+    "Optional ref: {path, line?, endLine?, side?, symbol?} adds a code link button that opens the file in the IDE.",
   component: outsideBoard("Shape"),
 });
 
@@ -47,11 +47,11 @@ export const Note = defineComponent({
   name: "Note",
   props: z.object({
     text: z.string(),
-    box: BoxSchema,
+    box: BoxSchema.optional(),
     color: z.enum(["yellow", "blue", "green", "pink", "gray"]).optional(),
     ref: SourceRefSchema.optional(),
   }),
-  description: "A sticky note on a board. Without h its height fits the text. Optional ref links the note to code in the IDE.",
+  description: "A sticky note on a board. Without h its height fits the text. box may be omitted on an 'elk' Board. Optional ref links the note to code in the IDE.",
   component: outsideBoard("Note"),
 });
 
@@ -59,13 +59,13 @@ export const Frame = defineComponent({
   name: "Frame",
   props: z.object({
     title: z.string(),
-    box: BoxSchema,
+    box: BoxSchema.optional(),
     content: z.array(z.any()),
     ref: SourceRefSchema.optional(),
   }),
   description:
     "A titled frame on a board holding any canvas components (tables, charts, forms, buttons...). Without h its height fits " +
-    "the content. Drag it by its title. Optional ref links the frame to code in the IDE.",
+    "the content. Drag it by its title. box may be omitted on an 'elk' Board. Optional ref links the frame to code in the IDE.",
   component: outsideBoard("Frame"),
 });
 
@@ -91,11 +91,13 @@ export const Board = defineComponent({
     items: z.array(z.union([Shape.ref, Note.ref, Frame.ref, Edge.ref])),
     unit: z.number().int().positive().optional(),
     height: z.number().int().positive().optional(),
+    layout: z.enum(["free", "elk"]).optional(),
+    direction: z.enum(["right", "down"]).optional(),
   }),
   description:
     "A whiteboard: zoomable, pannable, elements draggable. Positions and sizes are whole grid units (unit px each, default 24). " +
-    "Every element's box is {x, y} (absolute, in its container's content area) or one anchor {rightOf | leftOf | below | above: " +
-    "'sibling name', gap?, align?: start|center|end}, plus optional w and h. Anchors name sibling statements only. " +
+    "layout 'free' (default) places top-level items by their box ({x, y} or one sibling anchor {rightOf|leftOf|below|above}); " +
+    "layout 'elk' automatically arranges top-level items with ELK layered layout (direction 'right' default or 'down'), so you can omit box x/y (pinned elements stay put). " +
     "Give every element its own statement: its name is its id for anchors and edges. The board reaches down to the bottom of the canvas view; " +
     "height is its least height in px (default 320). " +
     "When the user drags or resizes an element, its box becomes {x, y, w?, h?, pinned: true} (a resize sets w and h); leave a pinned element where it is unless the user asks. " +
