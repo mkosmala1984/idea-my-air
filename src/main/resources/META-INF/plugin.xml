@@ -53,6 +53,8 @@
     <fileEditorProvider implementation="dev.myair.schedule.ui.ScheduledTasksEditorProvider"/>
     <virtualFileSystem key="myair-worktrees" implementationClass="dev.myair.worktrees.WorktreesFileSystem"/>
     <fileEditorProvider implementation="dev.myair.worktrees.WorktreesEditorProvider"/>
+    <virtualFileSystem key="myair-help" implementationClass="dev.myair.help.HelpFileSystem"/>
+    <fileEditorProvider implementation="dev.myair.help.HelpEditorProvider"/>
     <applicationConfigurable parentId="tools" instance="dev.myair.MyAirConfigurable" id="dev.myair.settings" displayName="My Air"/>
     <editorTabTitleProvider implementation="dev.myair.editor.ClaudeSessionTabTitleProvider"/>
     <editorTabColorProvider implementation="dev.myair.editor.ClaudeSessionTabColorProvider"/>
@@ -126,6 +128,11 @@
     </action>
     <action id="dev.myair.InstallMyAirBuild" class="dev.myair.actions.InstallMyAirBuildAction" text="Install My Air Build and Restart"
             description="Install build/distributions/my-air-*.zip of this project over the running My Air and restart the IDE">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+    <action id="dev.myair.OpenHelp" class="dev.myair.help.OpenHelpAction" text="My Air Help"
+            icon="AllIcons.Actions.Help"
+            description="Open the built-in My Air help guide covering all features, shortcuts, tools, and settings">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
     <action id="dev.myair.CloseAndSettle" class="dev.myair.editor.CloseAndSettleAction" text="Close and Settle"
