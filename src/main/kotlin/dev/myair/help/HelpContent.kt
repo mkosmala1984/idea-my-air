@@ -398,8 +398,8 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li><strong>Ideal state</strong> — Markdown goal description.</li>
               <li><strong>Constraints</strong> — project rules and boundaries.</li>
               <li><strong>Questions</strong> (<code>Q&lt;n&gt;</code>) — open questions answerable directly inline.</li>
-              <li><strong>Decisions</strong> (<code>D&lt;n&gt;</code>) — active and revoked design decisions.</li>
-              <li><strong>Requirements</strong> (<code>R&lt;n&gt;</code>) — requirements with evaluation mode and evidence-derived status.</li>
+              <li><strong>Decisions</strong> (<code>D&lt;n&gt;</code>) — active and revoked design decisions, with clickable links to the originating session.</li>
+              <li><strong>Requirements</strong> (<code>R&lt;n&gt;</code>) — requirements with evaluation mode and evidence-derived status (including clickable <code>trace &lt;session&gt;#&lt;event&gt;</code> links back to session transcripts).</li>
               <li><strong>Milestones &amp; Tasks</strong> (<code>M&lt;n&gt;</code>, <code>T&lt;n&gt;</code>) — status, next step, and linked sessions (sessions attach via <code>plan_task</code> in <code>my_air_set_brief</code>).</li>
               <li><strong>Code review</strong> — blockers mirrored from a linked review folder.</li>
             </ul>
@@ -410,36 +410,82 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         id = "reviews",
         category = HelpCategory.WORKSPACES,
         title = "Review Folders",
-        summary = "Background reviewers (claude --bg), merged findings, Fix with Claude, and plan mirroring.",
-        keywords = listOf("review", "code review", "reviewer", "finding", "blocker", "claude --bg", "fix with claude", "mirror"),
+        summary = "File Lenses, viewed coverage, PSI semantic noise folding, background reviewers, and plan mirroring.",
+        keywords = listOf("review", "code review", "reviewer", "finding", "blocker", "claude --bg", "fix with claude", "mirror", "file lenses", "chapters", "viewed", "uncategorized", "hide noise", "psi", "semantic diff"),
         bodyHtml = """
             <p>A review folder (<code>myair-review://&lt;folderId&gt;</code>, created via <strong>New Review...</strong> in the tree context menu) tracks code review of a branch against its <code>base</code>.</p>
+            <h2>File Lenses &amp; Coverage</h2>
             <ul>
-              <li>Displays summary, chapters, PR link, reviewer runs, findings, and open questions beside the review manager terminal.</li>
+              <li><strong>Chapters as File Lenses</strong> — group changed files into logical reading chapters with optional 1-based line <code>ranges</code> (<code>L10-42</code>) when a long file spans multiple chapters. Any changed file outside all chapters is surfaced under <strong>Uncategorized</strong>.</li>
+              <li><strong>Viewed checkboxes</strong> — tick files as you review them (or update via <code>set_viewed</code>); the <strong>Explanation</strong> header shows live progress (<code>viewed X/Y (Z%) · N uncategorized</code>).</li>
+              <li><strong>Chapter &amp; Signal Diff</strong> — click <strong>Open Chapter Diff</strong> on any chapter to inspect only its files in a Combined Diff tab, or <strong>Open Signal Diff</strong> to open all non-noise changes at once.</li>
+            </ul>
+            <h2>Semantic Noise Folding (Native PSI)</h2>
+            <ul>
+              <li>My Air classifies changed files off the EDT using IntelliJ's native project roots and PSI (<code>TestSourcesFilter</code>, <code>GeneratedSourcesFilter</code>, <code>PsiManager</code>) plus structural heuristics: <code>test</code>, <code>generated</code>, <code>docs</code>, <code>lockfile</code>, <code>imports</code>, <code>formatting</code>, and <code>deleted</code>.</li>
+              <li>Toggle <strong>Hide noise</strong> in the <strong>Explanation</strong> header to fold noise files per chapter with a one-click <strong>Show</strong> override.</li>
+            </ul>
+            <h2>Background Reviewers &amp; Findings</h2>
+            <ul>
               <li>Launching a reviewer starts a background job (<code>claude --bg</code>) in the configured review profile. Run status (<code>running</code>, <code>waiting</code>, <code>stopped</code>, <code>reported</code>, <code>failed</code>) updates live from the registry.</li>
-              <li>Reviewers submit structured results via <code>my_air_review_report</code>; My Air merges findings and marks potentially fixed items as files change.</li>
-              <li>Blockers automatically mirror into a linked plan folder when configured.</li>
+              <li>Reviewers submit structured results via <code>my_air_review_report</code>; My Air merges findings, marks potentially fixed items as files change, and offers <strong>Fix with Claude</strong>.</li>
+              <li>Standing blockers automatically mirror into a linked plan folder when configured.</li>
             </ul>
         """.trimIndent(),
     ),
     HelpTopic(
         id = "canvases",
         category = HelpCategory.WORKSPACES,
-        title = "Canvas Folders (OpenUI)",
-        summary = "Embedded JCEF OpenUI visual board paired with a manager session.",
-        keywords = listOf("canvas", "openui", "jcef", "webview", "board", "read-only", "stack", "add canvas"),
+        title = "Canvas Folders (OpenUI & Diagrams)",
+        summary = "Embedded JCEF OpenUI board with CodePeek, ELK C4 layouts, code-linked diagrams, and semantic diff folding.",
+        keywords = listOf("canvas", "openui", "jcef", "webview", "board", "read-only", "stack", "add canvas", "codepeek", "stale", "selection toolbar", "contents rail", "elk", "c4", "sequence", "callstackdiff", "databaselens", "flowtour", "diff", "hide noise"),
         bodyHtml = """
             <p>A canvas folder (<code>myair-canvas://&lt;folderId&gt;</code>, created via <strong>New Canvas...</strong> or <strong>Add Canvas...</strong> on a session) pairs an interactive JCEF webview board with a manager terminal.</p>
+            <h2>Frames &amp; Code-Linked UX</h2>
             <ul>
-              <li>Agents create and update frames (keeping the newest 50) using OpenUI via <code>my_air_canvas_show</code> and <code>my_air_canvas_patch</code>.</li>
-              <li>Patches require a matching revision (<code>openUiRev</code>) so concurrent edits are never overwritten.</li>
-              <li>View actions (tab context menu and <code>Tools</code>):
+              <li>Agents create and update frames (keeping the newest 50) using OpenUI via <code>my_air_canvas_show</code> and <code>my_air_canvas_patch</code> (with revision checks via <code>openUiRev</code>).</li>
+              <li><strong>CodePeek &amp; Anchor Drift</strong> — live read-only code snippets pulled off the EDT from the worktree (supporting line ranges, <code>base</code>/<code>head</code>/<code>diff</code> sides, PSI <code>symbol</code> navigation, and <code>anchorQuotes</code> with automatic <code>stale</code> detection when source files change).</li>
+              <li><strong>Selection Toolbar &amp; Contents Rail</strong> — selecting any text or code snippet pops up <strong>Ask Manager</strong> and <strong>Copy Ref</strong>; long frames display a right-edge <strong>Contents Rail</strong> for quick section jumping.</li>
+              <li><strong>Semantic Diff Folding</strong> — the <code>Diff</code> component classifies noise files (<code>test</code>, <code>docs</code>, <code>generated</code>, <code>lockfile</code>) and import/formatting-only hunks with a <strong>Hide noise</strong> toolbar toggle (or <code>hideNoise: true</code>).</li>
+            </ul>
+            <h2>Diagrams &amp; ELK Auto-Layout</h2>
+            <ul>
+              <li><strong>Board</strong> supports <code>layout: "elk"</code> automatic graph layout, C4 shape kinds (<code>person</code>, <code>system</code>, <code>container</code>, <code>database</code>, <code>queue</code>, <code>external</code>), and clickable code <code>ref</code> badges (<code>↗</code>).</li>
+              <li><strong>On-demand diagram components</strong> (loaded via <code>my_air_canvas_language(components)</code>):
                 <ul>
-                  <li><strong>Show Canvas Panel</strong> — show or hide the board beside the terminal.</li>
-                  <li><strong>Read-Only Board</strong> — lock editing and dragging while keeping clicks active.</li>
-                  <li><strong>Canvas Above Terminal</strong> — stack the board above the terminal instead of side by side.</li>
+                  <li><code>SequenceDiagram</code> — interactive message sequence with clickable steps and live <code>CodePeek</code> panel.</li>
+                  <li><code>CallStackDiff</code> — added/removed/modified call hierarchy with call-site jump links.</li>
+                  <li><code>DatabaseLens</code> — schema cards and use-case read/write/delete highlights.</li>
+                  <li><code>FlowTour</code> — stepped ELK flowchart walkthrough with keyboard navigation (<code>←</code>/<code>→</code>), Play/Pause, and synchronized code view.</li>
                 </ul>
               </li>
+            </ul>
+            <h2>View Actions</h2>
+            <ul>
+              <li><strong>Show Canvas Panel</strong> — show or hide the board beside the terminal.</li>
+              <li><strong>Read-Only Board</strong> — lock editing and dragging while keeping clicks active.</li>
+              <li><strong>Canvas Above Terminal</strong> — stack the board above the terminal instead of side by side.</li>
+            </ul>
+        """.trimIndent(),
+    ),
+    HelpTopic(
+        id = "trace-archaeology",
+        category = HelpCategory.WORKSPACES,
+        title = "Trace Archaeology (Local-Only)",
+        summary = "Trace code lines and commits back to the Claude Code session that wrote them — strictly local.",
+        keywords = listOf("trace", "archaeology", "blame", "notes", "refs/notes/my-air-sessions", "tracequote", "opensession", "transcript", "bitbucket", "local"),
+        bodyHtml = """
+            <p><strong>Trace Archaeology</strong> answers <em>"why was this code written this way?"</em> by linking Git commits and line ranges back to the exact Claude Code session turns that produced them.</p>
+            <h2>100% Local — Zero Remote Pollution</h2>
+            <ul>
+              <li>Manual links are stored strictly in local Git notes (<code>refs/notes/my-air-sessions</code>) via <code>my_air_trace_link</code> — My Air never adds commit trailers and never pushes notes to <code>origin</code> or Bitbucket.</li>
+              <li><code>my_air_trace_blame</code> resolves a file or line range in priority order: local Git notes &rarr; commits recorded in local session transcripts &rarr; sessions that edited the file.</li>
+              <li><code>my_air_trace_read</code> reads compact user/assistant turns (with optional keyword query, turn slice, or tool calls) from any local session transcript.</li>
+            </ul>
+            <h2>Canvas &amp; Plan Integration</h2>
+            <ul>
+              <li><strong><code>TraceQuote</code> on Canvas</strong> — renders a cited transcript excerpt; clicking opens an inline Transcript Peek Drawer with surrounding turns and an <strong>Open Session</strong> button (<code>@OpenSession</code>).</li>
+              <li><strong>Plan Trace Evidence</strong> — requirements accept <code>trace &lt;session&gt;#&lt;event&gt; ["&lt;quote&gt;"]</code> evidence that opens the referenced session directly from the Plan tab.</li>
             </ul>
         """.trimIndent(),
     ),
@@ -490,9 +536,9 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         category = HelpCategory.INTEGRATIONS,
         title = "MCP Tools (my_air_*)",
         summary = "Full reference of tools exposed through the IDE's bundled MCP server.",
-        keywords = listOf("mcp", "tools", "my_air_", "api", "agent", "folders", "brief", "plan", "review", "canvas", "bot"),
+        keywords = listOf("mcp", "tools", "my_air_", "api", "agent", "folders", "brief", "plan", "review", "canvas", "bot", "trace", "blame"),
         bodyHtml = """
-            <p>When the bundled <strong>MCP Server</strong> plugin is enabled (<code>Settings › Tools › MCP Server</code>), My Air exposes five toolsets (<code>FoldersMcpToolset</code>, <code>BriefMcpToolset</code>, <code>ReviewMcpToolset</code>, <code>CanvasMcpToolset</code>, <code>BotMcpToolset</code>):</p>
+            <p>When the bundled <strong>MCP Server</strong> plugin is enabled (<code>Settings › Tools › MCP Server</code>), My Air exposes six toolsets (<code>FoldersMcpToolset</code>, <code>BriefMcpToolset</code>, <code>ReviewMcpToolset</code>, <code>CanvasMcpToolset</code>, <code>BotMcpToolset</code>, <code>TraceMcpToolset</code>):</p>
             <h2>Sessions, Folders &amp; Plans</h2>
             <table>
               <tr><th>Tool</th><th>Purpose</th></tr>
@@ -505,12 +551,13 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <tr><td><code>my_air_history_list</code> / <code>restore</code></td><td>List and restore snapshots of previous structure or plan changes.</td></tr>
               <tr><td><code>my_air_set_brief</code></td><td>Record a session's goal/tasks, link a plan task, and optionally set its folder and title.</td></tr>
             </table>
-            <h2>Review, Canvas &amp; Bots</h2>
+            <h2>Review, Canvas, Trace &amp; Bots</h2>
             <table>
               <tr><th>Tool</th><th>Purpose</th></tr>
-              <tr><td><code>my_air_review_get</code> / <code>apply</code> / <code>report</code></td><td>Read review state (with Git facts), edit metadata/base, and submit reviewer findings.</td></tr>
-              <tr><td><code>my_air_canvas_show</code> / <code>patch</code> / <code>get</code> / <code>apply</code> / <code>language</code></td><td>Create and patch OpenUI frames, read canvas state, manage frames, and inspect the language reference.</td></tr>
+              <tr><td><code>my_air_review_get</code> / <code>apply</code> / <code>report</code></td><td>Read review state (with Git facts, <code>uncategorized</code>, and <code>coverage</code>), edit File Lenses/<code>viewed</code>/base, and submit reviewer findings.</td></tr>
+              <tr><td><code>my_air_canvas_show</code> / <code>patch</code> / <code>get</code> / <code>apply</code> / <code>language</code></td><td>Create and patch OpenUI frames, read canvas state, manage frames, and load on-demand diagram component specs.</td></tr>
               <tr><td><code>my_air_canvas_set_manager</code></td><td>Assign a session as a canvas's manager.</td></tr>
+              <tr><td><code>my_air_trace_blame</code> / <code>read</code> / <code>link</code></td><td>Trace files/lines to originating Claude sessions, read compact transcript turns, and attach local-only Git notes (<code>refs/notes/my-air-sessions</code>).</td></tr>
               <tr><td><code>my_air_bot_get</code> / <code>soul_update</code> / <code>memory_update</code></td><td>Read bot state and update <code>SOUL.md</code> / <code>MEMORY.md</code>.</td></tr>
               <tr><td><code>my_air_bot_triggers_apply</code> / <code>run_now</code> / <code>spawn_worker</code></td><td>Edit triggers, trigger an immediate run, and spawn an isolated worker in a worktree.</td></tr>
             </table>

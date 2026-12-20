@@ -48,6 +48,15 @@ class HelpContentTest {
         val remote = filterHelpTopics("tailscale pwa")
         assertTrue(remote.any { it.id == "remote-pwa" })
 
+        val trace = filterHelpTopics("tracequote refs/notes/my-air-sessions")
+        assertTrue(trace.any { it.id == "trace-archaeology" })
+
+        val lenses = filterHelpTopics("file lenses hide noise")
+        assertTrue(lenses.any { it.id == "reviews" })
+
+        val diagrams = filterHelpTopics("codepeek flowtour")
+        assertTrue(diagrams.any { it.id == "canvases" })
+
         val missing = filterHelpTopics("zzznonexistenttokenxyz")
         assertTrue(missing.isEmpty())
     }
