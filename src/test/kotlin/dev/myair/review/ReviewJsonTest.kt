@@ -78,4 +78,26 @@ class ReviewJsonTest {
         assertTrue(plan(review.copy(plan = "gone")).isJsonNull)
         assertTrue(plan(review).isJsonNull)
     }
+
+    @Test fun `review start json carries folder, branch, base, dir, optional pr and plan, and manager`() {
+        val manager = dev.myair.store.PlanManager("m1", Path.of("E:/wt"), Path.of("E:/main"), "default")
+        val started = review.copy(plan = "p", manager = manager)
+        val json = JsonParser.parseString(reviewStartJson(structure, "r", started)).asJsonObject
+        assertEquals("r", json["id"].asString)
+        assertEquals("shop/Review: b", json["folder"].asString)
+        assertEquals("b", json["branch"].asString)
+        assertEquals("main", json["base"].asString)
+        assertEquals(review.dir.toString(), json["dir"].asString)
+        assertEquals(7, json["pr"].asInt)
+        assertEquals("shop/Feature", json["plan"].asString)
+        assertEquals("m1", json["manager"].asJsonObject["id"].asString)
+        assertEquals(Path.of("E:/wt").toString(), json["manager"].asJsonObject["cwd"].asString)
+        assertEquals(Path.of("E:/main").toString(), json["manager"].asJsonObject["project"].asString)
+        assertEquals("default", json["manager"].asJsonObject["profile"].asString)
+
+        val minimal = JsonParser.parseString(reviewStartJson(structure, "r", review.copy(pr = null, plan = null, manager = null))).asJsonObject
+        assertFalse(minimal.has("pr"))
+        assertFalse(minimal.has("plan"))
+        assertFalse(minimal.has("manager"))
+    }
 }

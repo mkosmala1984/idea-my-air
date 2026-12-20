@@ -1,24 +1,47 @@
 package dev.myair.mcp
 
+import com.google.gson.GsonBuilder
 import com.google.gson.JsonParser
 import com.intellij.mcpserver.McpExpectedError
 import com.intellij.mcpserver.McpToolset
 import com.intellij.mcpserver.annotations.McpDescription
 import com.intellij.mcpserver.annotations.McpTool
+import com.intellij.mcpserver.project
 import com.intellij.openapi.application.EDT
+import dev.myair.MyAirSettings
+import dev.myair.actions.Git
+import dev.myair.actions.GitFailure
+import dev.myair.bots.BotService
+import dev.myair.canvas.CanvasService
+import dev.myair.editor.projectBase
+import dev.myair.folders.ChangeSource
 import dev.myair.review.ReviewChanges
 import dev.myair.review.ReviewGit
 import dev.myair.review.ReviewService
+import dev.myair.review.baseProblem
 import dev.myair.review.readGit
 import dev.myair.review.reviewApplyJson
 import dev.myair.review.reviewJson
+import dev.myair.review.reviewStartJson
 import dev.myair.review.storeBase
+import dev.myair.reviewview.ReviewOpener
+import dev.myair.reviewview.reviewFolderName
+import dev.myair.reviewview.reviewParent
+import dev.myair.reviewview.reviewWorkTree
 import dev.myair.service.ActiveSession
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.BranchReview
+import dev.myair.store.DEFAULT_PROFILE
+import dev.myair.store.PlanManager
+import dev.myair.store.ProfileStore
+import dev.myair.store.ReviewProfileStore
+import dev.myair.store.parseReviewProfilesInput
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
+import java.nio.file.Path
 import java.time.Instant
+import java.util.UUID
 
 private val COMMIT = Regex("[0-9a-f]{7,40}")
 
@@ -27,6 +50,92 @@ private val COMMIT = Regex("[0-9a-f]{7,40}")
 class ReviewMcpToolset : McpToolset {
     // The default is experimental, which may hide the tools.
     override fun isExperimental() = false
+
+    @McpTool
+    @McpDescription(
+        "Creates a new My Air review folder for a local git branch and opens its review tab, which starts the review's " +
+            "manager session beside the review panel. Start one only when the user asked for it in this conversation. " +
+            "Reuses the branch's existing worktree (or main checkout) when it holds the branch, else creates a review worktree. " +
+            "Returns JSON with id (folder id), folder (path), branch, base, dir (worktree), optional pr and plan, and manager " +
+            "(id, cwd, project, profile).",
+    )
+    suspend fun my_air_review_start(
+        @McpDescription("The local git branch to review.") branch: String,
+        @McpDescription("A directory inside the git repository; defaults to the IDE project's directory.") dir: String? = null,
+        @McpDescription("The branch or commit to review against; defaults to the branch's stored base or repository default.") base: String? = null,
+        @McpDescription("Optional pull request number (positive integer).") pr: Int? = null,
+        @McpDescription(
+            "Optional folder path where the review is created from (such as shop or a plan folder path); " +
+                "when it lies in a plan folder, the review is placed beside that plan and linked to it.",
+        )
+        place: String? = null,
+        @McpDescription("Profile name for the review's manager session; default: default.") profile: String? = null,
+    ): String {
+        val project = currentCoroutineContext().project
+        val (dirHint, placeId, sessionProfile, worktreesSetting) = withContext(Dispatchers.EDT) {
+            val sessions = ClaudeSessionsService.getInstance()
+            sessions.foldersError?.let { throw McpExpectedError("Cannot read ${sessions.structureFile}: $it") }
+            try {
+                require(branch.isNotBlank()) { "branch cannot be blank" }
+                require(pr == null || pr > 0) { "pr must be a positive number, got $pr" }
+                val resolvedPlace = place?.let {
+                    requireNotNull(sessions.folders.findByPath(it)) { "no folder '$it'" }.id
+                }
+                val resolvedDir = dir?.let(Path::of) ?: projectBase(project)
+                val resolvedProfile = ProfileStore.getInstance().byName(profile ?: DEFAULT_PROFILE)
+                StartPrep(resolvedDir, resolvedPlace, resolvedProfile, MyAirSettings.getInstance().worktreesDir)
+            } catch (e: IllegalArgumentException) {
+                throw McpExpectedError(e.message ?: e.toString())
+            }
+        }
+        val (worktree, resolvedBase, main) = try {
+            withContext(Dispatchers.IO) {
+                val wt = reviewWorkTree(dirHint, branch, worktreesSetting)
+                val b = base ?: Git.baseOf(wt)
+                if (base != null) {
+                    val probe = BranchReview(branch, b, wt, pr, null, null, null, emptyList(), emptyList(), emptyList(), emptyList(), emptyMap())
+                    baseProblem(probe)?.let { throw McpExpectedError("base $b refused: $it") }
+                }
+                Triple(wt, b, Git.mainCheckout(wt))
+            }
+        } catch (e: McpExpectedError) {
+            throw e
+        } catch (e: GitFailure) {
+            throw McpExpectedError(e.message ?: e.toString())
+        } catch (e: IllegalArgumentException) {
+            throw McpExpectedError(e.message ?: e.toString())
+        }
+        return withContext(Dispatchers.EDT) {
+            try {
+                val service = ClaudeSessionsService.getInstance()
+                val reviews = ReviewService.getInstance().reviews.keys
+                val canvases = CanvasService.getInstance().canvases.keys
+                val bots = BotService.getInstance().bots.keys
+                val target = reviewParent(service.folders, reviews, placeId, canvases, bots)
+                val id = UUID.randomUUID().toString()
+                val manager = PlanManager(UUID.randomUUID().toString(), worktree, main, sessionProfile.name)
+                val review = BranchReview(branch, resolvedBase, worktree, pr, target.plan, manager, null, emptyList(), emptyList(), emptyList(), emptyList(), emptyMap())
+                ReviewService.getInstance().create(id, review)
+                service.updateFolders(ChangeSource.MCP) { structure ->
+                    check(reviewParent(structure, reviews, placeId, canvases, bots) == target) { "the place of the review of $branch changed meanwhile" }
+                    structure.createFolder(target.parent, id, reviewFolderName(structure, target.parent, branch)).assign(manager.session, id)
+                }
+                ReviewOpener.open(project, id)
+                reviewStartJson(service.folders, id, review)
+            } catch (e: IllegalArgumentException) {
+                throw McpExpectedError(e.message ?: e.toString())
+            } catch (e: IllegalStateException) {
+                throw McpExpectedError(e.message ?: e.toString())
+            }
+        }
+    }
+
+    private data class StartPrep(
+        val dirHint: Path,
+        val placeId: String?,
+        val profile: dev.myair.store.Profile,
+        val worktreesSetting: String,
+    )
 
     @McpTool
     @McpDescription(
@@ -115,6 +224,60 @@ class ReviewMcpToolset : McpToolset {
         val review = service.update(id) { ReviewChanges.report(it, run, commit, findings, questions, Instant.now()) }
         val reported = review.findings.count { f -> f.reports.any { it.run == run } }
         "ok, run $run recorded: $reported findings, ${review.questions.count { it.run == run }} questions"
+    }
+
+    @McpTool
+    @McpDescription(
+        "Reads My Air reviewer profiles (~/.my-air/review-profiles.json) as JSON: file (the absolute path to the " +
+            "configuration file) and profiles (array of {name, reviewers: [{name, prompt, model?, effort?, profile?}]}).",
+    )
+    suspend fun my_air_review_profiles_get(): String = withContext(Dispatchers.IO) {
+        val store = ReviewProfileStore.INSTANCE
+        val profiles = store.read().getOrElse { e ->
+            throw McpExpectedError("Cannot read ${store.file}: ${e.message ?: e}")
+        }
+        GsonBuilder().disableHtmlEscaping().create().toJson(mapOf("file" to store.file.toString(), "profiles" to profiles))
+    }
+
+    @McpTool
+    @McpDescription(
+        "Replaces My Air reviewer profiles in ~/.my-air/review-profiles.json, all or none; call only when the user asked " +
+            "to change reviewer profiles. Takes either a JSON array of profiles or {\"profiles\":[...]}, where each profile " +
+            "has name and reviewers ([{name, prompt, model?, effort?, profile?}]); effort is low, medium, high, xhigh or max, " +
+            "and profile (when set) must name an existing Claude profile. Read current profiles first with " +
+            "my_air_review_profiles_get so untouched profiles are preserved. Returns JSON with file, saved profile count, " +
+            "and total reviewer count.",
+    )
+    suspend fun my_air_review_profiles_set(
+        @McpDescription("JSON array of reviewer profiles or {\"profiles\":[...]}.") profiles: String,
+    ): String {
+        val store = ReviewProfileStore.INSTANCE
+        val parsed = try {
+            val list = parseReviewProfilesInput(profiles, store.file)
+            val listed = ProfileStore.getInstance().all().map { it.name }.toSet()
+            for (p in list) {
+                for (r in p.reviewers) {
+                    if (r.profile != null && r.profile !in listed) {
+                        throw IllegalArgumentException("reviewer ${r.name} in profile ${p.name} names unknown Claude profile '${r.profile}' (available: ${listed.sorted().joinToString(", ")})")
+                    }
+                }
+            }
+            list
+        } catch (e: Exception) {
+            throw McpExpectedError(e.message ?: e.toString())
+        }
+        try {
+            withContext(Dispatchers.IO) { store.write(parsed) }
+        } catch (e: Exception) {
+            throw McpExpectedError("Cannot save ${store.file}: ${e.message ?: e}")
+        }
+        withContext(Dispatchers.EDT) { ReviewService.getInstance().notifyProfilesChanged() }
+        val reviewers = parsed.sumOf { it.reviewers.size }
+        return GsonBuilder().disableHtmlEscaping().create().toJson(mapOf(
+            "file" to store.file.toString(),
+            "saved" to parsed.size,
+            "reviewers" to reviewers,
+        ))
     }
 
     /** [reviewJson] of the review [block] returns for the folder [folder] names, its git read now, off the EDT. */

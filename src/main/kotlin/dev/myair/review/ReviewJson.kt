@@ -73,3 +73,25 @@ fun reviewApplyJson(structure: SessionFolders, folderId: String, review: BranchR
     }
     return GSON.toJson(json)
 }
+
+/** What `my_air_review_start` returns. */
+fun reviewStartJson(structure: SessionFolders, folderId: String, review: BranchReview): String {
+    val json = JsonObject().apply {
+        addProperty("id", folderId)
+        addProperty("folder", structure.pathOf(folderId))
+        addProperty("branch", review.branch)
+        addProperty("base", review.base)
+        addProperty("dir", review.dir.toString())
+        review.pr?.let { addProperty("pr", it) }
+        review.plan?.takeIf { linkedPlan(review, structure) != null }?.let { addProperty("plan", structure.pathOf(it)) }
+        review.manager?.let { m ->
+            add("manager", JsonObject().apply {
+                addProperty("id", m.session)
+                addProperty("cwd", m.cwd.toString())
+                addProperty("project", m.project.toString())
+                addProperty("profile", m.profile)
+            })
+        }
+    }
+    return GSON.toJson(json)
+}

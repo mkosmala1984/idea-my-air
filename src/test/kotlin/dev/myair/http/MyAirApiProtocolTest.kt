@@ -1,5 +1,6 @@
 package dev.myair.http
 
+import dev.myair.store.Variant
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
@@ -47,6 +48,50 @@ class MyAirApiProtocolTest {
         assertThrows<IllegalArgumentException> { parseStartSessionRequest("""{"branch":"main","dest":"-bad","prompt":"hi"}""") }
         assertThrows<IllegalArgumentException> { parseStartSessionRequest("""{"branch":"main"}""") }
         assertThrows<IllegalArgumentException> { parseStartSessionRequest("""{"branch":"main","prompt":"hi","extra":1}""") }
+    }
+
+    @Test
+    fun `parseStartSessionRequest supports canvas and review kinds without prompt`() {
+        val canvas = parseStartSessionRequest("""{"branch":"feat/ui","kind":"canvas","model":"opus","effort":"high"}""")
+        assertEquals("canvas", canvas.kind)
+        assertNull(canvas.prompt)
+        assertEquals("opus", canvas.model)
+        assertEquals("high", canvas.effort)
+        assertEquals(listOf(Variant("opus", "high")), canvas.launchVariants())
+
+        val review = parseStartSessionRequest("""{"branch":"feat/api","kind":"review","prNumber":42}""")
+        assertEquals("review", review.kind)
+        assertEquals(42, review.prNumber)
+        assertEquals(listOf<Variant?>(null), review.launchVariants())
+    }
+
+    @Test
+    fun `parseStartSessionRequest parses multiple variants and rejects invalid combinations`() {
+        val req = parseStartSessionRequest(
+            """{"branch":"feat/x","prompt":"Check","variants":[{"model":"opus","effort":"high"},{"model":"sonnet","effort":"medium"}]}""",
+        )
+        assertEquals(listOf(Variant("opus", "high"), Variant("sonnet", "medium")), req.launchVariants())
+
+        // invalid kind
+        assertThrows<IllegalArgumentException> { parseStartSessionRequest("""{"branch":"main","kind":"bot","prompt":"hi"}""") }
+        // invalid effort
+        assertThrows<IllegalArgumentException> { parseStartSessionRequest("""{"branch":"main","effort":"extreme","prompt":"hi"}""") }
+        // both variants and single model/effort
+        assertThrows<IllegalArgumentException> {
+            parseStartSessionRequest("""{"branch":"main","prompt":"hi","model":"opus","variants":[{"model":"sonnet"}]}""")
+        }
+        // duplicate variants
+        assertThrows<IllegalArgumentException> {
+            parseStartSessionRequest("""{"branch":"main","prompt":"hi","variants":[{"model":"opus","effort":"high"},{"model":"opus","effort":"high"}]}""")
+        }
+        // empty variant object
+        assertThrows<IllegalArgumentException> {
+            parseStartSessionRequest("""{"branch":"main","prompt":"hi","variants":[{}]}""")
+        }
+        // invalid prNumber
+        assertThrows<IllegalArgumentException> {
+            parseStartSessionRequest("""{"branch":"main","kind":"review","prNumber":0}""")
+        }
     }
 
     @Test

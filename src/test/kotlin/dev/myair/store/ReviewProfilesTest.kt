@@ -39,4 +39,29 @@ class ReviewProfilesTest {
         Files.writeString(store.file, "{}")
         assertTrue(store.read().isFailure)
     }
+
+    @Test
+    fun `write round-trips profiles and omits null optional fields`() {
+        val dir = Files.createTempDirectory("profiles")
+        val store = ReviewProfileStore(dir.resolve("review-profiles.json"))
+        val profiles = listOf(
+            ReviewProfile("shop", listOf(
+                Reviewer("a", "Check <all> & 'things'", model = "opus", effort = "high", profile = "work"),
+                Reviewer("b", "Simple check"),
+            )),
+            ReviewProfile("empty", emptyList()),
+        )
+        store.write(profiles)
+        val raw = Files.readString(store.file)
+        assertTrue(raw.contains("Check <all> & 'things'"))
+        assertTrue(!raw.contains("\"model\": null"))
+        assertEquals(profiles, store.read().getOrThrow())
+    }
+
+    @Test
+    fun `parseReviewProfilesInput accepts both array and object wrapper`() {
+        val expected = listOf(ReviewProfile("shop", listOf(Reviewer("a", "p", effort = "high"))))
+        assertEquals(expected, parseReviewProfilesInput("""[{"name":"shop","reviewers":[{"name":"a","prompt":"p","effort":"high"}]}]"""))
+        assertEquals(expected, parseReviewProfilesInput("""{"profiles":[{"name":"shop","reviewers":[{"name":"a","prompt":"p","effort":"high"}]}]}"""))
+    }
 }

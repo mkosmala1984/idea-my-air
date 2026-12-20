@@ -328,6 +328,8 @@ class ReviewService : Disposable {
     }
 
     // A copy: a listener may unsubscribe while being called.
+    fun notifyProfilesChanged() = changed()
+
     private fun changed() = listeners.toList().forEach { it() }
 
     override fun dispose() {

@@ -35,12 +35,15 @@ class ReviewFileSystem : FolderTabFileSystem(PROTOCOL, { ReviewTabs.getInstance(
 
 /**
  * How [review]'s manager starts ([managerStart]): a new one in the review's work tree, its project the main checkout
- * ([mainCheckout] of the work tree, asked only then); a stored one where it was stored. A session with no transcript yet
- * gets [REVIEW_MANAGER_FIRST_MESSAGE] after `--`; a resumed one nothing.
+ * ([mainCheckout] of the work tree, asked only then); a stored one where it was stored. [firstArgs], the arguments left
+ * via [FolderTabs.adopt], follow; without them a session with no transcript yet gets [REVIEW_MANAGER_FIRST_MESSAGE] after
+ * `--`, a resumed one nothing.
  */
-fun reviewManagerStart(review: BranchReview, newId: String, mainCheckout: (Path) -> Path, hasTranscript: (String, String) -> Boolean): Pair<PlanManager, List<String>> {
+fun reviewManagerStart(
+    review: BranchReview, newId: String, mainCheckout: (Path) -> Path, firstArgs: List<String>? = null, hasTranscript: (String, String) -> Boolean,
+): Pair<PlanManager, List<String>> {
     val (manager, args) = managerStart(review.manager, newId, review.dir, review.manager?.project ?: mainCheckout(review.dir), DEFAULT_PROFILE, hasTranscript)
-    return manager to if (args.first() == "--session-id") args + listOf("--", REVIEW_MANAGER_FIRST_MESSAGE) else args
+    return manager to args + (firstArgs ?: if (args.first() == "--session-id") listOf("--", REVIEW_MANAGER_FIRST_MESSAGE) else emptyList())
 }
 
 /** The tab file of each review folder and the file of its manager session ([FolderTabs]); the manager is stored in `review.json`. */
@@ -58,8 +61,9 @@ class ReviewTabs {
         tabs.running(folderId)?.let { return it }
         val newId = UUID.randomUUID().toString()
         lateinit var args: List<String>
+        val firstArgs = tabs.takeFirstArgs(folderId)
         val manager = checkNotNull(ReviewService.getInstance().update(folderId) { review ->
-            val (manager, start) = reviewManagerStart(review, newId, Git::mainCheckout, ::hasManagerTranscript)
+            val (manager, start) = reviewManagerStart(review, newId, Git::mainCheckout, firstArgs, ::hasManagerTranscript)
             args = start
             review.copy(manager = manager)
         }.manager)

@@ -21,6 +21,7 @@ The My Air tools offered to agents through the IDE's MCP server. They cover find
 - `BriefMcpToolset.kt`, `class BriefMcpToolset : McpToolset`:
   - `my_air_set_brief(goal, tasks, plan_task, folder, title)`
 - `ReviewMcpToolset.kt`, `class ReviewMcpToolset : McpToolset`, each tool naming the review folder by its id, else its path; get reads git off the EDT, apply returns a compact summary unless `full` is true:
+  - `my_air_review_start(branch, dir, base, pr, place, profile)`
   - `my_air_review_get(folder)`
   - `my_air_review_apply(folder, changes, full)`
   - `my_air_review_report(folder, run, commit, findings, questions)`

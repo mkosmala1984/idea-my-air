@@ -7,14 +7,14 @@ Local loopback HTTP API (`/api/my-air/...`) registered on IntelliJ's built-in we
 ## Interface
 
 - `MyAirApiProtocol.kt` (no IDE dependencies, covered by `MyAirApiProtocolTest`):
-  - `API_TOKEN_HEADER = "X-My-Air-Token"`
-  - `StartSessionRequest`, `StartSessionResponse`, `OpenProjectInfo`, `HealthResponse`, `ApiErrorResponse`
+  - `API_TOKEN_HEADER = "X-My-Air-Token"`, `SESSION_KINDS = setOf("session", "canvas", "review")`
+  - `StartSessionRequest` (with `kind`, `prNumber`, `model`, `effort`, `variants`, and `launchVariants()`), `StartSessionResponse` (with optional `folderId`, `kind`, and `sessions`), `OpenProjectInfo`, `HealthResponse` (with `models` and `efforts`), `ApiErrorResponse`
   - `generateApiToken()`, `isValidApiToken(expected, provided)`
   - `parseStartSessionRequest(body)`, `toJson(value)`
   - `remoteMatchesRepo(remoteUrl, repo)`, `resolveBranchRef(branch, branches, remote)`, `resolveDestRef(dest, branches, remote)`
 - `MyAirHttpHandler` (`MyAirHttpHandler.kt`, registered in `META-INF/plugin.xml`):
-  - `GET /api/my-air/health` — returns open projects (with `origin` remote URL), IDE built-in server port, and saved `Preset` names.
-  - `POST /api/my-air/sessions/start` — matches an open project (by `dir` or `repo` slug), optionally runs `git fetch`, fast-forwards an unused local branch if behind `origin/<branch>`, creates a worktree (`createWorktree`), records `dest` as `myAirBase`, and starts the session via `ClaudeSessionOpener.startNew`.
+  - `GET /api/my-air/health` — returns open projects (with `origin` remote URL), IDE built-in server port, saved `Preset` names, `MODELS`, and `EFFORTS`.
+  - `POST /api/my-air/sessions/start` — matches an open project (by `dir` or `repo` slug), optionally runs `git fetch`, fast-forwards an unused local branch if behind `origin/<branch>`, creates a worktree (`createWorktree`) per variant, records `dest` as `myAirBase`, and starts each as a plain session (`ClaudeSessionOpener.startNew`), a canvas folder (`CanvasService` + `CanvasTabs` + `CanvasOpener`), or a review folder (`ReviewService` + `ReviewTabs` + `ReviewOpener`).
 
 ## Invariants
 

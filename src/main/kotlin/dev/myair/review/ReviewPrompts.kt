@@ -20,6 +20,7 @@ fun reviewManagerPrompt(folderId: String, review: BranchReview) =
         "merge base..HEAD; my_air_review_get gives the current merge_base, range, commits and files. " +
         "Fill the summary and the chapters (File Lenses, with optional line ranges when a long file spans chapters) of the review with my_air_review_apply, aiming for zero uncategorized files. " +
         "Start no reviewer yourself: the user runs them. " +
+        "Reviewer profiles (~/.my-air/review-profiles.json) can be read with my_air_review_profiles_get and updated with my_air_review_profiles_set only when the user asks. " +
         "Publish findings to the pull request only when the user asks. " +
         "Change the state of a finding only on the user's word."
 

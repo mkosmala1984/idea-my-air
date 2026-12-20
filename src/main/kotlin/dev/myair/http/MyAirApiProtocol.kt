@@ -4,11 +4,16 @@ import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
+import dev.myair.store.EFFORTS
+import dev.myair.store.Variant
 import java.security.MessageDigest
 import java.security.SecureRandom
 
 /** HTTP header carrying the shared secret configured in Settings › Tools › My Air. */
 const val API_TOKEN_HEADER = "X-My-Air-Token"
+
+/** Supported session kinds for `POST /api/my-air/sessions/start`. */
+val SESSION_KINDS = setOf("session", "canvas", "review")
 
 /** Request body of `POST /api/my-air/sessions/start`. */
 data class StartSessionRequest(
@@ -20,7 +25,18 @@ data class StartSessionRequest(
     val preset: String? = null,
     val profile: String? = null,
     val fetch: Boolean = true,
-)
+    val kind: String = "session",
+    val prNumber: Int? = null,
+    val model: String? = null,
+    val effort: String? = null,
+    val variants: List<Variant> = emptyList(),
+) {
+    /** The model/effort pairs to launch: one session per returned [Variant] (or a single default session). */
+    fun launchVariants(): List<Variant?> =
+        if (variants.isNotEmpty()) variants
+        else if (model != null || effort != null) listOf(Variant(model, effort))
+        else listOf(null)
+}
 
 /** Success response of `POST /api/my-air/sessions/start`. */
 data class StartSessionResponse(
@@ -28,6 +44,9 @@ data class StartSessionResponse(
     val cwd: String,
     val project: String,
     val branch: String,
+    val folderId: String? = null,
+    val kind: String = "session",
+    val sessions: List<StartSessionResponse>? = null,
 )
 
 /** Summary of an open IDE project returned by `GET /api/my-air/health`. */
@@ -43,6 +62,8 @@ data class HealthResponse(
     val port: Int,
     val projects: List<OpenProjectInfo>,
     val presets: List<String>,
+    val models: List<String> = emptyList(),
+    val efforts: List<String> = EFFORTS,
 )
 
 /** Error payload returned on 4xx/5xx responses. */
@@ -52,7 +73,11 @@ data class ApiErrorResponse(
 )
 
 private val gson: Gson = GsonBuilder().disableHtmlEscaping().create()
-private val START_KEYS = setOf("branch", "dest", "prompt", "repo", "dir", "preset", "profile", "fetch")
+private val START_KEYS = setOf(
+    "branch", "dest", "prompt", "repo", "dir", "preset", "profile", "fetch",
+    "kind", "prNumber", "model", "effort", "variants",
+)
+private val VARIANT_KEYS = setOf("model", "effort")
 
 /** Generates a random 32-byte hex token for [API_TOKEN_HEADER]. */
 fun generateApiToken(random: SecureRandom = SecureRandom()): String {
@@ -93,13 +118,58 @@ fun parseStartSessionRequest(body: String): StartSessionRequest {
         return el.asBoolean
     }
 
+    fun optPositiveInt(key: String): Int? {
+        val el = obj.get(key) ?: return null
+        if (el.isJsonNull) return null
+        require(el.isJsonPrimitive && el.asJsonPrimitive.isNumber) { "'$key' must be a positive integer." }
+        val num = el.asJsonPrimitive.asDouble
+        require(num % 1.0 == 0.0 && num > 0 && num <= Int.MAX_VALUE) { "'$key' must be a positive integer." }
+        return num.toInt()
+    }
+
+    fun optVariants(): List<Variant> {
+        val el = obj.get("variants") ?: return emptyList()
+        if (el.isJsonNull) return emptyList()
+        require(el.isJsonArray) { "'variants' must be a JSON array." }
+        val result = el.asJsonArray.mapIndexed { idx, item ->
+            require(item.isJsonObject) { "'variants[$idx]' must be a JSON object." }
+            val vObj = item.asJsonObject
+            val vUnknown = vObj.keySet() - VARIANT_KEYS
+            require(vUnknown.isEmpty()) { "Unexpected fields in 'variants[$idx]': ${vUnknown.sorted().joinToString()}" }
+            fun vOptString(k: String): String? {
+                val vel = vObj.get(k) ?: return null
+                if (vel.isJsonNull) return null
+                require(vel.isJsonPrimitive && vel.asJsonPrimitive.isString) { "'variants[$idx].$k' must be a string." }
+                return vel.asString.trim().ifEmpty { null }
+            }
+            val model = vOptString("model")
+            val effort = vOptString("effort")
+            require(model != null || effort != null) { "'variants[$idx]' must specify 'model' or 'effort'." }
+            require(effort == null || effort in EFFORTS) { "'variants[$idx].effort' must be one of: ${EFFORTS.joinToString()}." }
+            Variant(model, effort)
+        }
+        require(result.toSet().size == result.size) { "'variants' contains duplicate model/effort pairs." }
+        return result
+    }
+
     val branch = requireNotNull(optString("branch")) { "'branch' is required." }
     require(!branch.startsWith("-")) { "Invalid branch name '$branch'." }
     val dest = optString("dest")
     require(dest == null || !dest.startsWith("-")) { "Invalid dest branch name '$dest'." }
+    val kind = optString("kind") ?: "session"
+    require(kind in SESSION_KINDS) { "'kind' must be one of: ${SESSION_KINDS.sorted().joinToString()}." }
     val prompt = optString("prompt")
     val preset = optString("preset")
-    require(prompt != null || preset != null) { "Either 'prompt' or 'preset' is required." }
+    if (kind == "session") {
+        require(prompt != null || preset != null) { "Either 'prompt' or 'preset' is required." }
+    }
+    val model = optString("model")
+    val effort = optString("effort")
+    require(effort == null || effort in EFFORTS) { "'effort' must be one of: ${EFFORTS.joinToString()}." }
+    val variants = optVariants()
+    require(variants.isEmpty() || (model == null && effort == null)) {
+        "Specify either 'variants' or 'model'/'effort', not both."
+    }
 
     return StartSessionRequest(
         branch = branch,
@@ -110,6 +180,11 @@ fun parseStartSessionRequest(body: String): StartSessionRequest {
         preset = preset,
         profile = optString("profile"),
         fetch = optBool("fetch", true),
+        kind = kind,
+        prNumber = optPositiveInt("prNumber"),
+        model = model,
+        effort = effort,
+        variants = variants,
     )
 }
 

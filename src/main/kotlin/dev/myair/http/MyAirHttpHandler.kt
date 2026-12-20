@@ -8,14 +8,31 @@ import com.intellij.openapi.project.ProjectManager
 import dev.myair.MyAirSettings
 import dev.myair.actions.Git
 import dev.myair.actions.GitFailure
+import dev.myair.actions.MODELS
 import dev.myair.actions.createWorktree
 import dev.myair.actions.rememberBase
 import dev.myair.actions.runningDirs
+import dev.myair.canvas.CANVAS_MANAGER_FIRST_MESSAGE
+import dev.myair.canvas.CanvasService
+import dev.myair.canvasview.CanvasOpener
+import dev.myair.canvasview.CanvasTabs
+import dev.myair.canvasview.canvasFolderName
 import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.projectBase
+import dev.myair.folders.ChangeSource
 import dev.myair.mcp.firstMessage
 import dev.myair.mcp.sessionStartPreset
+import dev.myair.review.REVIEW_MANAGER_FIRST_MESSAGE
+import dev.myair.review.ReviewService
+import dev.myair.reviewview.ReviewOpener
+import dev.myair.reviewview.ReviewTabs
+import dev.myair.reviewview.reviewFolderName
+import dev.myair.service.ClaudeSessionsService
+import dev.myair.store.BranchReview
+import dev.myair.store.Canvas
 import dev.myair.store.DEFAULT_PROFILE
+import dev.myair.store.EFFORTS
+import dev.myair.store.PlanManager
 import dev.myair.store.Preset
 import dev.myair.store.PresetStore
 import dev.myair.store.Profile
@@ -107,7 +124,7 @@ class MyAirHttpHandler : HttpRequestHandler() {
                 }
             val presets = PresetStore.INSTANCE.read().getOrNull().orEmpty().map { it.name }
             val port = BuiltInServerManager.getInstance().port
-            sendJson(context, keepAlive, HttpResponseStatus.OK, HealthResponse(true, port, openProjects, presets))
+            sendJson(context, keepAlive, HttpResponseStatus.OK, HealthResponse(true, port, openProjects, presets, MODELS, EFFORTS))
         } catch (e: Exception) {
             thisLogger().warn("My Air HTTP health check failed", e)
             sendJson(context, keepAlive, HttpResponseStatus.INTERNAL_SERVER_ERROR, ApiErrorResponse("internal_error", e.message ?: "Health check failed"))
@@ -157,49 +174,117 @@ class MyAirHttpHandler : HttpRequestHandler() {
                 Git.fastForwardIfUnused(repo.mainRoot, req.branch, pickRef)
             }
 
-            val prepared = runOnEdt {
-                val saved = if (req.preset == null) emptyList()
+            val saved = runOnEdt {
+                if (req.preset == null) emptyList()
                 else PresetStore.INSTANCE.read().getOrElse { throw IllegalArgumentException("Cannot read ${PresetStore.INSTANCE.file}: ${it.message}") }
-                val start = sessionStartPreset(
-                    saved = saved,
-                    preset = req.preset,
-                    dir = sessionProject.toString(),
-                    model = null,
-                    effort = null,
-                    addDirs = null,
-                    worktree = true,
-                    base = pickRef,
-                    profile = req.profile,
-                )
-                val args = start.claudeArgs(firstMessage(start, req.prompt))
-                val profile = ProfileStore.getInstance().byName(start.profile ?: DEFAULT_PROFILE)
-                PreparedStart(start, args, profile, runningDirs())
             }
-
-            val id = UUID.randomUUID().toString()
-            val cwd = createWorktree(repo, pickRef, null, id, prepared.running)
-            val checkedOutBranch = Git.headBranch(cwd) ?: req.branch
-
             val destRef = resolveDestRef(req.dest, repo.branches)
-            if (destRef != null && destRef != checkedOutBranch) {
-                runCatching { Git.setBase(repo.mainRoot, checkedOutBranch, destRef) }
-                    .onFailure { thisLogger().warn("Could not set myAirBase for $checkedOutBranch to $destRef", it) }
+            val variants = req.launchVariants()
+            val results = mutableListOf<StartSessionResponse>()
+            val createdRunning = mutableListOf<Path>()
+
+            for (variant in variants) {
+                val prepared = runOnEdt {
+                    val start = sessionStartPreset(
+                        saved = saved,
+                        preset = req.preset,
+                        dir = sessionProject.toString(),
+                        model = variant?.model,
+                        effort = variant?.effort,
+                        addDirs = null,
+                        worktree = true,
+                        base = pickRef,
+                        profile = req.profile,
+                    )
+                    val defaultMessage = when (req.kind) {
+                        "canvas" -> CANVAS_MANAGER_FIRST_MESSAGE
+                        "review" -> REVIEW_MANAGER_FIRST_MESSAGE
+                        else -> null
+                    }
+                    val combinedPrompt = when {
+                        req.kind == "session" -> firstMessage(start, req.prompt)
+                        else -> listOfNotNull(start.prompt, req.prompt).joinToString(" ").ifEmpty { defaultMessage }
+                    }
+                    val args = start.claudeArgs(combinedPrompt)
+                    val profile = ProfileStore.getInstance().byName(start.profile ?: DEFAULT_PROFILE)
+                    PreparedStart(start, args, profile, runningDirs() + createdRunning)
+                }
+
+                val id = UUID.randomUUID().toString()
+                val cwd = createWorktree(repo, pickRef, null, id, prepared.running)
+                createdRunning.add(cwd)
+                val checkedOutBranch = Git.headBranch(cwd) ?: req.branch
+
+                if (destRef != null && destRef != checkedOutBranch) {
+                    runCatching { Git.setBase(repo.mainRoot, checkedOutBranch, destRef) }
+                        .onFailure { thisLogger().warn("Could not set myAirBase for $checkedOutBranch to $destRef", it) }
+                }
+
+                val folderId = when (req.kind) {
+                    "canvas" -> {
+                        val fId = UUID.randomUUID().toString()
+                        val displayName = req.prNumber?.let { "PR #$it $checkedOutBranch" } ?: checkedOutBranch
+                        runOnEdt {
+                            rememberBase(repo, pickRef)
+                            val manager = PlanManager(id, cwd, sessionProject, prepared.profile.name)
+                            CanvasService.getInstance().create(fId, Canvas(manager, 1, emptyList()))
+                            ClaudeSessionsService.getInstance().updateFolders(ChangeSource.UI) { structure ->
+                                structure.createFolder(null, fId, canvasFolderName(structure, null, displayName))
+                                    .assign(manager.session, fId)
+                            }
+                            if (prepared.args.isNotEmpty()) {
+                                CanvasTabs.getInstance().tabs.adopt(fId, manager, null, prepared.args)
+                            }
+                            CanvasOpener.open(project, fId)
+                            ProjectUtil.focusProjectWindow(project, true)
+                        }
+                        fId
+                    }
+                    "review" -> {
+                        val fId = UUID.randomUUID().toString()
+                        val reviewBase = destRef ?: Git.baseOf(cwd)
+                        runOnEdt {
+                            rememberBase(repo, pickRef)
+                            val manager = PlanManager(id, cwd, sessionProject, prepared.profile.name)
+                            val review = BranchReview(
+                                checkedOutBranch, reviewBase, cwd, req.prNumber, null, manager,
+                                null, emptyList(), emptyList(), emptyList(), emptyList(), emptyMap(),
+                            )
+                            ReviewService.getInstance().create(fId, review)
+                            ClaudeSessionsService.getInstance().updateFolders(ChangeSource.UI) { structure ->
+                                structure.createFolder(null, fId, reviewFolderName(structure, null, checkedOutBranch))
+                                    .assign(manager.session, fId)
+                            }
+                            if (prepared.args.isNotEmpty()) {
+                                ReviewTabs.getInstance().tabs.adopt(fId, manager, null, prepared.args)
+                            }
+                            ReviewOpener.open(project, fId)
+                            ProjectUtil.focusProjectWindow(project, true)
+                        }
+                        fId
+                    }
+                    else -> {
+                        runOnEdt {
+                            rememberBase(repo, pickRef)
+                            ClaudeSessionOpener.startNew(
+                                project = project,
+                                sessionProject = sessionProject,
+                                cwd = cwd,
+                                id = id,
+                                args = prepared.args,
+                                profile = prepared.profile,
+                            )
+                            ProjectUtil.focusProjectWindow(project, true)
+                        }
+                        null
+                    }
+                }
+
+                results += StartSessionResponse(id, cwd.toString(), sessionProject.toString(), checkedOutBranch, folderId, req.kind)
             }
 
-            runOnEdt {
-                rememberBase(repo, pickRef)
-                ClaudeSessionOpener.startNew(
-                    project = project,
-                    sessionProject = sessionProject,
-                    cwd = cwd,
-                    id = id,
-                    args = prepared.args,
-                    profile = prepared.profile,
-                )
-                ProjectUtil.focusProjectWindow(project, true)
-            }
-
-            sendJson(context, keepAlive, HttpResponseStatus.OK, StartSessionResponse(id, cwd.toString(), sessionProject.toString(), checkedOutBranch))
+            val response = if (results.size == 1) results.single() else results.first().copy(sessions = results)
+            sendJson(context, keepAlive, HttpResponseStatus.OK, response)
         } catch (e: IllegalArgumentException) {
             sendJson(context, keepAlive, HttpResponseStatus.BAD_REQUEST, ApiErrorResponse("invalid_request", e.message ?: "Invalid request"))
         } catch (e: GitFailure) {

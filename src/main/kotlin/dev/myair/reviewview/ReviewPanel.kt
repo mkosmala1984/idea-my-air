@@ -433,9 +433,12 @@ class ReviewPanel(
 
     private fun changed(path: String) = reviews.facts[folderId]?.state?.changes.orEmpty().any { it.path == path }
 
-    /** The profile chooser and Run, which offers New commits only and Whole branch when HEAD moved past the reviewed commit (R27). */
+    /** The profile chooser, Run (offering New commits only and Whole branch when HEAD moved past the reviewed commit, R27), and Configure. */
     private fun reviewersTrail(profiles: Result<List<ReviewProfile>>): List<JComponent> {
-        val list = profiles.getOrNull()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        val configure = action("Configure Reviewer Profiles...") { configureProfiles() }.apply {
+            templatePresentation.icon = AllIcons.General.Settings
+        }
+        val list = profiles.getOrNull()?.takeIf { it.isNotEmpty() } ?: return listOf(buttons(configure))
         val profile = list.firstOrNull { it.name == profileName } ?: list.first()
         val chip = Chip(null) { choose(it, list, profile, ReviewProfile::name) { p -> profileName = p.name; render() } }.apply { text = profile.name }
         val git = reviews.facts[folderId]
@@ -448,7 +451,33 @@ class ReviewPanel(
             templatePresentation.icon = AllIcons.Actions.Execute
             templatePresentation.putClientProperty(ActionUtil.HIDE_DROPDOWN_ICON, true)
         } else actionUnless("Run", problem(newOnly = false)) { run(profile, newOnly = false) }.apply { templatePresentation.icon = AllIcons.Actions.Execute }
-        return listOf(chip, buttons(run))
+        return listOf(chip, buttons(run, configure))
+    }
+
+    private fun configureProfiles() {
+        val store = ReviewProfileStore.INSTANCE
+        val current = store.read().getOrElse { e ->
+            Messages.showErrorDialog(project, "Cannot read ${store.file}:\n${e.message ?: e}", "Reviewer Profiles")
+            return
+        }
+        val askAgent: (() -> Unit)? = if (managerRuns()) {
+            {
+                send(
+                    "Read my reviewer profiles with my_air_review_profiles_get (config file: ${store.file}), " +
+                        "show a brief summary of the current profiles, and ask me what I want to change. " +
+                        "Apply changes with my_air_review_profiles_set once I confirm.",
+                )
+            }
+        } else null
+        val (updated, selected) = ReviewProfilesDialog(project, current, profileName, store.file, askAgent).showAndGetResult() ?: return
+        try {
+            store.write(updated)
+        } catch (e: Exception) {
+            Messages.showErrorDialog(project, "Cannot save ${store.file}:\n${e.message ?: e}", "Reviewer Profiles")
+            return
+        }
+        if (selected != null) profileName = selected
+        reviews.notifyProfilesChanged()
     }
 
     /**
