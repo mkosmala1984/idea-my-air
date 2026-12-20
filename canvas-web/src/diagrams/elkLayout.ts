@@ -1,6 +1,6 @@
 // Shared ELK layered layout helper (elkjs bundled, zero web-worker/network requests) plus a pure synchronous
 // topological layered fallback used during initial render, SSR, and synchronous geometry checks.
-import ELK from "elkjs/lib/elk.bundled.js";
+import ELK, { type ElkExtendedEdge, type ElkNode } from "elkjs/lib/elk.bundled.js";
 
 export type LayoutDirection = "right" | "down";
 
@@ -15,6 +15,12 @@ export interface LayoutEdgeInput {
   id: string;
   from: string;
   to: string;
+  label?: string;
+}
+
+export interface LayoutPoint {
+  x: number;
+  y: number;
 }
 
 export interface LayoutBox {
@@ -27,6 +33,7 @@ export interface LayoutBox {
 export interface GraphLayoutResult {
   nodes: Map<string, LayoutBox>;
   groups: Map<string, LayoutBox>;
+  edges: Map<string, LayoutPoint[]>;
   width: number;
   height: number;
 }
@@ -110,58 +117,185 @@ export function fallbackLayeredLayout(
     width = Math.max(width, g.x + g.w + 20);
     height = Math.max(height, g.y + g.h + 20);
   }
-  return { nodes: placed, groups, width: Math.max(width, 200), height: Math.max(height, 140) };
+  return { nodes: placed, groups, edges: new Map(), width: Math.max(width, 200), height: Math.max(height, 140) };
 }
 
-/** Runs `elkjs` layered algorithm (crossing minimization + orthogonal spacing) in-thread with zero workers. */
+const GROUP_PREFIX = "__group__:";
+
+interface ElkSection {
+  startPoint: { x: number; y: number };
+  bendPoints?: { x: number; y: number }[];
+  endPoint: { x: number; y: number };
+}
+
+interface ElkEdgeOut {
+  id: string;
+  container?: string;
+  sections?: ElkSection[];
+}
+
+interface ElkNodeOut {
+  id: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  children?: ElkNodeOut[];
+  edges?: ElkEdgeOut[];
+}
+
+/** Runs `elkjs` layered algorithm (crossing minimization + compound group layout + orthogonal routing) in-thread with zero workers. */
 export async function runElkLayout(
   nodes: LayoutNodeInput[],
   edges: LayoutEdgeInput[],
   direction: LayoutDirection = "right",
   spacing = 36,
   layerSpacing = 56,
+  groupLabels?: Map<string, string>,
 ): Promise<GraphLayoutResult> {
-  if (nodes.length === 0) return { nodes: new Map(), groups: new Map(), width: 200, height: 140 };
+  if (nodes.length === 0) return { nodes: new Map(), groups: new Map(), edges: new Map(), width: 200, height: 140 };
   const validIds = new Set(nodes.map((n) => n.id));
-  const graph = {
+  const hasGroups = nodes.some((n) => Boolean(n.group));
+
+  const children: ElkNode[] = [];
+  if (hasGroups) {
+    const grouped = new Map<string, LayoutNodeInput[]>();
+    const ungrouped: LayoutNodeInput[] = [];
+    for (const n of nodes) {
+      if (n.group) {
+        const list = grouped.get(n.group) ?? [];
+        list.push(n);
+        grouped.set(n.group, list);
+      } else {
+        ungrouped.push(n);
+      }
+    }
+    for (const [gid, members] of grouped) {
+      const label = groupLabels?.get(gid) ?? "";
+      const minW = Math.max(120, Math.round(label.length * 7.2 + 32));
+      children.push({
+        id: `${GROUP_PREFIX}${gid}`,
+        layoutOptions: {
+          "elk.padding": "[top=36,left=18,bottom=18,right=18]",
+          "elk.spacing.nodeNode": String(spacing),
+          "elk.layered.spacing.nodeNodeBetweenLayers": String(layerSpacing),
+          "elk.nodeSize.constraints": "MINIMUM_SIZE",
+          "elk.nodeSize.minimum": `(${minW}, 60)`,
+        },
+        children: members.map((n) => ({ id: n.id, width: n.w, height: n.h })),
+      });
+    }
+    for (const n of ungrouped) {
+      children.push({ id: n.id, width: n.w, height: n.h });
+    }
+  } else {
+    for (const n of nodes) {
+      children.push({ id: n.id, width: n.w, height: n.h });
+    }
+  }
+
+  const graph: ElkNode = {
     id: "root",
     layoutOptions: {
       "elk.algorithm": "layered",
       "elk.direction": direction === "right" ? "RIGHT" : "DOWN",
+      "elk.hierarchyHandling": hasGroups ? "INCLUDE_CHILDREN" : "DIRECT_CHILDREN",
       "elk.spacing.nodeNode": String(spacing),
+      "elk.spacing.componentComponent": String(Math.max(spacing, 40)),
       "elk.layered.spacing.nodeNodeBetweenLayers": String(layerSpacing),
+      "elk.layered.spacing.edgeNodeBetweenLayers": String(Math.round(layerSpacing * 0.45)),
+      "elk.layered.spacing.edgeEdgeBetweenLayers": "18",
+      "elk.spacing.edgeNode": "22",
+      "elk.spacing.edgeEdge": "16",
       "elk.padding": "[top=24,left=24,bottom=24,right=24]",
       "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
+      "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
     },
-    children: nodes.map((n) => ({ id: n.id, width: n.w, height: n.h })),
+    children,
     edges: edges
       .filter((e) => validIds.has(e.from) && validIds.has(e.to) && e.from !== e.to)
-      .map((e, i) => ({ id: e.id || `e-${i}`, sources: [e.from], targets: [e.to] })),
+      .map((e, i): ElkExtendedEdge => {
+        const edgeObj: ElkExtendedEdge = {
+          id: e.id || `e-${i}`,
+          sources: [e.from],
+          targets: [e.to],
+        };
+        if (e.label) {
+          edgeObj.labels = [{
+            text: e.label,
+            width: Math.min(200, Math.max(36, Math.round(e.label.length * 6.4 + 14))),
+            height: 18,
+          }];
+        }
+        return edgeObj;
+      }),
   };
 
   try {
-    const laid = (await elk.layout(graph)) as {
-      width?: number;
-      height?: number;
-      children?: { id: string; x?: number; y?: number; width?: number; height?: number }[];
-    };
+    const laid = (await elk.layout(graph)) as ElkNodeOut;
     const placed = new Map<string, LayoutBox>();
-    for (const c of laid.children ?? []) {
-      placed.set(c.id, {
-        x: Math.round(c.x ?? 0),
-        y: Math.round(c.y ?? 0),
-        w: Math.round(c.width ?? 120),
-        h: Math.round(c.height ?? 48),
-      });
+    const groups = new Map<string, LayoutBox>();
+    const containerOffsets = new Map<string, LayoutPoint>([["root", { x: 0, y: 0 }]]);
+    const collectedEdges: { edge: ElkEdgeOut; ownerOffset: LayoutPoint }[] = [];
+
+    const visit = (node: ElkNodeOut, offsetX: number, offsetY: number) => {
+      const absX = offsetX + (node.x ?? 0);
+      const absY = offsetY + (node.y ?? 0);
+      if (node.id !== "root") {
+        containerOffsets.set(node.id, { x: absX, y: absY });
+      }
+      if (node.id.startsWith(GROUP_PREFIX)) {
+        const gid = node.id.slice(GROUP_PREFIX.length);
+        groups.set(gid, {
+          x: Math.round(absX),
+          y: Math.round(absY),
+          w: Math.round(node.width ?? 140),
+          h: Math.round(node.height ?? 80),
+        });
+      } else if (node.id !== "root") {
+        placed.set(node.id, {
+          x: Math.round(absX),
+          y: Math.round(absY),
+          w: Math.round(node.width ?? 120),
+          h: Math.round(node.height ?? 48),
+        });
+      }
+      for (const e of node.edges ?? []) {
+        collectedEdges.push({ edge: e, ownerOffset: { x: absX, y: absY } });
+      }
+      for (const c of node.children ?? []) {
+        visit(c, absX, absY);
+      }
+    };
+    visit(laid, 0, 0);
+
+    const routedEdges = new Map<string, LayoutPoint[]>();
+    for (const { edge, ownerOffset } of collectedEdges) {
+      const section = edge.sections?.[0];
+      if (!section) continue;
+      const refOffset = edge.container ? (containerOffsets.get(edge.container) ?? ownerOffset) : ownerOffset;
+      const pts: LayoutPoint[] = [
+        { x: Math.round(refOffset.x + section.startPoint.x), y: Math.round(refOffset.y + section.startPoint.y) },
+        ...(section.bendPoints ?? []).map((p) => ({
+          x: Math.round(refOffset.x + p.x),
+          y: Math.round(refOffset.y + p.y),
+        })),
+        { x: Math.round(refOffset.x + section.endPoint.x), y: Math.round(refOffset.y + section.endPoint.y) },
+      ];
+      routedEdges.set(edge.id, pts);
     }
-    const groups = computeGroupBounds(nodes, placed);
+
     let width = Math.round(laid.width ?? 240);
     let height = Math.round(laid.height ?? 160);
     for (const g of groups.values()) {
-      width = Math.max(width, g.x + g.w + 20);
-      height = Math.max(height, g.y + g.h + 20);
+      width = Math.max(width, g.x + g.w + 24);
+      height = Math.max(height, g.y + g.h + 24);
     }
-    return { nodes: placed, groups, width, height };
+    for (const b of placed.values()) {
+      width = Math.max(width, b.x + b.w + 24);
+      height = Math.max(height, b.y + b.h + 24);
+    }
+    return { nodes: placed, groups, edges: routedEdges, width, height };
   } catch {
     return fallbackLayeredLayout(nodes, edges, direction, layerSpacing, spacing);
   }

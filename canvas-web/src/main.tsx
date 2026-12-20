@@ -13,6 +13,7 @@ import { BoardEditContext, BoardMoveContext, BoardReportContext, DarkContext, Re
 import type { BoardReport } from "./board/layout";
 import { CodeSnippetsContext } from "./code/CodePeek";
 import { ContentsRail } from "./nav/ContentsRail";
+import { FontSizeControl, fontSizeStyle, loadFontSizes, saveFontSizes, type CanvasFontSizes } from "./nav/FontSizeControl";
 import { useCanvasEmbedScroll } from "./scroll/embedScroll";
 import { SelectionToolbar } from "./selection/SelectionToolbar";
 import { TraceSnippetsContext } from "./trace/TraceQuote";
@@ -82,8 +83,12 @@ function repaintAll() {
 function Canvas() {
   // Until the plugin shows a frame (and in a plain browser), the spike's sample.
   const [frame, setFrame] = useState<ShowCall>({ frame: "sample", openui: location.hash === "#board" ? BOARD_SAMPLE : SAMPLE, dark: matchMedia("(prefers-color-scheme: dark)").matches });
+  const [fontSizes, setFontSizes] = useState<CanvasFontSizes>(() => loadFontSizes());
   const canvasRef = useRef<HTMLDivElement>(null);
   useCanvasEmbedScroll(canvasRef);
+  useEffect(() => {
+    saveFontSizes(fontSizes);
+  }, [fontSizes]);
   // After every frame switch, and again once a board has fitted its view and measured its notes.
   useEffect(() => {
     repaintAll();
@@ -102,7 +107,7 @@ function Canvas() {
     <BoardMoveContext.Provider value={(move) => bridge.post({ type: "move", frame: frame.frame, ...move })}>
     <BoardEditContext.Provider value={(board, edit) => bridge.post({ type: "edit", frame: frame.frame, board, ...edit })}>
     <ThemeProvider mode={frame.dark ? "dark" : "light"}>
-      <div ref={canvasRef} className="canvas" data-theme={frame.dark ? "dark" : "light"}>
+      <div ref={canvasRef} className="canvas" data-theme={frame.dark ? "dark" : "light"} style={fontSizeStyle(fontSizes)}>
         <Renderer
           key={frame.frame}
           response={frame.openui}
@@ -124,6 +129,7 @@ function Canvas() {
           }
         />
         <ContentsRail rootRef={canvasRef} contentKey={`${frame.frame}:${frame.openui.length}`} />
+        <FontSizeControl value={fontSizes} onChange={setFontSizes} />
       </div>
     </ThemeProvider>
     </BoardEditContext.Provider>

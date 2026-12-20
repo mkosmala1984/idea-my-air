@@ -8,6 +8,7 @@ import { canvasLibrary } from "../library";
 import type { WireSnippet } from "../protocol";
 import { fallbackLayeredLayout, runElkLayout } from "./elkLayout";
 import { buildCallTreeRows } from "./CallStackDiff";
+import { wrapNodeLabel } from "./FlowTour";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -30,6 +31,55 @@ describe("ELK layout and Board ELK mode", () => {
     const elk = await runElkLayout(nodes, edges, "right");
     expect(elk.nodes.get("a")!.x).toBeLessThan(elk.nodes.get("b")!.x);
     expect(elk.nodes.get("b")!.x).toBeLessThan(elk.nodes.get("c")!.x);
+  });
+
+  it("runElkLayout lays out multiple groups as non-overlapping containers with routed edges", async () => {
+    const nodes = [
+      { id: "ui1", w: 190, h: 56, group: "fe" },
+      { id: "ui2", w: 190, h: 56, group: "fe" },
+      { id: "api", w: 190, h: 56, group: "cfg" },
+      { id: "val", w: 190, h: 56, group: "cfg" },
+      { id: "pol", w: 190, h: 56, group: "enf" },
+      { id: "db", w: 190, h: 56, group: "data" },
+      { id: "redis", w: 190, h: 56, group: "data" },
+    ];
+    const edges = [
+      { id: "e1", from: "ui1", to: "api", label: "PUT token" },
+      { id: "e2", from: "ui2", to: "val", label: "PUT filter" },
+      { id: "e3", from: "api", to: "db", label: "SQL" },
+      { id: "e4", from: "api", to: "val", label: "resolve" },
+      { id: "e5", from: "pol", to: "db", label: "read" },
+      { id: "e6", from: "db", to: "redis", label: "evict" },
+    ];
+    const res = await runElkLayout(nodes, edges, "right", 44, 92, new Map([
+      ["fe", "Frontend (src/app)"],
+      ["cfg", "Konfiguracja i walidacja"],
+      ["enf", "Egzekwowanie na /mcp i Rovo"],
+      ["data", "Dane"],
+    ]));
+
+    const groupBoxes = [...res.groups.entries()];
+    expect(groupBoxes.length).toBe(4);
+    // No two group bounding boxes may overlap.
+    for (let i = 0; i < groupBoxes.length; i++) {
+      for (let j = i + 1; j < groupBoxes.length; j++) {
+        const [, a] = groupBoxes[i];
+        const [, b] = groupBoxes[j];
+        const overlaps = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+        expect(overlaps).toBe(false);
+      }
+    }
+    // Every node sits inside its group container.
+    for (const n of nodes) {
+      const nb = res.nodes.get(n.id)!;
+      const gb = res.groups.get(n.group)!;
+      expect(nb.x).toBeGreaterThanOrEqual(gb.x);
+      expect(nb.y).toBeGreaterThanOrEqual(gb.y);
+      expect(nb.x + nb.w).toBeLessThanOrEqual(gb.x + gb.w);
+      expect(nb.y + nb.h).toBeLessThanOrEqual(gb.y + gb.h);
+    }
+    // Routed edge polylines are populated.
+    expect(res.edges.get("e1")?.length).toBeGreaterThanOrEqual(2);
   });
 
   it("Board with layout 'elk' and C4 shapes validates with zero no-position errors when box is omitted", () => {
@@ -157,5 +207,51 @@ ft = FlowTour(
     const nodeEl = host.querySelector<SVGGElement>(".myair-ft-node");
     await act(async () => nodeEl!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect(events.at(-1)).toMatchObject({ type: "OpenFile", params: { path: "src/Canvas.tsx", line: 1 } });
+  });
+
+  it("FlowTour wraps long labels, suppresses colliding static edge labels and supports zoom controls", async () => {
+    expect(wrapNodeLabel("Modale tokenów (McpRestrictionPicker)")).toEqual([
+      "Modale tokenów",
+      "(McpRestrictionPicker)",
+    ]);
+    const doc = `root = Stack([ft])
+ft = FlowTour(
+  [
+    {id: "a", label: "ApiTokenValidationService", kind: "component"},
+    {id: "b", label: "McpToolSettings (katalog)", kind: "component"}
+  ],
+  [{from: "a", to: "b", label: "SelectionError"}],
+  [
+    {caption: "Validate selection", focus: ["a", "b"], moves: [{from: "a", to: "b", label: "selekcja"}]},
+    {caption: "Idle", focus: ["b"]}
+  ],
+  null,
+  null,
+  "right",
+  "Zoomable Tour"
+)`;
+    const { host } = await mount(doc);
+    // Full wrapped label is present without 20-char truncation.
+    expect(host.textContent).toContain("ApiTokenValidation");
+    expect(host.textContent).toContain("Service");
+    // Step 1 has an active move label ("selekcja"), so colliding static edge label ("SelectionError") is hidden.
+    expect(host.textContent).toContain("selekcja");
+    expect(host.textContent).not.toContain("SelectionError");
+    // Step 2 has no active move, so static edge label reappears.
+    const nextBtn = [...host.querySelectorAll("button")].find((b) => b.getAttribute("title") === "Next step");
+    await act(async () => nextBtn!.click());
+    expect(host.textContent).toContain("SelectionError");
+
+    // Zoom controls update zoom percentage and SVG dimensions.
+    const zoomIn = host.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]');
+    const zoomPct = host.querySelector<HTMLButtonElement>(".myair-flowtour-zoom-pct");
+    expect(zoomPct?.textContent).toBe("100%");
+    const svg = host.querySelector<SVGSVGElement>(".myair-flowtour-svg")!;
+    const initialW = Number(svg.getAttribute("width"));
+    await act(async () => zoomIn!.click());
+    expect(zoomPct?.textContent).toBe("118%");
+    expect(Number(svg.getAttribute("width"))).toBeGreaterThan(initialW);
+    await act(async () => zoomPct!.click());
+    expect(zoomPct?.textContent).toBe("100%");
   });
 });
