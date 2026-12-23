@@ -17,8 +17,8 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.concurrency.ThreadingAssertions
 import dev.myair.actions.Git
 import dev.myair.actions.createWorktree
+import dev.myair.actions.ownBranch
 import dev.myair.actions.rememberBase
-import dev.myair.actions.runningDirs
 import dev.myair.botview.BotOpener
 import dev.myair.claude.ClaudeHomeWatcher
 import dev.myair.editor.ClaudeSessionVirtualFile
@@ -397,7 +397,7 @@ class BotService(private val scope: CoroutineScope) : Disposable {
                     profile == null -> "profile ${bot.profile} is no longer listed"
                     else -> null
                 }
-                Prep(project, baseDir, profile, folderName, folderPath, runningDirs(), error)
+                Prep(project, baseDir, profile, folderName, folderPath, error)
             }
             if (prep.error != null) {
                 withContext(Dispatchers.IO) { records.update(initial.copy(state = BotRunState.FAILED, error = prep.error)) }
@@ -440,7 +440,8 @@ class BotService(private val scope: CoroutineScope) : Disposable {
                 val (repo, chosenBase, wtPath) = withContext(Dispatchers.IO) {
                     val repo = Git.repo(baseDir)
                     val targetBase = bot.baseFor(trigger) ?: repo.default
-                    val wt = createWorktree(repo, targetBase, null, sessionId, prep.running)
+                    // Its own branch whoever holds the base: a run nobody watches must not commit to the base itself.
+                    val wt = createWorktree(repo, targetBase, ownBranch(targetBase, LocalDate.now(), sessionId), sessionId, emptyList())
                     Triple(repo, targetBase, wt)
                 }
                 cwd = wtPath
@@ -494,7 +495,6 @@ class BotService(private val scope: CoroutineScope) : Disposable {
         val profile: dev.myair.store.Profile?,
         val folderName: String,
         val folderPath: String,
-        val running: List<Path>,
         val error: String?,
     )
 

@@ -10,8 +10,8 @@ import com.intellij.openapi.application.EDT
 import dev.myair.actions.Git
 import dev.myair.actions.GitFailure
 import dev.myair.actions.createWorktree
+import dev.myair.actions.ownBranch
 import dev.myair.actions.rememberBase
-import dev.myair.actions.runningDirs
 import dev.myair.bots.BotChanges
 import dev.myair.bots.BotService
 import dev.myair.bots.applyMemoryUpdate
@@ -25,6 +25,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import java.nio.file.Path
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.UUID
@@ -173,12 +174,12 @@ class BotMcpToolset : McpToolset {
         @McpDescription("The worker's full task prompt.") prompt: String,
         @McpDescription("Whether to start in a new isolated git worktree; defaults to the bot's worktree setting.") worktree: Boolean? = null,
         @McpDescription("Base branch for the worktree; defaults to the bot's base or the repository's default branch.") base: String? = null,
-        @McpDescription("Optional new branch name to create off base (only when worktree is true).") branch: String? = null,
+        @McpDescription("Name of the new branch made off base (only when worktree is true); without it one is made up, so the worker never commits to base itself.") branch: String? = null,
         @McpDescription("Optional model override.") model: String? = null,
         @McpDescription("Optional effort override.") effort: String? = null,
     ): String {
         val project = currentCoroutineContext().project
-        val (id, bot, baseDir, profile, running) = withBot(folder) { service, id ->
+        val (id, bot, baseDir, profile) = withBot(folder) { service, id ->
             require(prompt.isNotBlank()) { "prompt cannot be blank" }
             val b = service.bot(id)
             val useWt = worktree ?: b.worktree
@@ -189,7 +190,7 @@ class BotMcpToolset : McpToolset {
             val missingAdd = b.addDirs.filterNot { Path.of(it).isDirectory() }
             require(missingAdd.isEmpty()) { "added directories do not exist: ${missingAdd.joinToString()}" }
             val prof = ProfileStore.getInstance().byName(b.profile)
-            WorkerPrep(id, b, resolvedDir, prof, runningDirs())
+            WorkerPrep(id, b, resolvedDir, prof)
         }
         val sessionId = UUID.randomUUID().toString()
         val useWt = worktree ?: bot.worktree
@@ -198,7 +199,7 @@ class BotMcpToolset : McpToolset {
                 try {
                     val r = Git.repo(baseDir)
                     val targetBase = base ?: bot.base ?: r.default
-                    val wt = createWorktree(r, targetBase, branch, sessionId, running)
+                    val wt = createWorktree(r, targetBase, branch ?: ownBranch(targetBase, LocalDate.now(), sessionId), sessionId, emptyList())
                     Triple(r, targetBase, wt)
                 } catch (e: IllegalArgumentException) {
                     throw McpExpectedError(e.message ?: e.toString())
@@ -240,7 +241,7 @@ class BotMcpToolset : McpToolset {
 
     private data class BotSnapshot(val id: String, val path: String, val bot: dev.myair.store.BotConfig, val live: Map<String, dev.myair.claude.LiveSession>)
     private data class AppliedBot(val id: String, val path: String, val bot: dev.myair.store.BotConfig, val count: Int, val live: Map<String, dev.myair.claude.LiveSession>)
-    private data class WorkerPrep(val id: String, val bot: dev.myair.store.BotConfig, val baseDir: Path, val profile: dev.myair.store.Profile, val running: List<Path>)
+    private data class WorkerPrep(val id: String, val bot: dev.myair.store.BotConfig, val baseDir: Path, val profile: dev.myair.store.Profile)
 
     private suspend fun <T> withBot(folder: String, block: (BotService, String) -> T): T = withContext(Dispatchers.EDT) {
         val sessions = ClaudeSessionsService.getInstance()
