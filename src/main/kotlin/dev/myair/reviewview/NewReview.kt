@@ -81,8 +81,7 @@ fun reviewWorkTree(dirHint: Path, branch: String, worktreesSetting: String): Pat
     if (new) {
         // worktree add would make a missing branch off a remote namesake; the review is of the local branch only.
         Git.run(mainRoot, "rev-parse", "--verify", "refs/heads/$branch")
-        Git.releaseMissing(mainRoot, branch)
-        Git.run(mainRoot, "worktree", "add", dir.toString(), branch)
+        Git.checkOut(mainRoot, dir, branch)
         copyIncluded(mainRoot, dir, Git.includedFiles(mainRoot))
         declineProjectMcpServers(dir)
     }

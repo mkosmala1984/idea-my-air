@@ -1,7 +1,12 @@
 package dev.myair.actions
 
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.io.path.exists
 import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.isDirectory
@@ -80,19 +85,84 @@ data class PullResult(val outcome: PullOutcome, val detail: String? = null)
 
 /** Runs the `git` on PATH; any exit code outside `ok` throws [GitFailure] with git's stderr. */
 object Git {
-    fun run(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0)): String =
-        bytes(dir, *args, input = input, ok = ok).toString(Charsets.UTF_8)
+    /** For a command that answers from git's own files: one that takes longer hangs. */
+    private val DEFAULT_TIMEOUT: Duration = Duration.ofSeconds(60)
 
-    fun bytes(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0)): ByteArray {
-        val process = ProcessBuilder(listOf("git") + args).directory(dir.toFile()).start()
-        val stderr = CompletableFuture.supplyAsync { process.errorStream.readAllBytes().toString(Charsets.UTF_8) }
-        // Written apart from the stdout read: git may fill its stdout pipe before it has read all of a large input.
-        val stdin = CompletableFuture.runAsync { process.outputStream.use { if (input != null) it.write(input.toByteArray()) } }
-        val stdout = process.inputStream.readAllBytes()
-        val exit = process.waitFor()
-        stdin.get()
-        if (exit !in ok) throw GitFailure("git ${args.joinToString(" ")} failed in $dir (exit $exit):\n${stderr.get().trim()}")
-        return stdout
+    /** For one that writes a whole work tree or goes over the network: checking out 10,000 files takes 40 s on an idle disk. */
+    private val LONG_TIMEOUT: Duration = Duration.ofMinutes(10)
+
+    // Dedicated daemon pool for pipe I/O so blocking reads/writes never starve ForkJoinPool.commonPool().
+    private val PIPES = Executors.newCachedThreadPool { Thread(it, "git io").apply { isDaemon = true } }
+
+    fun run(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0), timeout: Duration = DEFAULT_TIMEOUT): String =
+        bytes(dir, *args, input = input, ok = ok, timeout = timeout).toString(Charsets.UTF_8)
+
+    fun bytes(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0), timeout: Duration = DEFAULT_TIMEOUT): ByteArray =
+        exec(dir, args.toList(), input, ok, timeout).stdout
+
+    private class ExecResult(val exit: Int, val stdout: ByteArray)
+
+    private fun exec(dir: Path, args: List<String>, input: String?, ok: Set<Int>, timeout: Duration): ExecResult {
+        val builder = ProcessBuilder(listOf("git") + args).directory(dir.toFile()).apply {
+            environment()["GIT_TERMINAL_PROMPT"] = "0"
+            environment()["GCM_INTERACTIVE"] = "never"
+        }
+        val command = "git ${args.joinToString(" ")}"
+        val deadline = System.nanoTime() + timeout.toNanos()
+        val process = builder.start()
+        try {
+            val stdout = CompletableFuture.supplyAsync({ process.inputStream.use { it.readAllBytes() } }, PIPES)
+            val stderr = CompletableFuture.supplyAsync({ process.errorStream.use { it.readAllBytes().toString(Charsets.UTF_8) } }, PIPES)
+            // Written apart from the stdout read: git may fill its stdout pipe before it has read all of a large input.
+            val stdin = if (input != null) {
+                CompletableFuture.runAsync({ process.outputStream.use { it.write(input.toByteArray()) } }, PIPES)
+            } else {
+                process.outputStream.close()
+                null
+            }
+            if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                killTree(process)
+                throw GitFailure("$command timed out after $timeout in $dir")
+            }
+            val exit = process.exitValue()
+            // Check exit code before stdin.get(): if git exited early with an error, writing stdin may fail with Broken pipe.
+            if (exit !in ok) {
+                val err = awaitPipe(stderr, deadline, process, command, dir, timeout).trim()
+                if (!stdout.isDone || stdin?.isDone == false) killTree(process)
+                throw GitFailure("$command failed in $dir (exit $exit):\n$err")
+            }
+            if (stdin != null) awaitPipe(stdin, deadline, process, command, dir, timeout)
+            val out = awaitPipe(stdout, deadline, process, command, dir, timeout)
+            awaitPipe(stderr, deadline, process, command, dir, timeout)
+            return ExecResult(exit, out)
+        } catch (e: InterruptedException) {
+            killTree(process)
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (e: Throwable) {
+            killTree(process)
+            throw e
+        }
+    }
+
+    /** Waits for a pipe future up to [deadline] (with a short post-exit grace), killing lingering descendants if a pipe stays open. */
+    private fun <T> awaitPipe(future: CompletableFuture<T>, deadline: Long, process: Process, command: String, dir: Path, timeout: Duration): T {
+        val waitMs = maxOf(PIPE_DRAIN_GRACE_MS, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()))
+        return try {
+            future.get(waitMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            killTree(process)
+            throw GitFailure("$command timed out after $timeout in $dir")
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    private const val PIPE_DRAIN_GRACE_MS = 1_000L
+
+    private fun killTree(process: Process) {
+        process.descendants().forEach { it.destroyForcibly() }
+        process.destroyForcibly()
     }
 
     /** The root of the main checkout, also when [dir] is inside a linked worktree. */
@@ -109,14 +179,14 @@ object Git {
     /** Fetches [branch] from [remote] into its remote-tracking ref. */
     fun fetchBranch(mainRoot: Path, branch: String, remote: String = "origin") {
         require(!branch.startsWith("-")) { "invalid branch name: $branch" }
-        run(mainRoot, "fetch", "--", remote, branch)
+        run(mainRoot, "fetch", "--", remote, branch, timeout = LONG_TIMEOUT)
     }
 
     /** Fetches [remote] (with `--prune` when [prune] is true). Returns false when [remote] is not configured. */
     fun fetchRemote(mainRoot: Path, remote: String = "origin", prune: Boolean = true): Boolean {
         if (remote !in remotes(mainRoot)) return false
-        if (prune) run(mainRoot, "fetch", "--prune", "--", remote)
-        else run(mainRoot, "fetch", "--", remote)
+        if (prune) run(mainRoot, "fetch", "--prune", "--", remote, timeout = LONG_TIMEOUT)
+        else run(mainRoot, "fetch", "--", remote, timeout = LONG_TIMEOUT)
         return true
     }
 
@@ -133,7 +203,7 @@ object Git {
             ?: return PullResult(PullOutcome.SKIPPED_NO_UPSTREAM, "Branch $branch has no upstream")
         val before = run(worktreeDir, "rev-parse", "HEAD").trim()
         return try {
-            run(worktreeDir, "pull", "--ff-only")
+            run(worktreeDir, "pull", "--ff-only", timeout = LONG_TIMEOUT)
             val after = run(worktreeDir, "rev-parse", "HEAD").trim()
             if (after == before) PullResult(PullOutcome.UP_TO_DATE, upstream)
             else PullResult(PullOutcome.UPDATED, "${before.take(7)}..${after.take(7)}")
@@ -350,12 +420,8 @@ object Git {
     }
 
     /** `merge-base --is-ancestor` answers by exit code alone: 0 yes, 1 no, anything else is a failure. */
-    private fun isAncestor(root: Path, commit: String, of: String): Boolean {
-        val exit = ProcessBuilder("git", "merge-base", "--is-ancestor", commit, of).directory(root.toFile()).redirectErrorStream(true).start()
-            .let { it.inputStream.readAllBytes(); it.waitFor() }
-        if (exit !in 0..1) throw GitFailure("git merge-base --is-ancestor $commit $of failed in $root (exit $exit)")
-        return exit == 0
-    }
+    private fun isAncestor(root: Path, commit: String, of: String): Boolean =
+        exec(root, listOf("merge-base", "--is-ancestor", commit, of), input = null, ok = setOf(0, 1), timeout = DEFAULT_TIMEOUT).exit == 0
 
     private val PULL_REQUEST = Regex("""\(pull request #(\d+)\)""")
 
@@ -502,10 +568,15 @@ object Git {
             addBranchWorktree(mainRoot, path, fallback, pick)
             return path
         }
-        releaseMissing(mainRoot, local)
-        if (isBranch(mainRoot, local)) run(mainRoot, "worktree", "add", path.toString(), local)
-        else run(mainRoot, "worktree", "add", "--track", "-b", local, path.toString(), pick)
+        if (isBranch(mainRoot, local)) checkOut(mainRoot, path, local)
+        else run(mainRoot, "worktree", "add", "--track", "-b", local, path.toString(), pick, timeout = LONG_TIMEOUT)
         return path
+    }
+
+    /** A worktree at [path] on the local [branch], freed first from a worktree whose directory is gone; git refuses a branch checked out elsewhere. */
+    fun checkOut(mainRoot: Path, path: Path, branch: String) {
+        releaseMissing(mainRoot, branch)
+        run(mainRoot, "worktree", "add", path.toString(), branch, timeout = LONG_TIMEOUT)
     }
 
     /**
@@ -523,7 +594,7 @@ object Git {
         check(unasked.isEmpty) { "${listed.path} was not removed, as this would go with it: ${unasked.describe().joinToString("; ")}." }
         // git removes a tree with changes or submodules only when forced to; both are in accepted here.
         val force = if (losses.uncommitted.isEmpty() && losses.submodules.isEmpty()) emptyList() else listOf("--force")
-        run(mainRoot, *(listOf("worktree", "remove") + force + listed.path.toString()).toTypedArray())
+        run(mainRoot, *(listOf("worktree", "remove") + force + listed.path.toString()).toTypedArray(), timeout = LONG_TIMEOUT)
     }
 
     /** The worktrees of the repository of [mainRoot], the main checkout first, those whose directory is gone too ([Worktree.prunableReason]). */
@@ -544,7 +615,7 @@ object Git {
     }
 
     /** Frees [branch] from the worktree that still holds it though its directory is gone, if any; git checks it out nowhere else until then. */
-    fun releaseMissing(mainRoot: Path, branch: String) =
+    private fun releaseMissing(mainRoot: Path, branch: String) =
         listWorktrees(mainRoot).filter { it.branch == branch && it.prunableReason != null }.forEach { forgetWorktree(mainRoot, it.path) }
 
     /** How many commits [head] reaches that no branch, remote branch or tag of the repository of [mainRoot] does. */
@@ -604,15 +675,18 @@ object Git {
         val ref = "refs/heads/$branch"
         // Prefer `git branch -d` (merged into HEAD or upstream). If HEAD is behind `base` (e.g. `origin/main`),
         // allow deleting only after proving `ref` is an ancestor of `base`.
-        val soft = ProcessBuilder("git", "branch", "-d", "--", branch).directory(mainRoot.toFile()).redirectErrorStream(true).start()
-        val softOut = soft.inputStream.readAllBytes().toString(Charsets.UTF_8).trim()
-        if (soft.waitFor() == 0) return
+        val refusal = try {
+            run(mainRoot, "branch", "-d", "--", branch)
+            return
+        } catch (e: GitFailure) {
+            e.message
+        }
         val resolvedBase = base ?: storedBase(mainRoot, branch) ?: runCatching { repo(mainRoot).default }.getOrNull()
         if (resolvedBase != null && isAncestorRef(mainRoot, ref, resolvedBase)) {
             run(mainRoot, "branch", "-D", "--", branch)
             return
         }
-        throw GitFailure("Refused to delete unmerged branch $branch: $softOut")
+        throw GitFailure("Refused to delete unmerged branch $branch: $refusal")
     }
 
     private fun isBranch(dir: Path, name: String) = run(dir, "rev-parse", "--verify", "-q", "refs/heads/$name", ok = setOf(0, 1)).isNotBlank()
@@ -632,7 +706,7 @@ object Git {
      * remote base from becoming its upstream.
      */
     fun addBranchWorktree(mainRoot: Path, path: Path, branch: String, base: String, startPoint: String) {
-        run(mainRoot, "worktree", "add", "--no-track", "-b", branch, path.toString(), startPoint)
+        run(mainRoot, "worktree", "add", "--no-track", "-b", branch, path.toString(), startPoint, timeout = LONG_TIMEOUT)
         setBase(mainRoot, branch, base)
     }
 
@@ -676,7 +750,7 @@ object Git {
      */
     fun stashWorktree(dir: Path, message: String) {
         check(!isClean(dir)) { "$dir has no uncommitted changes to stash." }
-        run(dir, "stash", "push", "--include-untracked", "-m", message)
+        run(dir, "stash", "push", "--include-untracked", "-m", message, timeout = LONG_TIMEOUT)
         check(isClean(dir)) { "$dir still has uncommitted changes after stashing." }
     }
 

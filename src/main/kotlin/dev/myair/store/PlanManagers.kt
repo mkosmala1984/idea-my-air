@@ -55,10 +55,10 @@ class PlanManagerStore(val file: Path) {
     fun read(): PlanManagers = if (file.exists()) PlanManagers.parse(file.readText()) else PlanManagers()
 
     @Synchronized
-    fun update(op: (PlanManagers) -> PlanManagers): PlanManagers {
+    fun update(op: (PlanManagers) -> PlanManagers): PlanManagers = withFileLock(file) {
         val before = read()
         val after = op(before)
         if (after != before) writeAtomically(file, after.toJson())
-        return after
+        after
     }
 }

@@ -14,8 +14,8 @@ a click pins it, and a bubble announces sessions that newly need the user. It re
 - `Board.cs`: records `BoardSession`, `OpenTab`, `Ide`, `RecentSession`, `BoardFile` (`Empty`); enums `SessionStatus`
   (`Working`, `NeedsInput`, `Idle`), `Group` (`NeedsInput`, `Unread`, `Working`, `Recent`); static `Board`: `ParseBoard`,
   `ParseIde`, `Target`, `GroupOf`, `Arrivals`, `Count`, `HiddenIdle`, `Ago`, `Label`, `Title`, `Detail`, `Summary`.
-- `BoardWatcher(root, dispatcher)` (`BoardWatcher.cs`): `Board`, `Recent`, `Ides`, events `Changed` and `Arrived`,
-  `Focus(sessionId)`.
+- `BoardWatcher(root, dispatcher)` (`BoardWatcher.cs`, `IDisposable`): `Board`, `Recent`, `Ides`, events `Changed` and `Arrived`,
+  `Focus(sessionId)`, static `TryRead(path, out transient)`.
 - `MainWindow` (`MainWindow.xaml(.cs)`): the counts, `Host` (`TaskbarContentHost`, placed `BeforeNotificationArea`),
   hover/click/right-click (Exit) handling.
 - `Flyout` (`Flyout.xaml(.cs)`): `Pinned`, `JustDismissed`, `Peek(widget)`, `Pin(widget)`, `Dismiss()`.

@@ -39,7 +39,7 @@ class HelpContentTest {
 
     @Test
     fun `filterHelpTopics matches title, keywords, and body case-insensitively`() {
-        val worktrees = filterHelpTopics("STASH_AND_REMOVE")
+        val worktrees = filterHelpTopics("DISCARD CHANGES")
         assertTrue(worktrees.any { it.id == "worktrees-manager" })
 
         val bots = filterHelpTopics("soul.md gatekeeper")

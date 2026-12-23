@@ -80,10 +80,14 @@ fun contextOf(session: ClaudeSession, cwdExists: Boolean, live: Boolean, read: G
 
 /** Reads what git says of [session]'s folders, off the EDT; an added directory that is gone has no branch. */
 fun gitRead(session: ClaudeSession): GitRead {
-    val state = runCatching { Git.state(session.workDir) }
-    val commits = state.getOrNull()?.let { git -> git.mergeBase?.let { Git.commits(git.root, it, git.branch.takeUnless { git.detached }) } }.orEmpty()
+    val main = runCatching {
+        val state = Git.state(session.workDir)
+        val commits = state?.let { git -> git.mergeBase?.let { Git.commits(git.root, it, git.branch.takeUnless { git.detached }) } }.orEmpty()
+        val workTree = state?.let { workTreeOf(session.cwd, session.workDir, it.root) } ?: session.cwd
+        Triple(state, commits, workTree)
+    }
     return GitRead(
-        state, commits, state.getOrNull()?.let { workTreeOf(session.cwd, session.workDir, it.root) } ?: session.cwd,
+        main.map { it.first }, main.getOrNull()?.second.orEmpty(), main.getOrNull()?.third ?: session.cwd,
         session.addedDirs.associateWith { runCatching { if (it.exists()) Git.branchOf(it) else null } },
     )
 }

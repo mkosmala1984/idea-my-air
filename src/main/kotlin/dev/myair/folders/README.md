@@ -90,7 +90,7 @@ These checks throw rather than repair:
   - `read` and `update` take a missing file as an empty structure.
   - `update` reads the file again before applying `op`. When the result equals the structure it read, it writes nothing.
   - Otherwise it snapshots the old text to `history` (none when the file did not exist) and writes through `dev.myair.store.writeAtomically`.
-  - `@Synchronized` serializes callers only within one JVM. Two IDEs editing at once can lose a change made within the same few milliseconds.
+  - `@Synchronized` and `dev.myair.store.withFileLock` serialize updates across threads and across IDE processes via a sibling `.locks/structure.json.lock` file.
 - `StructureHistory.snapshot`:
   - Writes `history/structure-<yyyyMMdd-HHmmss-SSS>-<source>.json` with `CREATE_NEW`, so a name taken twice fails.
   - Deletes all but the newest `keep` snapshots.

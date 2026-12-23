@@ -2,6 +2,7 @@ package dev.myair.claude
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -86,5 +87,38 @@ class ClaudeHomeWatcherTest {
         sessions.resolve("1.json").writeText("{}")
         assertNoCall()
         assertEquals(0, calls.size)
+    }
+
+    @Test
+    fun `an error in onChange is reported and does not stop subsequent notifications`() {
+        val errors = LinkedBlockingQueue<Throwable>()
+        var failFirst = true
+        val w = ClaudeHomeWatcher(listOf(sessions), listOf(projects), onError = { errors.put(it) }) {
+            if (failFirst) {
+                failFirst = false
+                error("boom")
+            }
+            calls.put(System.nanoTime())
+        }
+        w.use {
+            sessions.resolve("1.json").writeText("{}")
+            val err = assertNotNull(errors.poll(5, TimeUnit.SECONDS), "onError was not called")
+            assertEquals("boom", err.message)
+            sessions.resolve("2.json").writeText("{}")
+            awaitCall()
+        }
+    }
+
+    @Test
+    fun `a project directory renamed and recreated under the same name is still watched`() {
+        val project = projects.resolve("E--recreated").createDirectories()
+        val moved = home.resolve("moved-away")
+        watcher().use {
+            Files.move(project, moved)
+            project.createDirectories()
+            awaitCall()
+            project.resolve("s.jsonl").writeText("{}\n")
+            awaitCall()
+        }
     }
 }

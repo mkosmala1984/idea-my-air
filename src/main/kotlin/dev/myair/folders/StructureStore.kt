@@ -1,5 +1,6 @@
 package dev.myair.folders
 
+import dev.myair.store.withFileLock
 import dev.myair.store.writeAtomically
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -27,9 +28,10 @@ enum class ChangeSource {
 }
 
 /**
- * `structure.json` + per-plan files (`plans/<folderId>.json`), shared by every IDE. Each change re-reads the files
- * before applying, snapshots only what actually changed (per-plan history in `plans/history/`, folder skeleton history
- * in `history/`), and writes atomically. Inline plans from legacy v3–v5 `structure.json` are migrated once on read.
+ * `structure.json` + per-plan files (`plans/<folderId>.json`), shared by every IDE. Each change is serialized across
+ * threads and IDE processes via [withFileLock], re-reads the files before applying, snapshots only what actually changed
+ * (per-plan history in `plans/history/`, folder skeleton history in `history/`), and writes atomically. A missing file is
+ * an empty structure. Inline plans from legacy v3–v5 `structure.json` are migrated once on read.
  */
 class StructureStore(
     val file: Path,
@@ -44,22 +46,30 @@ class StructureStore(
     fun read(): SessionFolders {
         if (!file.exists()) return SessionFolders()
         val text = file.readText()
-        val folders = SessionFolders.parse(text) { id -> plans.read(id) }
+        return if (SessionFolders.hasInlinePlans(text)) migrate() else parse(text)
+    }
+
+    private fun parse(text: String) = SessionFolders.parse(text) { id -> plans.read(id) }
+
+    /** Moves inline plans to files of their own; reads the file again under the lock, as another IDE may just have done so. */
+    private fun migrate(): SessionFolders = withFileLock(file) {
+        val text = file.readText()
+        val folders = parse(text)
         if (SessionFolders.hasInlinePlans(text)) {
             history.snapshot(text, ChangeSource.AUTO)
             folders.all().forEach { f -> f.plan?.let { plans.write(f.id, it, ChangeSource.AUTO) } }
             writeAtomically(file, folders.toExternalJson())
         }
-        return folders
+        folders
     }
 
     @Synchronized
-    fun update(source: ChangeSource, op: (SessionFolders) -> SessionFolders): SessionFolders {
+    fun update(source: ChangeSource, op: (SessionFolders) -> SessionFolders): SessionFolders = withFileLock(file) {
         val existed = file.exists()
         val before = read()
         val beforeSkeleton = if (existed) file.readText() else null
         val after = op(before)
-        if (after == before) return after
+        if (after == before) return@withFileLock after
         val beforePlans = before.all().filter { it.plan != null }.associate { it.id to it.plan!! }
         val afterPlans = after.all().filter { it.plan != null }.associate { it.id to it.plan!! }
         for ((id, plan) in afterPlans) {
@@ -73,6 +83,6 @@ class StructureStore(
             if (beforeSkeleton != null) history.snapshot(beforeSkeleton, source)
             writeAtomically(file, afterSkeleton)
         }
-        return after
+        after
     }
 }

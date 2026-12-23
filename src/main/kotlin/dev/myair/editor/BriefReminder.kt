@@ -5,6 +5,8 @@ import dev.myair.store.writeAtomically
 import java.nio.file.Path
 import java.security.MessageDigest
 import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.readText
 
 /** A my_air_set_brief call in a transcript: a `tool_use` item, not the tool lists claude also records there. */
 const val BRIEF_CALL = "\"type\":\"tool_use\",\"id\":\"[^\"]*\",\"name\":\"mcp__[^\"]*__my_air_set_brief\""
@@ -30,9 +32,10 @@ fun briefReminderCommand(): String {
 /** Writes the settings file a session tab passes to claude (`--settings`) to install [briefReminderCommand] in [dir]. */
 fun writeBriefReminderSettings(dir: Path): Path {
     val hook = mapOf("type" to "command", "command" to briefReminderCommand())
+    val json = Gson().toJson(mapOf("hooks" to mapOf("UserPromptSubmit" to listOf(mapOf("hooks" to listOf(hook))))))
     dir.createDirectories()
-    return dir.resolve("brief-reminder.json").also {
-        writeAtomically(it, Gson().toJson(mapOf("hooks" to mapOf("UserPromptSubmit" to listOf(mapOf("hooks" to listOf(hook)))))))
+    return dir.resolve("brief-reminder.json").also { target ->
+        if (!target.exists() || runCatching { target.readText() }.getOrNull() != json) writeAtomically(target, json)
     }
 }
 

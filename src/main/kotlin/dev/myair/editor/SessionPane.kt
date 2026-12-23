@@ -67,6 +67,7 @@ class SessionPane(
     private val splitter = OnePixelSplitter(false, REPLIES_SPLIT_KEY, if (repliesSide == RepliesSide.LEFT) 0.35f else 0.65f)
     /** The view of the process this pane shows; null while it starts, shows elsewhere or a notice stands instead. */
     private var view: TerminalView? = null
+    private var disposed = false
 
     /** Whether the side panel listing this session's replies is shown beside the terminal. */
     var repliesVisible: Boolean = false
@@ -172,14 +173,23 @@ class SessionPane(
 
     /** Called by [SessionTerminals] with this pane's view of the process. */
     fun show(view: TerminalView) {
+        if (disposed) return
         this.view = view
         replace(CenteredTerminal(view.component, { EditorGrid(view) }) { MyAirSettings.getInstance().terminalColumns })
     }
 
     /** Called by [SessionTerminals] when another pane took the process, as a second split of this one does. */
     fun showElsewhere() {
+        if (disposed) return
         view = null
         replace(notice("This session shows in another tab.", listOf("Show Here" to ::attach)))
+    }
+
+    /** Called by [SessionTerminals] when starting the process fails asynchronously. */
+    fun showError(message: String) {
+        if (disposed) return
+        view = null
+        replace(notice(message, listOf("Try Again" to ::attach)))
     }
 
     private fun replace(component: JComponent) {
@@ -271,5 +281,8 @@ class SessionPane(
         })
     }
 
-    override fun dispose() = SessionTerminals.getInstance().release(file, this)
+    override fun dispose() {
+        disposed = true
+        SessionTerminals.getInstance().release(file, this)
+    }
 }

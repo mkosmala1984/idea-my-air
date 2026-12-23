@@ -3,6 +3,8 @@ package dev.myair.search
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import kotlin.io.path.appendText
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
@@ -50,13 +52,14 @@ class SessionIndexTest {
     }
 
     @Test
-    fun `matches fragments ignoring case and accents, but not l with stroke`() {
+    fun `matches fragments ignoring case, accents and l with stroke, preserving original text in snippets`() {
         val file = transcript("s1", user("Wyszukiwanie po treści w ClaudeSessionScanner, łączenie"))
         index.update(listOf(file))
         assertEquals(setOf(file), index.search("sessionsc").keys)
         assertEquals(setOf(file), index.search("TRESCI").keys)
         assertEquals(setOf(file), index.search("łączenie").keys)
-        assertEquals(emptySet(), index.search("laczenie").keys)
+        assertEquals(setOf(file), index.search("laczenie").keys)
+        assertTrue("łączenie" in index.search("laczenie").getValue(file))
     }
 
     @Test
@@ -71,11 +74,27 @@ class SessionIndexTest {
     }
 
     @Test
-    fun `a word shorter than three characters matches nothing, an empty query is refused`() {
-        index.update(listOf(transcript("s1", user("ab cd ef"))))
-        assertEquals(emptyMap(), index.search("ab"))
-        assertEquals(emptyMap(), index.search("abc ab"))
+    fun `short words filter alongside a 3-char word, multi-word short queries match as a phrase, a single short word matches nothing, and an empty query is refused`() {
+        val ui = transcript("s1", user("fix ui bug in panel, see PR 42"))
+        val other = transcript("s2", user("fix backend bug in panel, my air app"))
+        val polish = transcript("s3", user("pł 42 gotowe"))
+        index.update(listOf(ui, other, polish))
+        assertEquals(emptyMap(), index.search("ui"))
+        assertEquals(setOf(ui), index.search("ui bug").keys)
+        assertEquals(setOf(ui), index.search("UI panel").keys)
+        assertEquals(setOf(other), index.search("my air").keys)
+        assertEquals(setOf(ui), index.search("pr 42").keys)
+        assertEquals(setOf(polish), index.search("pl 42").keys)
+        assertEquals(emptyMap(), index.search("zz panel"))
         assertFailsWith<IllegalArgumentException> { index.search("  ") }
+    }
+
+    @Test
+    fun `a missing transcript passed to update is skipped without failing remaining files`() {
+        val present = transcript("present", user("still here marker"))
+        val missing = dir.resolve("vanished.jsonl")
+        assertTrue(index.update(listOf(missing, present)))
+        assertEquals(setOf(present), index.search("marker").keys)
     }
 
     @Test
@@ -138,6 +157,48 @@ class SessionIndexTest {
         val hits = index.search("needle")
         assertEquals(setOf(one, many), hits.keys)
         assertFalse(hits.values.any { '\n' in it })
+    }
+
+    @Test
+    fun `short word filter checks later messages of the same transcript and requires the same message`() {
+        // First message matches "panel" strongly without "ui"; second has both.
+        val both = transcript("both", user("panel panel panel"), user("ui panel"))
+        val polish = transcript("polish", user("są błędy łó w panel"))
+        val split = transcript("split", user("panel only"), user("ui only"))
+        index.update(listOf(both, polish, split))
+        assertEquals(setOf(both), index.search("ui panel").keys)
+        assertEquals("ui panel", index.search("ui panel").getValue(both))
+        assertEquals(setOf(polish), index.search("sa panel").keys)
+        assertEquals(setOf(polish), index.search("lo panel").keys)
+    }
+
+    @Test
+    fun `snippet restores l with stroke even when truncated or starting with ellipsis`() {
+        val filler = (1..80).joinToString(" ") { "word$it" }
+        val truncated = transcript("trunc", user("$filler łączenie $filler"))
+        val leadingEllipsis = transcript("lead", user("…łączenie"))
+        index.update(listOf(truncated, leadingEllipsis))
+        assertTrue("łączenie" in index.search("laczenie").getValue(truncated))
+        assertEquals("…łączenie", index.search("laczenie").getValue(leadingEllipsis))
+    }
+
+    @Test
+    fun `batches more than 32 files and handles concurrent updates and searches without errors or duplicate rows`() {
+        val files = (1..40).map { i -> transcript("batch$i", user("batchmarker item$i")) }
+        val other = SessionIndex(dir.resolve("search.db"))
+        val failures = CopyOnWriteArrayList<Throwable>()
+        val t1 = thread { runCatching { index.update(files) }.onFailure { failures += it } }
+        val t2 = thread { runCatching { other.update(files) }.onFailure { failures += it } }
+        val reader = thread {
+            runCatching { repeat(10) { index.search("batchmarker") } }.onFailure { failures += it }
+        }
+        t1.join()
+        t2.join()
+        reader.join()
+        assertTrue(failures.isEmpty(), "concurrent failures: $failures")
+        assertEquals(files.toSet(), index.search("batchmarker").keys)
+        assertEquals(1, rows("batchmarker item1"))
+        assertEquals(1, rows("batchmarker item40"))
     }
 
     private companion object {

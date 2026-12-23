@@ -6,7 +6,7 @@ namespace MyAir.Taskbar;
 
 public partial class App : Application
 {
-    private BoardWatcher _board = null!;
+    private BoardWatcher? _board;
     private MainWindow? _window;
     private Mutex? _instance;
 
@@ -27,12 +27,12 @@ public partial class App : Application
             Shutdown(1);
         };
         _board = new BoardWatcher(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".my-air"), Dispatcher);
-        await ShowWindowAsync();
+        await ShowWindowAsync(_board);
     }
 
-    private async Task ShowWindowAsync()
+    private async Task ShowWindowAsync(BoardWatcher board)
     {
-        var window = new MainWindow(_board);
+        var window = new MainWindow(board);
         _window = window;
         window.Host.TaskbarWindowRecreationRequired += OnRecreationRequired;
         await window.Host.AttachWhenLayoutReadyAsync();
@@ -47,7 +47,14 @@ public partial class App : Application
         old?.Host.Dispose();
         _window = null;
         await Task.Delay(1000);
-        await ShowWindowAsync();
+        if (_board is { } board) await ShowWindowAsync(board);
         if (old.IsWindowAlive()) old!.Close();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _board?.Dispose();
+        _instance?.Dispose();
+        base.OnExit(e);
     }
 }

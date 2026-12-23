@@ -93,10 +93,10 @@ class PinStore(val file: Path) {
     fun read(): Pins = if (file.exists()) Pins.parse(file.readText()) else Pins()
 
     @Synchronized
-    fun update(op: (Pins) -> Pins): Pins {
+    fun update(op: (Pins) -> Pins): Pins = withFileLock(file) {
         val before = read()
         val after = op(before)
         if (after != before) writeAtomically(file, after.toJson())
-        return after
+        after
     }
 }

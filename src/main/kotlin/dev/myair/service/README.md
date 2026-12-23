@@ -15,12 +15,12 @@ other files are pure functions the service and the UI call, kept here so plain J
   - `subscribe(parent, listener)`, `refresh()`, `lookedAt()`, `updateFolders(source, op)`, `updatePins(op)`,
     `searchContent(query)` (off the EDT, over the conversation index), `profileHome(name)` (the listed profile's directory).
 - `ProfileReads.kt`: `mergeSessions(byProfile)` and `mergeLive(byProfile)` (each entry stamped with its profile),
-  `requireProfileDirs(profile)`, `ProfileReaders(profiles, cacheDir, jar, watched, onChange)` (`Closeable`: a scanner and
+  `requireProfileDirs(profile)`, `ProfileReaders(profiles, cacheDir, jar, watched, onError, onChange)` (`Closeable`: a scanner and
   a registry per profile, one `ClaudeHomeWatcher` over them all).
 - `ActiveSession` (`ActiveSession.kt`, `@Service(PROJECT)`, `getInstance(project)`): `tab` (the active
   `ClaudeSessionVirtualFile`), `baseGeneration`, `subscribe(parent, listener)`, `baseChanged()`, `baseStored()` (companion: `baseChanged` in every open project), `tabFileChanged()`;
   pure `activeTab(selected, last, isOpen)`.
-- `BoardWriter(myAir)` (`BoardWriter.kt`): `seenStore`, `update(sessions, live, settled): Set<String>` (the unread ids).
+- `BoardWriter(myAir, enqueue)` (`BoardWriter.kt`): `seenStore`, `readSeen()` (off the EDT), `update(sessions, live, settled, diskSeen, visible): Set<String>` (the unread ids; disk writes run via `enqueue` and coalesce).
 - `TaskbarBoard.kt`: `BoardSession`, `RecentSession`, `RECENT = 5`, `boardSessions(sessions, live, seen)`,
   `recentSessions(sessions, board, settled)`, `boardJson(board, recent)`.
 - `TabRetargeting.kt`: `NEW_SESSION_TITLE`, `TabTarget`, `retarget(sessionId, title, pid, job, live, titles)`,

@@ -7,9 +7,14 @@ import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
 import dev.myair.claude.TaskStatus
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Instant
+import kotlin.io.path.readText
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class TaskbarBoardTest {
     /** Newest first, as the scanner returns them. */
@@ -93,5 +98,54 @@ class TaskbarBoardTest {
         val live = mapOf("s1" to live(SessionStatus.NEEDS_INPUT), "s2" to live(SessionStatus.IDLE), "s3" to live(SessionStatus.IDLE))
         val board = boardSessions(more, live, mapOf("s2" to 0L, "s3" to 1000L))
         assertEquals(listOf("s3", "s5", "s6", "s7", "s8"), recentSessions(more, board, setOf("s4")).map { it.id })
+    }
+
+    @Test
+    fun `mergeSeen keeps the newer timestamp from memory or disk`() {
+        assertEquals(
+            mapOf("a" to 200L, "b" to 300L, "c" to 50L),
+            mergeSeen(mapOf("a" to 200L, "b" to 100L), mapOf("a" to 150L, "b" to 300L, "c" to 50L)),
+        )
+    }
+
+    @Test
+    fun `BoardWriter updates seen in memory immediately and coalesces queued board writes`(@TempDir myAir: Path) {
+        val queued = ArrayList<() -> Unit>()
+        val writer = BoardWriter(myAir) { queued += it }
+        val live = mapOf("s1" to live(SessionStatus.IDLE))
+        assertEquals(setOf("s1"), writer.update(sessions, live, emptySet(), diskSeen = mapOf("s1" to 0L), visible = emptyList()))
+        assertEquals(emptySet(), writer.update(sessions, live, emptySet(), visible = listOf("s1")))
+        assertEquals(2, queued.size)
+        // First flush writes the latest coalesced board; deleting it before the second flush proves the second is a no-op.
+        queued[0]()
+        val boardFile = myAir.resolve("taskbar/board.json")
+        assertTrue(writer.seenStore.read().getValue("s1") >= 99L)
+        assertFalse("\"unread\":true" in boardFile.readText())
+        java.nio.file.Files.delete(boardFile)
+        queued[1]()
+        assertFalse(java.nio.file.Files.exists(boardFile))
+        // Stale background diskSeen does not revert in-memory seen or enqueue unnecessary work.
+        queued.clear()
+        assertEquals(emptySet(), writer.update(sessions, live, emptySet(), diskSeen = mapOf("s1" to 0L), visible = emptyList()))
+        assertEquals(0, queued.size)
+    }
+
+    @Test
+    fun `BoardWriter retries a failed board write on the next update`(@TempDir myAir: Path) {
+        val queued = ArrayList<() -> Unit>()
+        val writer = BoardWriter(myAir) { queued += it }
+        val live = mapOf("s1" to live(SessionStatus.IDLE))
+        val boardFile = myAir.resolve("taskbar/board.json")
+        // Block board.json creation by placing a directory in its place during the first flush.
+        java.nio.file.Files.createDirectories(boardFile)
+        writer.update(sessions, live, emptySet(), diskSeen = mapOf("s1" to 0L), visible = emptyList())
+        assertEquals(1, queued.size)
+        assertFailsWith<Exception> { queued.removeFirst()() }
+        java.nio.file.Files.delete(boardFile)
+        // Next update produces identical board JSON, yet re-enqueues because the previous write failed.
+        writer.update(sessions, live, emptySet(), visible = emptyList())
+        assertEquals(1, queued.size)
+        queued.removeFirst()()
+        assertTrue("\"unread\":true" in boardFile.readText())
     }
 }
