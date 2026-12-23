@@ -1,7 +1,13 @@
 package dev.myair.worktrees
 
 import dev.myair.actions.Git
+import dev.myair.actions.Worktree
+import dev.myair.actions.WorktreeLosses
+import dev.myair.actions.counted
+import dev.myair.actions.describeBlockReason
 import dev.myair.actions.mapParallel
+import dev.myair.actions.removalBlock
+import dev.myair.actions.worktreeLosses
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.DirectoryNotEmptyException
@@ -16,23 +22,31 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import kotlin.io.path.exists
 
-/** Removal strategy for one linked worktree. */
+/** What becomes of the uncommitted changes of a worktree to remove. */
 enum class RemovalMode {
-    /** Standard safe removal (`git worktree remove` or `git worktree prune` for missing dirs). Refuses dirty trees. */
+    /** They stop the removal. */
     SAFE,
-    /** Stashes modified/untracked files first (`git stash push --include-untracked`), then removes cleanly. */
+    /** Modified, staged and untracked files are stashed first (`git stash push --include-untracked`). */
     STASH_AND_REMOVE,
-    /** Force-removes via `git worktree remove --force`, discarding uncommitted/untracked files. */
+    /** They go with the worktree. */
     FORCE_DISCARD,
 }
 
-/** User-confirmed removal instruction for one worktree. */
+/**
+ * A worktree to remove. [accepted]: what the user, asked with [removalQuestion], agreed to lose; anything else that only
+ * the worktree holds stops its removal.
+ */
 data class WorktreeRemovalInstruction(
     val item: WorktreeItem,
     val mode: RemovalMode = RemovalMode.SAFE,
     val deleteBranch: Boolean = true,
     val settleSessions: Boolean = true,
-)
+    val accepted: WorktreeLosses = WorktreeLosses(),
+) {
+    /** What removing [item] as it was last read destroys: all that only it holds, but for changes that are stashed or stop the removal. */
+    val lost: WorktreeLosses
+        get() = (item.details?.losses ?: WorktreeLosses()).let { if (mode == RemovalMode.FORCE_DISCARD) it else it.copy(uncommitted = emptyList()) }
+}
 
 /** Per-worktree outcome from [executeWorktreeRemovals]. */
 data class WorktreeRemovalOutcome(
@@ -143,14 +157,78 @@ private fun forceDeleteSingle(path: Path) {
 }
 
 /**
- * Executes [instructions] off the EDT without aborting remaining targets on a failure.
+ * What to ask before [instructions] run: each worktree by name, branch and repository, and under it what is lost with it,
+ * what outlives it, or why it stays. Losses are named to be agreed to when [acceptLosses], else they keep the worktree.
+ */
+fun removalQuestion(instructions: List<WorktreeRemovalInstruction>, acceptLosses: Boolean): String = buildString {
+    val trees = counted(instructions.size, "worktree")
+    appendLine(
+        when (instructions.first().mode) {
+            RemovalMode.SAFE -> "Remove $trees?"
+            RemovalMode.STASH_AND_REMOVE -> "Stash the uncommitted changes of $trees, then remove?"
+            RemovalMode.FORCE_DISCARD -> "Remove $trees, discarding what is kept nowhere else?"
+        },
+    )
+    for (instruction in instructions) {
+        val item = instruction.item
+        appendLine()
+        appendLine("• ${item.name} (${item.branch ?: "detached"}) in ${item.projectName}")
+        val lost = instruction.lost.describe(names = 10)
+        when {
+            item.isHardBlocked -> appendLine("    Stays: ${item.hardBlockReasons.joinToString("; ") { describeBlockReason(it) }}.")
+            instruction.mode == RemovalMode.SAFE && item.isDirty -> appendLine("    Stays: ${counted(item.details!!.uncommitted.size, "uncommitted file")}.")
+            lost.isNotEmpty() && !acceptLosses -> appendLine("    Stays: ${lost.joinToString("; ")}.")
+            else -> lost.forEach { appendLine("    Lost for good: $it.") }
+        }
+        if (item.unmergedCommits > 0) appendLine("    Branch ${item.branch} stays, with ${counted(item.unmergedCommits, "unmerged commit")}.")
+    }
+    val branches = instructions.filter { it.deleteBranch && it.item.canDeleteLocalBranch }.map { it.item.branch }
+    val settled = instructions.filter { it.settleSessions }.sumOf { it.item.sessions.unsettledIds.size }
+    val bytes = instructions.sumOf { it.item.diskSizeBytes ?: 0L }
+    if (branches.isNotEmpty() || settled > 0 || bytes > 0) appendLine()
+    if (branches.isNotEmpty()) appendLine("Merged branches deleted: ${branches.joinToString()}.")
+    if (settled > 0) appendLine("${counted(settled, "session")} settled.")
+    if (bytes > 0) appendLine("About ${formatBytes(bytes)} freed.")
+}.trim()
+
+/** One of the instructions under way: what was done, and [error] once a step failed, after which the rest is skipped. */
+private class Attempt(val instruction: WorktreeRemovalInstruction) {
+    val path: Path = instruction.item.path.toAbsolutePath().normalize()
+
+    /** As git lists it now. */
+    lateinit var tree: Worktree
+    var stashed = false
+    var error: String? = null
+    var branchDeleted = false
+    var branchError: String? = null
+
+    /** The directory it was moved to; null for one that was gone already or that git deleted. */
+    var trash: Path? = null
+
+    fun step(action: () -> Unit) {
+        if (error == null) runCatching(action).onFailure { error = it.message ?: it.toString() }
+    }
+
+    fun outcome() = WorktreeRemovalOutcome(
+        item = instruction.item,
+        mode = instruction.mode,
+        stashed = stashed,
+        worktreeRemoved = error == null,
+        branchDeleted = branchDeleted,
+        worktreeError = error,
+        branchError = branchError,
+        settledSessionIds = if (error == null && instruction.settleSessions) instruction.item.sessions.unsettledIds else emptyList(),
+    )
+}
+
+/**
+ * Runs [instructions] off the EDT, each on its own: one that fails leaves its worktree in place and the others go on.
  *
- * Performance: groups targets per `mainRoot`, runs `isClean` checks in parallel, atomically renames each eligible
- * worktree directory into a sibling `.myair-trash/` folder (O(1) on NTFS), runs a single `git worktree prune` per
- * repository, deletes merged branches with cached repo/worktree metadata, and deletes the moved directories
- * asynchronously via [backgroundDelete].
- *
- * Re-validates [inUse] and [isOpenProject] at execution time to guard against TOCTOU races.
+ * What was read for the list or the question is read again, as minutes may have passed: a worktree stays when it is open
+ * as a project ([isOpenProject]), when [removalBlock] names a reason, or when only it holds something that
+ * [WorktreeRemovalInstruction.accepted] does not name. Its directory is renamed into a sibling `.myair-trash/` (instant,
+ * and refused by Windows while a process works in it) and left to [backgroundDelete], then git's record of it is dropped
+ * and its merged branch deleted.
  */
 fun executeWorktreeRemovals(
     instructions: List<WorktreeRemovalInstruction>,
@@ -158,232 +236,79 @@ fun executeWorktreeRemovals(
     isOpenProject: (Path) -> Boolean = { false },
     backgroundDelete: (Path) -> Unit = ::deleteMovedWorktreeAsync,
 ): WorktreeRemovalReport {
-    if (instructions.isEmpty()) return WorktreeRemovalReport(emptyList())
-
-    val outcomesByIndex = arrayOfNulls<WorktreeRemovalOutcome>(instructions.size)
-    val indexedByRoot = instructions.withIndex().groupBy { it.value.item.mainRoot.toAbsolutePath().normalize() }
-
-    for ((mainRoot, group) in indexedByRoot) {
-        val allTrees = runCatching { Git.listWorktrees(mainRoot, prune = false) }.getOrElse { err ->
-            val msg = "Failed to list worktrees for $mainRoot: ${err.message ?: err}"
-            for ((idx, inst) in group) {
-                outcomesByIndex[idx] = failedOutcome(inst, stashed = false, error = msg)
-            }
-            continue
+    val attempts = instructions.map(::Attempt)
+    for ((mainRoot, group) in attempts.groupBy { it.instruction.item.mainRoot.toAbsolutePath().normalize() }) {
+        val listed = runCatching { Git.listWorktrees(mainRoot) }
+        for (attempt in group) attempt.step {
+            val all = listed.getOrElse { throw IllegalStateException("Failed to list worktrees for $mainRoot: ${it.message ?: it}", it) }
+            attempt.tree = checkNotNull(all.firstOrNull { it.path.toAbsolutePath().normalize() == attempt.path }) { "${attempt.path} is not a worktree of $mainRoot." }
+            check(!isOpenProject(attempt.path)) { "${attempt.path} is open in an IntelliJ window." }
+            removalBlock(all, attempt.tree, inUse)?.let { error(it) }
         }
-        val mainCheckout = allTrees.firstOrNull()?.path?.toAbsolutePath()?.normalize()
-        val liveTreeByPath = allTrees.associateBy { it.path.toAbsolutePath().normalize() }
-
-        // Run clean checks in parallel for SAFE items that exist on disk.
-        val safeCheckTargets = group.filter { (_, inst) ->
-            val p = inst.item.path.toAbsolutePath().normalize()
-            inst.mode == RemovalMode.SAFE &&
-                !inst.item.isPrunable &&
-                p.exists() &&
-                !isOpenProject(p) &&
-                !inUse(p) &&
-                p != mainCheckout &&
-                liveTreeByPath[p]?.locked == false
+        mapParallel(group) { attempt ->
+            attempt.step {
+                val losses = worktreeLosses(mainRoot, attempt.tree)
+                val stays = if (attempt.instruction.mode == RemovalMode.STASH_AND_REMOVE) losses.copy(uncommitted = emptyList()) else losses
+                val unasked = stays - attempt.instruction.accepted
+                check(unasked.isEmpty) { "${attempt.path} was not removed, as this would go with it: ${unasked.describe().joinToString("; ")}." }
+            }
         }
-        val cleanResults: Map<Path, Result<Boolean>> = mapParallel(safeCheckTargets) { (_, inst) ->
-            val p = inst.item.path.toAbsolutePath().normalize()
-            p to runCatching { Git.isClean(p) }
-        }.toMap()
-
-        data class MovedEntry(
-            val index: Int,
-            val instruction: WorktreeRemovalInstruction,
-            val treePath: Path,
-            val stashed: Boolean,
-            val trashTarget: Path?,
-        )
-
-        val movedEntries = ArrayList<MovedEntry>()
-        var needsPrune = false
-
-        for ((idx, inst) in group) {
-            val item = inst.item
-            val treePath = item.path.toAbsolutePath().normalize()
-
-            if (isOpenProject(treePath)) {
-                outcomesByIndex[idx] = failedOutcome(inst, stashed = false, error = "Worktree is open in an IntelliJ window: $treePath.")
-                continue
-            }
-            if (inUse(treePath)) {
-                outcomesByIndex[idx] = failedOutcome(inst, stashed = false, error = "A session is running in $treePath.")
-                continue
-            }
-
-            if (item.isPrunable || !treePath.exists()) {
-                needsPrune = true
-                movedEntries += MovedEntry(idx, inst, treePath, stashed = false, trashTarget = null)
-                continue
-            }
-
-            val currentTree = liveTreeByPath[treePath]
-            if (currentTree == null) {
-                outcomesByIndex[idx] = failedOutcome(inst, stashed = false, error = "$treePath is not a worktree of $mainRoot.")
-                continue
-            }
-            if (treePath == mainCheckout) {
-                outcomesByIndex[idx] = failedOutcome(inst, stashed = false, error = "$treePath is the main checkout.")
-                continue
-            }
-            if (currentTree.locked) {
-                outcomesByIndex[idx] = failedOutcome(inst, stashed = false, error = "$treePath is locked.")
-                continue
-            }
-
-            var stashed = false
-            if (inst.mode == RemovalMode.SAFE) {
-                val cleanRes = cleanResults[treePath] ?: runCatching { Git.isClean(treePath) }
-                val cleanErr = cleanRes.exceptionOrNull()
-                if (cleanErr != null) {
-                    outcomesByIndex[idx] = failedOutcome(inst, stashed = false, error = cleanErr.message ?: cleanErr.toString())
-                    continue
-                }
-                if (cleanRes.getOrDefault(false).not()) {
-                    outcomesByIndex[idx] = failedOutcome(inst, stashed = false, error = "$treePath has uncommitted changes.")
-                    continue
-                }
-            } else if (inst.mode == RemovalMode.STASH_AND_REMOVE) {
-                val stashErr = runCatching {
-                    val branchLabel = item.branch ?: "detached"
-                    Git.stashWorktree(treePath, "my-air: ${item.name} ($branchLabel)")
-                }.exceptionOrNull()
-                if (stashErr != null) {
-                    outcomesByIndex[idx] = failedOutcome(inst, stashed = false, error = stashErr.message ?: stashErr.toString())
-                    continue
-                }
-                stashed = true
-            }
-
-            // Instant O(1) atomic rename into sibling `.myair-trash/<name>-<rand>`, then prune git metadata.
-            val parent = treePath.parent
-            var movedTarget: Path? = null
-            var fellBackToGitRemove = false
-            val moveError = runCatching {
-                if (parent == null) throw AtomicMoveNotSupportedException(treePath.toString(), null, "No parent directory")
-                val trashRoot = parent.resolve(TRASH_DIR_NAME)
-                Files.createDirectories(trashRoot)
-                val target = trashRoot.resolve("${treePath.fileName}-${UUID.randomUUID().toString().take(8)}")
-                Files.move(treePath, target, StandardCopyOption.ATOMIC_MOVE)
-                movedTarget = target
-            }.exceptionOrNull()
-
-            if (moveError is AtomicMoveNotSupportedException) {
-                // Fallback for unusual filesystems where atomic rename is unsupported.
-                val fallbackErr = runCatching {
-                    val cleanTree = currentTree.copy(path = treePath, prunableReason = null)
-                    if (inst.mode == RemovalMode.FORCE_DISCARD) {
-                        Git.forceRemoveWorktree(mainRoot, cleanTree, inUse)
-                    } else {
-                        Git.removeWorktree(mainRoot, cleanTree, inUse)
-                    }
-                    fellBackToGitRemove = true
-                }.exceptionOrNull()
-                if (fallbackErr != null) {
-                    outcomesByIndex[idx] = failedOutcome(inst, stashed = stashed, error = fallbackErr.message ?: fallbackErr.toString())
-                    continue
-                }
-            } else if (moveError != null) {
-                outcomesByIndex[idx] = failedOutcome(
-                    inst,
-                    stashed = stashed,
-                    error = "Could not move worktree for removal (a file or directory inside may be open in another process): ${moveError.message ?: moveError}",
-                )
-                continue
-            }
-
-            if (!fellBackToGitRemove) needsPrune = true
-            movedEntries += MovedEntry(idx, inst, treePath, stashed = stashed, trashTarget = movedTarget)
+        // One after another: a repository keeps the stashes of all its worktrees in one ref.
+        for (attempt in group) if (attempt.instruction.mode == RemovalMode.STASH_AND_REMOVE) attempt.step {
+            Git.stashWorktree(attempt.path, "my-air: ${attempt.instruction.item.name} (${attempt.instruction.item.branch ?: "detached"})")
+            attempt.stashed = true
         }
-
-        // Single `git worktree prune` for all moved/prunable worktrees in this repo.
-        var pruneError: String? = null
-        if (needsPrune) {
-            pruneError = runCatching { Git.pruneWorktrees(mainRoot) }.exceptionOrNull()?.let { it.message ?: it.toString() }
-        }
-
-        val afterTrees = if (movedEntries.isNotEmpty()) {
-            runCatching { Git.listWorktrees(mainRoot, prune = false) }.getOrNull()
-        } else null
-        val remainingPaths = afterTrees?.mapTo(HashSet()) { it.path.toAbsolutePath().normalize() }
-
-        val anyBranchDelete = movedEntries.any { it.instruction.deleteBranch && it.instruction.item.canDeleteLocalBranch }
-        val defaultLocal = if (anyBranchDelete) {
-            runCatching {
-                val def = Git.repo(mainRoot).default
-                val remotes = Git.remotes(mainRoot)
-                remotes.firstOrNull { def.startsWith("$it/") }?.let { def.removePrefix("$it/") } ?: def
-            }.getOrNull()
-        } else null
-
-        for (entry in movedEntries) {
-            val inst = entry.instruction
-            val item = inst.item
-            if (pruneError != null && entry.trashTarget == null) {
-                outcomesByIndex[entry.index] = failedOutcome(inst, stashed = entry.stashed, error = pruneError)
-                continue
-            }
-            if (remainingPaths != null && entry.treePath in remainingPaths) {
-                outcomesByIndex[entry.index] = failedOutcome(
-                    inst,
-                    stashed = entry.stashed,
-                    error = pruneError ?: "Worktree ${entry.treePath} could not be pruned.",
-                )
-                continue
-            }
-
-            // Kick off async background deletion of the moved directory now that git has pruned it.
-            entry.trashTarget?.let(backgroundDelete)
-
-            var branchDeleted = false
-            var branchError: String? = null
-            val branch = item.branch
-            if (inst.deleteBranch && branch != null && item.canDeleteLocalBranch) {
-                runCatching {
-                    Git.deleteMergedBranch(
-                        mainRoot = mainRoot,
-                        branch = branch,
-                        base = item.details?.base,
-                        protectedBranches = emptySet(),
-                        knownDefaultLocal = defaultLocal,
-                        knownWorktrees = afterTrees,
-                    )
-                }.fold(
-                    onSuccess = { branchDeleted = true },
-                    onFailure = { err -> branchError = err.message ?: err.toString() },
-                )
-            }
-
-            outcomesByIndex[entry.index] = WorktreeRemovalOutcome(
-                item = item,
-                mode = inst.mode,
-                stashed = entry.stashed,
-                worktreeRemoved = true,
-                branchDeleted = branchDeleted,
-                worktreeError = null,
-                branchError = branchError,
-                settledSessionIds = if (inst.settleSessions) item.sessions.unsettledIds else emptyList(),
-            )
-        }
+        for (attempt in group) attempt.step { attempt.trash = removeDirectory(mainRoot, attempt, inUse) }
+        val removed = group.filter { it.error == null }
+        deleteBranches(mainRoot, removed)
+        removed.forEach { it.trash?.let(backgroundDelete) }
     }
-
-    return WorktreeRemovalReport(outcomesByIndex.filterNotNull())
+    return WorktreeRemovalReport(attempts.map { it.outcome() })
 }
 
-private fun failedOutcome(
-    instruction: WorktreeRemovalInstruction,
-    stashed: Boolean,
-    error: String,
-) = WorktreeRemovalOutcome(
-    item = instruction.item,
-    mode = instruction.mode,
-    stashed = stashed,
-    worktreeRemoved = false,
-    branchDeleted = false,
-    worktreeError = error,
-    branchError = null,
-    settledSessionIds = emptyList(),
-)
+/** Takes the worktree of [attempt] from its place and from git's records, both or neither, and returns where its directory lies now ([Attempt.trash]). */
+private fun removeDirectory(mainRoot: Path, attempt: Attempt, inUse: (Path) -> Boolean): Path? {
+    if (!attempt.path.exists()) {
+        Git.forgetWorktree(mainRoot, attempt.tree.path)
+        return null
+    }
+    val trash = attempt.path.resolveSibling(TRASH_DIR_NAME).resolve("${attempt.path.fileName}-${UUID.randomUUID().toString().take(8)}")
+    try {
+        Files.createDirectories(trash.parent)
+        Files.move(attempt.path, trash, StandardCopyOption.ATOMIC_MOVE)
+    } catch (_: AtomicMoveNotSupportedException) {
+        // A directory that is a volume of its own cannot be renamed into its sibling; git then deletes it in place.
+        Git.removeWorktree(mainRoot, attempt.tree, attempt.instruction.accepted, inUse)
+        return null
+    } catch (e: IOException) {
+        throw IllegalStateException("Could not move ${attempt.path} (a file or directory inside may be open in another process): ${e.message ?: e}", e)
+    }
+    try {
+        Git.forgetWorktree(mainRoot, attempt.tree.path)
+    } catch (e: Exception) {
+        Files.move(trash, attempt.path, StandardCopyOption.ATOMIC_MOVE)
+        throw e
+    }
+    return trash
+}
+
+/** Deletes the merged local branches of [removed] worktrees that were to go with them; a refusal is kept as [Attempt.branchError]. */
+private fun deleteBranches(mainRoot: Path, removed: List<Attempt>) {
+    val doomed = removed.filter { it.instruction.deleteBranch && it.instruction.item.canDeleteLocalBranch }
+    if (doomed.isEmpty()) return
+    val remaining = runCatching { Git.listWorktrees(mainRoot) }.getOrNull()
+    val defaultLocal = runCatching {
+        val default = Git.repo(mainRoot).default
+        Git.remotes(mainRoot).firstOrNull { default.startsWith("$it/") }?.let { default.removePrefix("$it/") } ?: default
+    }.getOrNull()
+    for (attempt in doomed) runCatching {
+        Git.deleteMergedBranch(
+            mainRoot = mainRoot,
+            branch = checkNotNull(attempt.instruction.item.branch),
+            base = attempt.instruction.item.details?.base,
+            protectedBranches = emptySet(),
+            knownDefaultLocal = defaultLocal,
+            knownWorktrees = remaining,
+        )
+    }.fold({ attempt.branchDeleted = true }, { attempt.branchError = it.message ?: it.toString() })
+}

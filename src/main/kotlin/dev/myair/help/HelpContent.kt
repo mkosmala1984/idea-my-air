@@ -272,7 +272,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
             <p>New sessions can be started from the main toolbar, the <strong>Claude Sessions</strong> toolbar, the <code>Tools</code> menu, or the empty editor state.</p>
             <ul>
               <li><strong>New Claude Session</strong> — launches <code>claude</code> directly in the project directory.</li>
-              <li><strong>New Claude Session in Worktree...</strong> — pick a base branch and get a new worktree on its own branch under <code>Worktrees directory</code> (default <code>.claude/worktrees/&lt;name&gt;</code>), copying files matching <code>.worktreeinclude</code>.</li>
+              <li><strong>New Claude Session in Worktree...</strong> — pick a branch and get a new worktree on it, or on a new branch off it, under <code>Worktrees directory</code> (default <code>.claude/worktrees/&lt;name&gt;</code>), copying files matching <code>.worktreeinclude</code>. When a clean worktree no session uses holds the branch already, the session starts there; when the main checkout or a busy one holds it, on a new branch off it. No worktree is removed to free a branch.</li>
               <li><strong>New Claude Session with Prompt...</strong> — Air-style composer popup (also shown when no editor tab is open). Configure the first message, preset, model, effort, profile, workspace (current checkout, new worktree, new branch in worktree, or existing worktree), and optional <strong>Plan</strong> toggle.</li>
               <li><strong>Pasting images &amp; files</strong> — pasted screenshots or copied files are saved under <code>~/.my-air/images/</code> and inserted as <code>@path</code> mentions.</li>
               <li><strong>Find Claude Session Branch and Worktree...</strong> — extracts branch names and worktrees from clipboard text, offering <code>Start Here</code>, <code>New Worktree</code>, and <code>Recreate Worktree</code>.</li>
@@ -333,19 +333,19 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
             <p><strong>Worktrees Manager</strong> (<code>myair-worktrees://manager</code>, accessible from the <code>Tools</code> menu and the Sessions Dashboard) replaces the old modal cleanup dialog with a dedicated Master–Detail triage tab.</p>
             <h2>Safety Verdicts</h2>
             <ul>
-              <li><strong>SAFE</strong> — clean worktree with no active sessions, safe to remove.</li>
-              <li><strong>REVIEW</strong> — contains uncommitted changes, unmerged commits, or requires manual review.</li>
-              <li><strong>ACTIVE</strong> — currently used by an active Claude session or locked.</li>
+              <li><strong>SAFE</strong> — nothing in it is kept nowhere else, and no session needs it.</li>
+              <li><strong>REVIEW</strong> — holds something of its own: uncommitted changes, commits on no branch, files git ignores that the main checkout lacks or has with other content (build output does not count), submodules, unmerged commits, or unsettled sessions.</li>
+              <li><strong>ACTIVE</strong> — used by a Claude session or an IDE window, locked, or holding another worktree inside.</li>
             </ul>
             <h2>Inspector &amp; Haiku Diff Assessment</h2>
             <p>The detail pane displays uncommitted files, attached Claude sessions, disk size, and stash count for the branch. For dirty worktrees, you can run a Haiku diff assessment returning <code>DISPOSABLE</code>, <code>UNCERTAIN</code>, or <code>IMPORTANT</code>.</p>
             <h2>Removal Modes</h2>
             <ul>
-              <li><strong>SAFE</strong> — removes only clean worktrees (never forces).</li>
-              <li><strong>STASH_AND_REMOVE</strong> — pushes all modified, staged, and untracked changes to <code>git stash</code>, then removes the worktree.</li>
-              <li><strong>FORCE_DISCARD</strong> — force-removes the worktree and discards uncommitted changes.</li>
+              <li><strong>Remove Worktree</strong> — for a worktree without uncommitted changes.</li>
+              <li><strong>Stash &amp; Remove</strong> — puts modified, staged, and untracked files into <code>git stash</code> first.</li>
+              <li><strong>Discard Changes &amp; Remove...</strong> — deletes the uncommitted changes with it.</li>
             </ul>
-            <p>Removed directories are atomically moved to a sibling <code>.myair-trash/</code> folder and deleted asynchronously, followed by a single <code>git worktree prune</code> per repo and safe deletion of merged local branches.</p>
+            <p>Whatever would be lost for good is named and asked about first, and read again right before the removal: anything new since the question keeps the worktree. <strong>Clean All Safe</strong> never removes a worktree that holds something of its own. Removed directories are moved to a sibling <code>.myair-trash/</code> folder and deleted in the background; merged local branches are deleted too when asked.</p>
         """.trimIndent(),
         actionLink = HelpQuickAction.OPEN_WORKTREES,
     ),

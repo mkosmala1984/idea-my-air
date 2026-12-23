@@ -76,7 +76,7 @@ private enum class Workspace(
     val text: String, val description: String, val worktree: Boolean, val newBranch: Boolean, val existing: Boolean,
 ) {
     CHECKOUT("Checkout", "the project's folder as it is", false, false, false),
-    WORKTREE("New worktree", "the base checked out in a new worktree", true, false, false),
+    WORKTREE("New worktree", "the base checked out in a new worktree, or in the free one that holds it already", true, false, false),
     NEW_BRANCH("New branch", "a new branch off the base, in a new worktree", true, true, false),
     EXISTING("Existing worktree", "a worktree of the project made before", false, false, true);
 

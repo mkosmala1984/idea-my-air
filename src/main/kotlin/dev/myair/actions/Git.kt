@@ -3,8 +3,11 @@ package dev.myair.actions
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import kotlin.io.path.exists
+import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 
@@ -483,67 +486,93 @@ object Git {
     private fun lines(count: String) = if (count == "-") 0 else count.toInt()
 
     /**
-     * A worktree at [path] on the local branch of [pick]: [pick] itself, or for a remote branch its local namesake, made
-     * to track it when there is none. A linked worktree holding that branch is removed first when it is clean, unlocked
-     * and not [inUse]; when it cannot be, or the main checkout holds the branch, a new branch [fallback] off [pick] is
-     * checked out instead ([addBranchWorktree]).
+     * Checks the local branch of [pick] out in a worktree and returns its path: [pick] itself, or for a remote branch its
+     * local namesake, made to track it when there is none. The worktree is a new one at [path], or the linked one that
+     * holds the branch already, taken as it is, when it is clean, unlocked and not [inUse]. When that one cannot be
+     * taken, or the main checkout holds the branch, a new branch [fallback] off [pick] is checked out at [path] instead
+     * ([addBranchWorktree]). No worktree is removed to free its branch: the ignored files in it would go too, unasked.
      */
-    fun addWorktree(mainRoot: Path, path: Path, pick: String, fallback: String, inUse: (Path) -> Boolean) {
+    fun addWorktree(mainRoot: Path, path: Path, pick: String, fallback: String, inUse: (Path) -> Boolean): Path {
         val isLocal = isBranch(mainRoot, pick)
         val local = if (isLocal) pick else pick.removePrefix(remotes(mainRoot).single { pick.startsWith("$it/") } + "/")
         val worktrees = worktrees(mainRoot)
-        val holder = worktrees.indexOfFirst { it.branch == local }
-        if (holder != -1) {
-            val tree = worktrees[holder]
-            // The first entry is the main checkout, which cannot be removed.
-            if (holder == 0 || tree.locked || inUse(tree.path) || !isClean(tree.path)) return addBranchWorktree(mainRoot, path, fallback, pick)
-            run(mainRoot, "worktree", "remove", tree.path.toString())
+        val holder = worktrees.firstOrNull { it.branch == local }
+        if (holder != null) {
+            if (holder != worktrees.first() && !holder.locked && !inUse(holder.path) && isClean(holder.path)) return holder.path
+            addBranchWorktree(mainRoot, path, fallback, pick)
+            return path
         }
+        releaseMissing(mainRoot, local)
         if (isBranch(mainRoot, local)) run(mainRoot, "worktree", "add", path.toString(), local)
         else run(mainRoot, "worktree", "add", "--track", "-b", local, path.toString(), pick)
+        return path
     }
 
     /**
-     * Removes the linked worktree [tree] of [mainRoot]. Throws, removing nothing, when it is the main checkout, locked,
-     * has a directory of [inUse], or has a modified, staged or untracked file; there is no force and no fallback.
+     * Removes the linked worktree [tree] of [mainRoot] with its directory. Throws, removing nothing, when
+     * [removalBlock] names a reason or the worktree holds more than [accepted] that is kept nowhere else
+     * ([worktreeLosses]); there is no fallback.
      */
-    fun removeWorktree(mainRoot: Path, tree: Worktree, inUse: (Path) -> Boolean) =
-        removeWorktreeInternal(mainRoot, tree, force = false, inUse = inUse)
-
-    /**
-     * Force-removes the linked worktree [tree] of [mainRoot] via `git worktree remove --force`, discarding any modified,
-     * staged, or untracked files. Still refuses the main checkout, locked worktrees, and directories in [inUse].
-     */
-    fun forceRemoveWorktree(mainRoot: Path, tree: Worktree, inUse: (Path) -> Boolean) =
-        removeWorktreeInternal(mainRoot, tree, force = true, inUse = inUse)
-
-    private fun removeWorktreeInternal(mainRoot: Path, tree: Worktree, force: Boolean, inUse: (Path) -> Boolean) {
+    fun removeWorktree(mainRoot: Path, tree: Worktree, accepted: WorktreeLosses = WorktreeLosses(), inUse: (Path) -> Boolean) {
         val all = worktrees(mainRoot)
-        check(tree in all) { "${tree.path} is not a worktree of $mainRoot." }
-        check(tree != all.first()) { "${tree.path} is the main checkout." }
-        check(!tree.locked) { "${tree.path} is locked." }
-        check(!inUse(tree.path)) { "A session is running in ${tree.path}." }
-        if (!force) {
-            check(isClean(tree.path)) { "${tree.path} has uncommitted changes." }
-            run(mainRoot, "worktree", "remove", tree.path.toString())
-        } else {
-            run(mainRoot, "worktree", "remove", "--force", tree.path.toString())
-        }
+        val listed = all.firstOrNull { it.path.normalize() == tree.path.normalize() && it.branch == tree.branch }
+        checkNotNull(listed) { "${tree.path} is not a worktree of $mainRoot." }
+        removalBlock(all, listed, inUse)?.let { error(it) }
+        val losses = worktreeLosses(mainRoot, listed)
+        val unasked = losses - accepted
+        check(unasked.isEmpty) { "${listed.path} was not removed, as this would go with it: ${unasked.describe().joinToString("; ")}." }
+        // git removes a tree with changes or submodules only when forced to; both are in accepted here.
+        val force = if (losses.uncommitted.isEmpty() && losses.submodules.isEmpty()) emptyList() else listOf("--force")
+        run(mainRoot, *(listOf("worktree", "remove") + force + listed.path.toString()).toTypedArray())
     }
 
-    /** The worktrees of the repository of [mainRoot], the main checkout first; with [prune], removes admin metadata for missing directories first. */
-    fun listWorktrees(mainRoot: Path, prune: Boolean = false): List<Worktree> {
-        if (prune) run(mainRoot, "worktree", "prune")
-        return parseWorktrees(run(mainRoot, "worktree", "list", "--porcelain"))
+    /** The worktrees of the repository of [mainRoot], the main checkout first, those whose directory is gone too ([Worktree.prunableReason]). */
+    fun listWorktrees(mainRoot: Path): List<Worktree> = parseWorktrees(run(mainRoot, "worktree", "list", "--porcelain"))
+
+    /** [listWorktrees] without those whose directory is gone. */
+    fun worktrees(mainRoot: Path): List<Worktree> = listWorktrees(mainRoot).filter { it.prunableReason == null }
+
+    /**
+     * Drops what git keeps of the linked worktree at [path], whose directory is gone. One at a time, never `git worktree
+     * prune`: a drive not mounted now looks like directories gone, and for a detached HEAD the record may be all that
+     * still names its commits.
+     */
+    fun forgetWorktree(mainRoot: Path, path: Path) {
+        check(!path.exists()) { "$path still exists." }
+        // git compares the argument with the path as it stored it, with '/', and only then resolves it, which fails when the parent is gone too.
+        run(mainRoot, "worktree", "remove", path.invariantSeparatorsPathString)
     }
 
-    /** Prunes stale worktree admin metadata whose directories no longer exist on disk. */
-    fun pruneWorktrees(mainRoot: Path) {
-        run(mainRoot, "worktree", "prune")
+    /** Frees [branch] from the worktree that still holds it though its directory is gone, if any; git checks it out nowhere else until then. */
+    fun releaseMissing(mainRoot: Path, branch: String) =
+        listWorktrees(mainRoot).filter { it.branch == branch && it.prunableReason != null }.forEach { forgetWorktree(mainRoot, it.path) }
+
+    /** How many commits [head] reaches that no branch, remote branch or tag of the repository of [mainRoot] does. */
+    fun strandedCommits(mainRoot: Path, head: String): Int =
+        run(mainRoot, "rev-list", "--count", head, "--not", "--branches", "--remotes", "--tags").trim().toInt()
+
+    /** The submodules that the work tree [root] checked out, by the name their git dirs have in its own. */
+    fun submodules(root: Path): List<String> {
+        val modules = checkNotNull(gitDirs(root)) { "no work tree at $root" }.first.resolve("modules")
+        return if (modules.isDirectory()) modules.listDirectoryEntries().map { it.name }.sorted() else emptyList()
     }
 
-    /** The worktrees of the repository of [mainRoot], the main checkout first, after pruning those whose directory is gone (which still hold their branch until pruned). */
-    fun worktrees(mainRoot: Path): List<Worktree> = listWorktrees(mainRoot, prune = true)
+    /**
+     * Paths `git status` names, relative to the work tree's root with `/`, a folder's ending with it. [changed]: modified,
+     * staged and untracked, submodules with new commits or changes too; [ignored]: a folder an ignore pattern matches is
+     * one entry.
+     */
+    data class Status(val changed: List<String>, val ignored: List<String>)
+
+    fun status(root: Path): Status {
+        val (ignored, changed) = nulSeparated(
+            run(
+                root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames",
+                "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
+            ),
+        ).partition { it.startsWith("!! ") }
+        return Status(changed.map { it.drop(3) }, ignored.map { it.drop(3) })
+    }
 
     /**
      * Safely deletes local [branch] in [mainRoot] once it is no longer checked out anywhere and is proven merged.
@@ -570,7 +599,7 @@ object Git {
             remotes.firstOrNull { def.startsWith("$it/") }?.let { def.removePrefix("$it/") } ?: def
         }.getOrNull()
         check(branch != defaultLocal) { "Branch $branch is the repository's default branch and cannot be deleted." }
-        val trees = knownWorktrees ?: listWorktrees(mainRoot, prune = false)
+        val trees = knownWorktrees ?: listWorktrees(mainRoot)
         check(trees.none { it.branch == branch }) { "Branch $branch is still checked out in a worktree." }
         val ref = "refs/heads/$branch"
         // Prefer `git branch -d` (merged into HEAD or upstream). If HEAD is behind `base` (e.g. `origin/main`),

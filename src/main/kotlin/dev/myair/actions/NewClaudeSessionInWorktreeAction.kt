@@ -19,7 +19,6 @@ import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.PlanStart
 import dev.myair.editor.projectBase
 import dev.myair.prompt.showNewBranchPopup
-import dev.myair.service.ClaudeSessionsService
 import java.awt.Point
 import java.nio.file.Path
 import java.time.LocalDate
@@ -44,10 +43,9 @@ fun popupPoint(e: AnActionEvent): RelativePoint {
 }
 
 /**
- * Starts `claude` with [args] in a new worktree of the repository of [dir] on the local branch of [base], or of a base
- * picked from a popup at [where] when [base] is null ([Git.addWorktree]; a branch it cannot free from another worktree
- * gives a new branch `worktree-<base>-<date>-<id4>` off it), in the worktrees directory of [MyAirSettings],
- * with the `.worktreeinclude` files of the main checkout copied in. A [branch] given is made off the base instead
+ * Starts `claude` with [args] in a worktree of the repository of [dir] on the local branch of [base], or of a base
+ * picked from a popup at [where] when [base] is null ([createWorktree]: a new one, or the idle clean one that holds the
+ * branch already), new ones in the worktrees directory of [MyAirSettings]. A [branch] given is made off the base instead
  * ([Git.addBranchWorktree]) in `<worktrees dir>/<branch>`; with [askBranch] a popup offers that after the base, its name
  * typed or suggested in [showNewBranchPopup]. The session belongs to [dir], and to [plan] if given. [open] starts it once
  * the worktree is made, by default in a session tab.
@@ -75,26 +73,27 @@ fun startInWorktree(
 }
 
 /**
- * A new worktree of [repo] for session [id], on the local branch of [base] ([Git.addWorktree], falling back to a new
- * branch `worktree-<name>`), or on a new [branch] off [base] ([Git.addBranchWorktree]), with the `.worktreeinclude` files
- * copied in. A worktree holding the branch is not removed while a directory of [running] lies in it. Off the EDT.
+ * The worktree of [repo] session [id] starts in, on the local branch of [base] ([Git.addWorktree], falling back to a new
+ * branch `worktree-<name>`), or on a new [branch] off [base] ([Git.addBranchWorktree]). A new one gets the
+ * `.worktreeinclude` files copied in; the clean one that holds the branch already is returned as it is, unless a
+ * directory of [running] lies in it. Off the EDT.
  */
 fun createWorktree(repo: GitRepo, base: String, branch: String?, id: String, running: List<Path>): Path {
     require(base in repo.branches) { "Branch $base is not in ${repo.mainRoot}." }
     val name = branch?.let(::dirName) ?: worktreeName(base, LocalDate.now(), id)
     val path = worktreePath(repo.mainRoot, MyAirSettings.getInstance().worktreesDir, name)
-    if (branch != null) Git.addBranchWorktree(repo.mainRoot, path, branch, base)
-    else Git.addWorktree(repo.mainRoot, path, base, "worktree-$name") { tree -> running.any { it.startsWith(tree) } }
+    val made = if (branch != null) {
+        Git.addBranchWorktree(repo.mainRoot, path, branch, base)
+        path
+    } else Git.addWorktree(repo.mainRoot, path, base, "worktree-$name") { tree -> running.any { it.startsWith(tree) } }
+    if (made != path) return made
     copyIncluded(repo.mainRoot, path, Git.includedFiles(repo.mainRoot))
     declineProjectMcpServers(path)
     return path
 }
 
-/** The directories running sessions started in and work in now. EDT. */
-fun runningDirs(): List<Path> {
-    val sessions = ClaudeSessionsService.getInstance()
-    return sessions.sessions.filter { it.id in sessions.live }.flatMap { listOf(it.cwd, it.workDir) }
-}
+/** The directories sessions started in and work in now, those of `claude` processes without a transcript yet and of open tabs too. EDT. */
+fun runningDirs(): List<Path> = collectActiveWorktreeRefsOnEdt().map { it.dir.toAbsolutePath().normalize() }.distinct()
 
 /** Puts [base] first among the recent bases of [repo]. EDT. */
 fun rememberBase(repo: GitRepo, base: String) =

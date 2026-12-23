@@ -1,10 +1,13 @@
 package dev.myair.worktrees
 
 import dev.myair.actions.ActiveWorktreeRef
+import dev.myair.actions.FileChange
 import dev.myair.actions.Git
 import dev.myair.actions.Worktree
+import dev.myair.actions.WorktreeLosses
 import dev.myair.actions.isPathAtOrUnder
 import dev.myair.actions.mapParallel
+import dev.myair.actions.worktreeLosses
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.service.gitWorktrees
@@ -34,8 +37,8 @@ data class WorktreeListingResult(
 )
 
 /**
- * Phase 1 (fast, off EDT): lists all linked worktrees across [inputs.mainRoots] without mutating git (`prune = false`)
- * and attaches session summaries, open IDE project info, and creation timestamps.
+ * Phase 1 (fast, off EDT): lists all linked worktrees across [inputs.mainRoots], those whose directory is gone too, and
+ * attaches session summaries, open IDE project info, and creation timestamps.
  */
 fun listWorktreesFast(inputs: WorktreeScanInputs): WorktreeListingResult {
     val normalizedRoots = inputs.mainRoots.mapTo(LinkedHashSet()) { it.toAbsolutePath().normalize() }
@@ -43,7 +46,7 @@ fun listWorktreesFast(inputs: WorktreeScanInputs): WorktreeListingResult {
     val errors = ArrayList<String>()
 
     for (mainRoot in normalizedRoots) {
-        val allTrees = runCatching { Git.listWorktrees(mainRoot, prune = false) }.getOrElse { e ->
+        val allTrees = runCatching { Git.listWorktrees(mainRoot) }.getOrElse { e ->
             errors += "Failed to list worktrees for $mainRoot: ${e.message ?: e}"
             continue
         }
@@ -64,26 +67,43 @@ fun listWorktreesFast(inputs: WorktreeScanInputs): WorktreeListingResult {
             } else {
                 rawTree.copy(path = treePath)
             }
-            val openIde = inputs.openProjectDirs
-                .map { it.toAbsolutePath().normalize() }
-                .firstOrNull { isPathAtOrUnder(it, treePath) }
-            val sessionSummary = buildSessionSummary(treePath, inputs)
-            val isDefaultBranch = tree.branch != null && tree.branch == defaultLocal
-
-            items += WorktreeItem(
-                mainRoot = mainRoot,
-                tree = tree,
+            items += worktreeItem(mainRoot, tree, inputs).copy(
                 created = createdByPath[treePath],
-                isDefaultBranch = isDefaultBranch,
-                openIdeProject = openIde,
-                sessions = sessionSummary,
-                details = null,
-                detailsLoaded = false,
+                isDefaultBranch = tree.branch != null && tree.branch == defaultLocal,
+                nested = nestedIn(tree, allTrees),
             )
         }
     }
 
     return WorktreeListingResult(normalizedRoots, items, errors)
+}
+
+/** The record of [tree] of [mainRoot] with what [inputs] say of its sessions and windows, before git is asked. */
+fun worktreeItem(mainRoot: Path, tree: Worktree, inputs: WorktreeScanInputs) = WorktreeItem(
+    mainRoot = mainRoot,
+    tree = tree,
+    created = null,
+    isDefaultBranch = false,
+    openIdeProject = inputs.openProjectDirs.map { it.toAbsolutePath().normalize() }.firstOrNull { isPathAtOrUnder(it, tree.path) },
+    sessions = buildSessionSummary(tree.path.toAbsolutePath().normalize(), inputs),
+)
+
+private fun nestedIn(tree: Worktree, all: List<Worktree>) =
+    all.map { it.path }.filter { isPathAtOrUnder(it, tree.path) && !isPathAtOrUnder(tree.path, it) }
+
+/**
+ * [items] as git and the disk have them now, their disk size left as it was: for the question before a removal, as a list
+ * on screen may be old. One git no longer lists keeps the record it had; [executeWorktreeRemovals] refuses it. Off the EDT.
+ */
+fun rereadWorktrees(items: List<WorktreeItem>): List<WorktreeItem> {
+    val listed = items.map { it.mainRoot }.distinct().associateWith { Git.listWorktrees(it) }
+    val current = items.map { item ->
+        val all = listed.getValue(item.mainRoot)
+        val tree = all.firstOrNull { isPathAtOrUnder(it.path, item.path) && isPathAtOrUnder(item.path, it.path) }
+        if (tree == null) item else item.copy(tree = tree.copy(path = item.path), nested = nestedIn(tree, all))
+    }
+    return enrichWorktreesProgressive(current, measureDiskSize = false)
+        .zip(items) { now, before -> now.copy(details = now.details?.copy(diskSizeBytes = before.diskSizeBytes)) }
 }
 
 /**
@@ -114,13 +134,7 @@ fun inspectWorktreeDetails(
                 // Fallback if base resolution had a problem: still read uncommitted paths directly.
                 Git.uncommitted(treePath).map { abs ->
                     val rel = runCatching { treePath.relativize(abs).toString().replace('\\', '/') }.getOrElse { abs.toString() }
-                    val change = dev.myair.actions.FileChange(
-                        path = rel,
-                        kind = dev.myair.actions.FileChange.Kind.MODIFIED,
-                        added = 0,
-                        removed = 0,
-                        stage = dev.myair.actions.FileChange.Stage.UNCOMMITTED,
-                    )
+                    val change = FileChange(rel, FileChange.Kind.MODIFIED, 0, 0, FileChange.Stage.UNCOMMITTED)
                     DirtyFileInfo(change, classifyFileHint(rel, includedFiles))
                 }
             }
@@ -128,6 +142,14 @@ fun inspectWorktreeDetails(
             gitError = err.message ?: err.toString()
             emptyList()
         }
+    }
+    val losses = runCatching { worktreeLosses(mainRoot, item.tree) }.getOrElse { err ->
+        gitError = err.message ?: err.toString()
+        WorktreeLosses()
+    }
+    // Repositories lying untracked in the worktree and changes in submodules, which the diff above leaves out.
+    val changed = uncommitted + (losses.uncommitted - uncommitted.mapTo(HashSet()) { it.change.path }).map { path ->
+        DirtyFileInfo(FileChange(path, FileChange.Kind.UNTRACKED, 0, 0, FileChange.Stage.UNCOMMITTED), classifyFileHint(path, includedFiles))
     }
 
     // Always evaluate branch fate & commits ahead so dirty/active worktrees still show merged status.
@@ -156,9 +178,10 @@ fun inspectWorktreeDetails(
         fate = fate,
         commitsAhead = commitsAhead,
         isZeroAheadAncestor = isZeroAheadAncestor,
-        uncommitted = uncommitted,
+        uncommitted = changed,
         stashCount = stashCount,
         diskSizeBytes = diskSize,
+        losses = losses,
         gitError = gitError,
     )
     return item.copy(details = details, detailsLoaded = true)

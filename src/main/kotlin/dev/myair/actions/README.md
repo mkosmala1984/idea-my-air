@@ -21,8 +21,10 @@ there by class name, so moving or renaming one means updating that file too.
   - `run(dir, vararg args, input, ok)` / `bytes(...)`: run `git` in `dir`. Any exit code outside `ok` (default `{0}`) throws `GitFailure` with git's stderr.
   - `mainRoot(dir)`: the main checkout's root, also from inside a linked worktree (`--git-common-dir`).
   - `mainCheckout(dir)`: the same read from the files git keeps, so callable on the EDT.
-  - `worktrees(mainRoot): List<Worktree>`: the main checkout first, after pruning those whose directory is gone.
-  - `listWorktrees(mainRoot, prune): List<Worktree>` and `pruneWorktrees(mainRoot)`: list worktrees with optional pruning (`Worktree.prunableReason` for missing directories).
+  - `listWorktrees(mainRoot): List<Worktree>`: the main checkout first, those whose directory is gone too (`Worktree.prunableReason`); `worktrees(mainRoot)`: without those.
+  - `forgetWorktree(mainRoot, path)`: drops git's record of one worktree whose directory is gone; `releaseMissing(mainRoot, branch)`: of the one that still holds `branch`.
+  - `strandedCommits(mainRoot, head)`: how many commits of `head` no branch, remote branch or tag holds. `submodules(root)`: those checked out in the work tree.
+  - `status(root): Status(changed, ignored)`: the paths `git status` names, ignored folders as one entry.
   - `resolveCommit(dir, ref)`, `isAncestorRef(root, commit, of)`, `commitsAhead(root, branch, base)`.
   - `deleteMergedBranch(mainRoot, branch, base, protectedBranches)`: safely deletes a local branch once no worktree checks it out and it is proven merged into `HEAD` or `base`; refuses protected, default, checked-out, and unmerged branches.
   - `changedLines(root, from)`: old-side line ranges by path of `git diff -U0 <from>`; null when `from` is no commit or not an ancestor of HEAD (after a rebase).
@@ -40,8 +42,8 @@ there by class name, so moving or renaming one means updating that file too.
   - `branchFate(root, branch): BranchFate?`: commits its upstream (else its base) lacks and the first-parent merge into its base holding its tip; null when the branch is missing or is its own base.
   - `uncommitted(root)`: absolute paths of the files differing from HEAD, untracked ones included.
   - `show(root, commit, path)`: file bytes at a commit.
-  - `addWorktree(mainRoot, path, pick, fallback, inUse)`, `addBranchWorktree(mainRoot, path, branch, base[, startPoint])`.
-  - `removeWorktree(mainRoot, tree, inUse)`: removes a linked worktree; throws, removing nothing, for the main checkout, a locked tree, one with a directory in use and one with uncommitted changes (no force, no fallback).
+  - `addWorktree(mainRoot, path, pick, fallback, inUse): Path`: the worktree the pick's branch is checked out in, a new one or the one that holds it; `addBranchWorktree(mainRoot, path, branch, base[, startPoint])`.
+  - `removeWorktree(mainRoot, tree, accepted, inUse)`: removes a linked worktree; throws, removing nothing, when `removalBlock` names a reason or it holds more than `accepted` that is kept nowhere else (`worktreeLosses`).
   - `remotes(root)`: the remote names.
   - `remoteUrl(dir, remote)`: fetch URL of `remote`, or null outside a repository or when missing.
   - `fetchBranch(mainRoot, branch, remote)`: fetches `branch` from `remote` (`git fetch -- <remote> <branch>`).
@@ -61,8 +63,8 @@ there by class name, so moving or renaming one means updating that file too.
 ### Worktree helpers (`Worktrees.kt`, no IDE dependencies)
 
 - `baseChoices(branches, default, recent): BaseChoices` (popup order: default, recent, rest) and `pushRecent`, both bounded by `MAX_RECENT_BASES = 5`.
-- `defaultBranch(remotes, originHead, local)`, `worktreeName(base, date, id)` (`<base>-<date>-<id4>`), `dirName(branch)`, `worktreePath(mainRoot, setting, name)`.
-- `parseBranches(refs)`, `nearestBases(refs, branch, keepContaining)`, `parseWorktrees(porcelain): List<Worktree>`, `copyIncluded(mainRoot, worktree, files)`.
+- `defaultBranch(remotes, originHead, local)`, `worktreeName(base, date, id)` (`<base>-<date>-<id4>`), `ownBranch(base, date, id)` (`worktree-<that>`, for a run that must not move its base), `dirName(branch)`, `worktreePath(mainRoot, setting, name)`.
+- `parseBranches(refs)`, `nearestBases(refs, branch, keepContaining)`, `parseWorktrees(porcelain): List<Worktree>`, `removalBlock(all, tree, inUse): String?` (why a worktree must stay whatever is accepted: main checkout, locked, in use, holds another), `copyIncluded(mainRoot, worktree, files)`.
 - `discoverProjectMcpServers(dir)` and `declineProjectMcpServers(worktree)`: collects `.mcp.json` server names from `dir` and its ancestors, and adds undecided ones to the worktree's `.claude/settings.local.json` `disabledMcpjsonServers`.
 
 ### Starting sessions
@@ -104,8 +106,9 @@ there by class name, so moving or renaming one means updating that file too.
 - `runClaude(args, dir, input, timeout, env)`: runs a `claude` command line, writing `input` to stdin, and returns its stdout; `env` defaults to `profileEnv` of the `default` profile.
 - `processBuilder(args, dir, env)`: a `ProcessBuilder` with the IDE's environment changed by `env`, a null value removing the variable.
 
-- `WorktreeCleanupModel.kt` (no IDE dependencies): `CleanupCategory` (`MERGED_CLEAN`, `EMPTY_OR_STALE`, `BLOCKED`), `BlockReason`, `ActiveWorktreeRef`, `CleanupCandidate`, `CleanupScanResult`, `CleanupPlanItem`, `CleanupItemOutcome`, `CleanupReport`, `isPathAtOrUnder`, `discoverMainRoots`, `describeBlockReason`, `scanWorktreesForCleanup`, `executeWorktreeCleanup`.
-- `WorktreeCleanupDialog.kt`: `CleanUpWorktreesAction` (Tools menu, `dev.myair.CleanUpWorktrees`), `WorktreeCleanupDialog`, `showWorktreeCleanup`, `collectAllCandidateDirsOnEdt`, `collectActiveWorktreeRefsOnEdt`, `collectOpenProjectDirsOnEdt`.
+- `WorktreeLosses.kt` (no IDE dependencies): `WorktreeLosses(uncommitted, stranded, ignored, submodules)` (`isEmpty`, `minus`, `describe(names)`), `worktreeLosses(mainRoot, tree)`, `isRegenerated(path)`, `counted(count, noun)`.
+- `WorktreeCleanupModel.kt` (no IDE dependencies): `BlockReason`, `describeBlockReason`, `ActiveWorktreeRef`, `isPathAtOrUnder`, `discoverMainRoots`, `internal mapParallel`.
+- `WorktreeCleanupDialog.kt` (collectors, no dialog): `collectAllCandidateDirsOnEdt`, `collectActiveWorktreeRefsOnEdt`, `collectOpenProjectDirsOnEdt`, `liveDirsNow` (off the EDT).
 - `VariantFanOut.kt` (no IDE dependencies): `VariantSpec`, `FanOutPlan`, `variantSlug`, `variantShortLabel`, `fanOutBranchName`, `fanOutInitialTitle`, `fanOutGroupFolderName`, `planVariantFanOut`, `createFanOutWorktrees` (atomic creation from one `baseCommit` with rollback on failure).
 - `VariantFanOutRunner.kt`: `startVariantFanOut` (creates parallel worktrees off one base commit, groups sessions in a `SessionFolders` subfolder, records the batch in `FanOutStore`, and starts all tabs immediately).
 - `BranchNames.kt`:
@@ -128,10 +131,13 @@ there by class name, so moving or renaming one means updating that file too.
   `GitState.problem`, with `changes == null`. Another base is never put in its place.
 - `defaultBranch`: with an `origin` remote, `origin/HEAD` must be set; without one, exactly one of local `main`/`master` must exist. Otherwise it throws.
 - `baseChoices` requires `default in branches`. `createWorktree` requires `base in repo.branches`.
-- `Git.addWorktree` removes another worktree that holds the branch only when all of these hold: it is not the main
-  checkout, it is not locked, it is not `inUse` (no running session's `cwd`/`workDir` lies in it, `runningDirs`),
-  and it is clean (`status --porcelain --untracked-files=all` is empty). Otherwise it creates the new branch
-  `fallback` off the pick (`addBranchWorktree`).
+- `Git.addWorktree` removes no worktree. It returns the one that holds the branch, as it is, when all of these hold: it
+  is not the main checkout, it is not locked, it is not `inUse` (no directory of a running session or an open tab lies
+  in it, `runningDirs`), and it is clean (`status --porcelain --untracked-files=all` is empty). Otherwise it creates
+  the new branch `fallback` off the pick (`addBranchWorktree`). Callers start in the path returned.
+- Nothing runs `git worktree prune`: a drive not mounted looks like directories gone, and for a detached HEAD the record
+  may be all that names its commits. `Git.forgetWorktree` drops one record.
+- A worktree is removed only without `worktreeLosses`, or with those the user was asked about and accepted.
 - `addBranchWorktree` uses `--no-track` and always stores the base (`branch.<branch>.myAirBase`).
 - `parseWorktrees` expects each block to open with `worktree `, and the main checkout comes first.
 - `dirName` throws on a branch with no letters or digits. `branchName` throws unless Haiku's reply is one slug line

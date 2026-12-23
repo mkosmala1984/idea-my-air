@@ -2,6 +2,7 @@ package dev.myair.dashboard
 
 import dev.myair.actions.Git
 import dev.myair.actions.Worktree
+import dev.myair.actions.WorktreeLosses
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
@@ -10,14 +11,12 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Instant
 import kotlin.io.path.createDirectories
-import kotlin.io.path.exists
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WorktreeCleanupTest {
@@ -203,16 +202,39 @@ class WorktreeCleanupTest {
         assertEquals(setOf(cleanOrphan.normalize(), dirtyOrphan.normalize(), lockedOrphan.normalize()), byPath.keys)
 
         val cleanEntry = byPath.getValue(cleanOrphan.normalize())
-        assertEquals(OrphanedWorktree(repo, cleanOrphan, "feat/clean-orphan", clean = true, locked = false), cleanEntry)
+        assertEquals(OrphanedWorktree(repo, cleanOrphan, "feat/clean-orphan", WorktreeLosses(), locked = false), cleanEntry)
         assertTrue(cleanEntry.removable)
 
         val dirtyEntry = byPath.getValue(dirtyOrphan.normalize())
-        assertEquals(OrphanedWorktree(repo, dirtyOrphan, "feat/dirty-orphan", clean = false, locked = false), dirtyEntry)
+        assertEquals(OrphanedWorktree(repo, dirtyOrphan, "feat/dirty-orphan", WorktreeLosses(listOf("untracked.txt")), locked = false), dirtyEntry)
         assertFalse(dirtyEntry.removable)
+        assertTrue(dirtyEntry.discardable)
 
         val lockedEntry = byPath.getValue(lockedOrphan.normalize())
-        assertEquals(OrphanedWorktree(repo, lockedOrphan, null, clean = true, locked = true), lockedEntry)
-        assertFalse(lockedEntry.removable)
+        assertEquals(OrphanedWorktree(repo, lockedOrphan, null, WorktreeLosses(), locked = true), lockedEntry)
+        assertFalse(lockedEntry.removable || lockedEntry.discardable)
+    }
+
+    @Test
+    fun `an orphan with commits on no branch or a file git ignores is not clean, and one git cannot read is neither removable nor discardable`() {
+        val repo = initRepo("repo")
+        repo.resolve(".git/info").createDirectories().resolve("exclude").writeText("notes.md\n")
+        val detached = addLinkedWorktree(repo, dir.resolve("detached"))
+        git(detached, "commit", "--allow-empty", "-m", "on no branch")
+        val notes = addLinkedWorktree(repo, dir.resolve("notes"), "feat/notes").also { it.resolve("notes.md").writeText("x") }
+        val broken = addLinkedWorktree(repo, dir.resolve("broken"), "feat/broken")
+        Git.gitDirs(broken)!!.first.resolve("index").writeBytes("no index".toByteArray())
+
+        val byPath = scanWorktrees(setOf(repo), emptyList(), emptySet(), emptyMap(), emptyList()).orphaned.associateBy { it.path }
+        for ((path, losses) in listOf(detached to WorktreeLosses(stranded = 1), notes to WorktreeLosses(ignored = listOf("notes.md")))) {
+            val orphan = byPath.getValue(path)
+            assertEquals(losses, orphan.losses)
+            assertFalse(orphan.removable)
+            assertTrue(orphan.discardable)
+        }
+        val unread = byPath.getValue(broken)
+        assertFalse(unread.clean || unread.removable || unread.discardable)
+        assertTrue(unread.problem!!.isNotBlank())
     }
 
     @Test
@@ -266,7 +288,7 @@ class WorktreeCleanupTest {
             scan.sessionWorktrees["s-locked"],
         )
         assertEquals(
-            WorktreeStatus(wtDirty, "feat/dirty", repo, WorktreeEligibility.Ineligible("Worktree has uncommitted changes")),
+            WorktreeStatus(wtDirty, "feat/dirty", repo, WorktreeEligibility.Ineligible("Worktree has 1 uncommitted file (edit.txt)")),
             scan.sessionWorktrees["s-dirty"],
         )
         assertEquals(
@@ -320,7 +342,7 @@ class WorktreeCleanupTest {
         // Settled and no longer running -> now detected as clean orphaned worktree.
         val orphanedScan = scanWorktrees(setOf(repo), listOf(s1), settled = setOf("s1"), emptyMap(), emptyList())
         assertFalse("s1" in orphanedScan.sessionWorktrees)
-        assertEquals(listOf(OrphanedWorktree(repo, wt, "feat/lifecycle", clean = true, locked = false)), orphanedScan.orphaned)
+        assertEquals(listOf(OrphanedWorktree(repo, wt, "feat/lifecycle", WorktreeLosses(), locked = false)), orphanedScan.orphaned)
     }
 
     @Test
@@ -339,7 +361,7 @@ class WorktreeCleanupTest {
 
         assertEquals(1, scan.errors.size)
         assertContains(scan.errors.single(), invalidRoot.toString())
-        assertEquals(listOf(OrphanedWorktree(validRepo, orphan, "feat/ok", clean = true, locked = false)), scan.orphaned)
+        assertEquals(listOf(OrphanedWorktree(validRepo, orphan, "feat/ok", WorktreeLosses(), locked = false)), scan.orphaned)
     }
 
     @Test
@@ -384,106 +406,6 @@ class WorktreeCleanupTest {
     }
 
     @Test
-    fun `removeWorktreesBatch removes clean linked worktrees from disk via real git`() {
-        val repo = initRepo("repo")
-        val wt1 = addLinkedWorktree(repo, dir.resolve("wt-clean-1"), "feat/one")
-        val wt2 = addLinkedWorktree(repo, dir.resolve("wt-clean-2"), branch = null)
-
-        val scan = scanWorktrees(
-            mainRoots = setOf(repo),
-            sessions = listOf(session("s1", wt1), session("s2", wt2)),
-            settled = emptySet(),
-            live = emptyMap(),
-            runningDirs = emptyList(),
-        )
-        val rows = listOf(
-            cleanupRow("s1", scan.sessionWorktrees["s1"], wt1),
-            cleanupRow("s2", scan.sessionWorktrees["s2"], wt2),
-        )
-        val targets = batchRemovalTargets(rows, emptyList())
-        val outcomes = removeWorktreesBatch(targets) { false }
-
-        assertEquals(2, outcomes.size)
-        assertTrue(outcomes.all { it.error == null })
-        assertFalse(wt1.exists())
-        assertFalse(wt2.exists())
-        assertEquals(listOf(repo.normalize()), Git.worktrees(repo).map { it.path.normalize() })
-    }
-
-    @Test
-    fun `removeWorktreesBatch mixes clean, post-scan dirty, locked, and in-use trees without aborting safe removals`() {
-        val repo = initRepo("repo")
-        val clean1 = addLinkedWorktree(repo, dir.resolve("clean-1"), "feat/clean-1")
-        val dirtyAfterScan = addLinkedWorktree(repo, dir.resolve("dirty-later"), "feat/dirty-later")
-        val lockedAfterScan = addLinkedWorktree(repo, dir.resolve("locked-later"), "feat/locked-later")
-        val inUseTree = addLinkedWorktree(repo, dir.resolve("in-use"), "feat/in-use")
-        val clean2 = addLinkedWorktree(repo, dir.resolve("clean-2"), "feat/clean-2")
-
-        val sessions = listOf(
-            session("s-clean-1", clean1),
-            session("s-dirty", dirtyAfterScan),
-            session("s-locked", lockedAfterScan),
-            session("s-in-use", inUseTree),
-            session("s-clean-2", clean2),
-        )
-        val scan = scanWorktrees(setOf(repo), sessions, emptySet(), emptyMap(), emptyList())
-        val targets = batchRemovalTargets(
-            sessions.map { cleanupRow(it.id, scan.sessionWorktrees[it.id], it.cwd) },
-            emptyList(),
-        )
-        assertEquals(5, targets.size)
-
-        // Mutate state between scan and execution: dirty one, lock one, and report one as running inUse.
-        dirtyAfterScan.resolve("changed.txt").writeText("uncommitted after scan\n")
-        git(repo, "worktree", "lock", lockedAfterScan.toString())
-
-        val outcomes = removeWorktreesBatch(targets) { tree -> isPathUnder(inUseTree, tree) }
-        assertEquals(5, outcomes.size)
-
-        val bySession = outcomes.associateBy { it.target.sessionIds.single() }
-        assertNull(bySession.getValue("s-clean-1").error)
-        assertNull(bySession.getValue("s-clean-2").error)
-        assertFalse(clean1.exists())
-        assertFalse(clean2.exists())
-
-        val dirtyError = bySession.getValue("s-dirty").error
-        assertNotNull(dirtyError)
-        assertContains(dirtyError, "uncommitted")
-        assertTrue(dirtyAfterScan.exists())
-
-        val lockedError = bySession.getValue("s-locked").error
-        assertNotNull(lockedError)
-        assertTrue(lockedAfterScan.exists())
-
-        val inUseError = bySession.getValue("s-in-use").error
-        assertNotNull(inUseError)
-        assertContains(inUseError, "session is running")
-        assertTrue(inUseTree.exists())
-
-        // Also verify direct RemovalTarget with locked = true reports "locked" safely.
-        val lockedTarget = RemovalTarget(repo, Worktree(lockedAfterScan, "feat/locked-later", locked = true), listOf("s-locked"))
-        val lockedOutcome = removeWorktreesBatch(listOf(lockedTarget)) { false }.single()
-        val directLockedError = lockedOutcome.error
-        assertNotNull(directLockedError)
-        assertContains(directLockedError, "locked")
-        assertTrue(lockedAfterScan.exists())
-
-        // Also verify a target pointing to the main checkout is refused safely without touching the repo.
-        val mainTarget = RemovalTarget(repo, Worktree(repo, "main", locked = false), listOf("s-main"))
-        val mainOutcome = removeWorktreesBatch(listOf(mainTarget)) { false }.single()
-        val mainError = mainOutcome.error
-        assertNotNull(mainError)
-        assertContains(mainError, "main checkout")
-        assertTrue(repo.exists())
-
-        val remainingPaths = Git.worktrees(repo).map { it.path.normalize() }.toSet()
-        assertEquals(
-            setOf(repo.normalize(), dirtyAfterScan.normalize(), lockedAfterScan.normalize(), inUseTree.normalize()),
-            remainingPaths,
-        )
-    }
-
-    @Test
     fun `withoutWorktrees prunes removed orphaned and session worktrees immediately using normalized paths`() {
         val repo = dir.resolve("repo")
         val wt1 = dir.resolve("wt-1")
@@ -496,51 +418,16 @@ class WorktreeCleanupTest {
                 "s2" to WorktreeStatus(wt2, "feat/2", repo, WorktreeEligibility.Eligible),
             ),
             orphaned = listOf(
-                OrphanedWorktree(repo, wt2, "feat/2", clean = true, locked = false),
-                OrphanedWorktree(repo, wt3, "feat/3", clean = true, locked = false),
+                OrphanedWorktree(repo, wt2, "feat/2", WorktreeLosses(), locked = false),
+                OrphanedWorktree(repo, wt3, "feat/3", WorktreeLosses(), locked = false),
             ),
             errors = listOf("some error"),
         )
 
         val pruned = scan.withoutWorktrees(listOf(dir.resolve("sub/../wt-1"), wt2))
         assertEquals(emptyMap(), pruned.sessionWorktrees)
-        assertEquals(listOf(OrphanedWorktree(repo, wt3, "feat/3", clean = true, locked = false)), pruned.orphaned)
+        assertEquals(listOf(OrphanedWorktree(repo, wt3, "feat/3", WorktreeLosses(), locked = false)), pruned.orphaned)
         assertEquals(listOf("some error"), pruned.errors)
         assertEquals(scan, scan.withoutWorktrees(emptyList()))
-    }
-
-    @Test
-    fun `removeWorktreesBatch with force removes uncommitted worktrees while still refusing locked, in-use, and main checkout`() {
-        val repo = initRepo("repo")
-        val dirtyTree = addLinkedWorktree(repo, dir.resolve("wt-dirty"), "feat/dirty")
-        dirtyTree.resolve("untracked.txt").writeText("wip\n")
-
-        val lockedDirtyTree = addLinkedWorktree(repo, dir.resolve("wt-locked-dirty"), "feat/locked-dirty", locked = true)
-        lockedDirtyTree.resolve("untracked.txt").writeText("wip\n")
-
-        val inUseDirtyTree = addLinkedWorktree(repo, dir.resolve("wt-in-use-dirty"), "feat/in-use-dirty")
-        inUseDirtyTree.resolve("untracked.txt").writeText("wip\n")
-
-        val targets = listOf(
-            RemovalTarget(repo, Worktree(dirtyTree, "feat/dirty", locked = false), listOf("dirty")),
-            RemovalTarget(repo, Worktree(lockedDirtyTree, "feat/locked-dirty", locked = true), listOf("locked")),
-            RemovalTarget(repo, Worktree(inUseDirtyTree, "feat/in-use-dirty", locked = false), listOf("in-use")),
-            RemovalTarget(repo, Worktree(repo, "main", locked = false), listOf("main")),
-        )
-
-        val outcomes = removeWorktreesBatch(targets, force = true) { tree -> isPathUnder(inUseDirtyTree, tree) }
-        val byTag = outcomes.associateBy { it.target.sessionIds.single() }
-
-        assertNull(byTag.getValue("dirty").error)
-        assertFalse(dirtyTree.exists())
-
-        assertContains(byTag.getValue("locked").error!!, "locked")
-        assertTrue(lockedDirtyTree.exists())
-
-        assertContains(byTag.getValue("in-use").error!!, "session is running")
-        assertTrue(inUseDirtyTree.exists())
-
-        assertContains(byTag.getValue("main").error!!, "main checkout")
-        assertTrue(repo.exists())
     }
 }

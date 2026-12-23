@@ -10,8 +10,10 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 class WorktreesTest {
     private val branches = listOf("main", "a", "b", "c", "origin/main", "origin/x")
@@ -66,6 +68,58 @@ class WorktreesTest {
         val root = Path.of("E:/repo")
         assertEquals(Path.of("E:/repo/.claude/worktrees/ab12cd34"), worktreePath(root, ".claude/worktrees", "ab12cd34"))
         assertEquals(Path.of("D:/wt/ab12cd34"), worktreePath(root, "D:/wt", "ab12cd34"))
+    }
+
+    @Test
+    fun `a worktree list entry carries its branch, commit, lock and why git calls it prunable`() {
+        val porcelain = """
+            worktree E:/repo
+            HEAD 1111111111111111111111111111111111111111
+            branch refs/heads/main
+
+            worktree E:/wt/detached
+            HEAD 2222222222222222222222222222222222222222
+            detached
+            locked in use
+
+            worktree E:/wt/gone
+            HEAD 3333333333333333333333333333333333333333
+            branch refs/heads/feature/x
+            prunable gitdir file points to non-existent location
+
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                Worktree(Path.of("E:/repo"), "main", locked = false, head = "1".repeat(40)),
+                Worktree(Path.of("E:/wt/detached"), null, locked = true, head = "2".repeat(40)),
+                Worktree(Path.of("E:/wt/gone"), "feature/x", locked = false, "gitdir file points to non-existent location", "3".repeat(40)),
+            ),
+            parseWorktrees(porcelain),
+        )
+    }
+
+    @Test
+    fun `a worktree must stay when it is the main checkout, locked, in use or holds another worktree`() {
+        val main = Worktree(Path.of("E:/repo"), "main", locked = false)
+        val outer = Worktree(Path.of("E:/wt/outer"), "outer", locked = false)
+        val inner = Worktree(Path.of("E:/wt/outer/.claude/worktrees/inner"), "inner", locked = false)
+        val sibling = Worktree(Path.of("E:/wt/outer-2"), "sibling", locked = false)
+        val locked = Worktree(Path.of("E:/wt/locked"), "locked", locked = true)
+        val all = listOf(main, outer, inner, sibling, locked)
+        val idle: (Path) -> Boolean = { false }
+        assertContains(removalBlock(all, main, idle)!!, "main checkout")
+        assertContains(removalBlock(all, outer, idle)!!, "contains E:")
+        assertContains(removalBlock(all, locked, idle)!!, "locked")
+        assertContains(removalBlock(all, sibling) { it == sibling.path }!!, "session is running")
+        assertNull(removalBlock(all, sibling, idle))
+        assertNull(removalBlock(all, inner, idle))
+    }
+
+    @Test
+    fun `the branch a session gets for itself names the base, the date and the session, never the base alone`() {
+        val date = LocalDate.of(2026, 12, 23)
+        assertEquals("worktree-main-2026-12-23-3fb8", ownBranch("main", date, "3fb8816a-812b-4758"))
+        assertEquals("worktree-origin-release-1-2026-12-23-3fb8", ownBranch("origin/release/1", date, "3fb8816a-812b-4758"))
     }
 
     @Test

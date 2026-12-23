@@ -1,5 +1,6 @@
 package dev.myair.dashboard
 
+import dev.myair.actions.WorktreeLosses
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.claude.SessionStatus
@@ -145,15 +146,24 @@ data class WorktreeStatus(
     val eligibility: WorktreeEligibility,
 )
 
-/** A linked worktree on disk with no active or unsettled session using it. */
+/**
+ * A linked worktree on disk with no active or unsettled session using it. [losses]: what only it holds, null when git
+ * could not tell, as [problem] says then.
+ */
 data class OrphanedWorktree(
     val mainRoot: Path,
     val path: Path,
     val branch: String?,
-    val clean: Boolean,
+    val losses: WorktreeLosses?,
     val locked: Boolean,
+    val problem: String? = null,
 ) {
+    /** Whether removing it destroys nothing. */
+    val clean: Boolean get() = losses?.isEmpty == true
     val removable: Boolean get() = clean && !locked
+
+    /** Whether it can be removed once the user agreed to lose what only it holds. */
+    val discardable: Boolean get() = losses != null && !clean && !locked
 }
 
 /** A session row in Cleanup paired with its linked worktree status, if any. */

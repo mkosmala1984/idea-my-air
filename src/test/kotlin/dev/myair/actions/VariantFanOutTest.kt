@@ -150,6 +150,6 @@ class VariantFanOutTest {
         assertFalse(plan.specs[0].worktreePath.exists())
         val branches = git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads").lines().toSet()
         assertEquals(setOf("main"), branches)
-        assertEquals(listOf(repo.normalize()), Git.listWorktrees(repo, prune = false).map { it.path.normalize() })
+        assertEquals(listOf(repo.normalize()), Git.listWorktrees(repo).map { it.path.normalize() })
     }
 }

@@ -2,10 +2,13 @@ package dev.myair.actions
 
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.ProjectManager
+import dev.myair.claude.LiveSessionRegistry
 import dev.myair.editor.SessionTerminals
 import dev.myair.planview.sessionFileOf
 import dev.myair.service.ClaudeSessionsService
+import dev.myair.store.ProfileStore
 import java.nio.file.Path
+import kotlin.io.path.isDirectory
 
 /** Collects candidate repository directories across open projects, bound folders, and listed sessions. EDT. */
 fun collectAllCandidateDirsOnEdt(): Set<Path> {
@@ -46,6 +49,13 @@ fun collectActiveWorktreeRefsOnEdt(): List<ActiveWorktreeRef> {
     }
     return refs
 }
+
+/**
+ * The directories the `claude` processes of every profile started in, read from their registries now, as the service's
+ * list may lag. Throws when one cannot be read: a worktree is not to be removed on the guess that nothing runs in it. Off the EDT.
+ */
+fun liveDirsNow(): List<Path> = ProfileStore.getInstance().all().map { it.dir.resolve("sessions") }.filter { it.isDirectory() }
+    .flatMap { sessions -> LiveSessionRegistry(sessions).read().values.map { it.cwd } }
 
 /** Open IntelliJ project directories on the EDT; linked worktrees opened as IDE windows are protected from deletion. */
 fun collectOpenProjectDirsOnEdt(): List<Path> =

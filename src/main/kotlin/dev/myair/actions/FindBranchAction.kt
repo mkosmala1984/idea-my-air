@@ -5,6 +5,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.DocumentAdapter
@@ -128,7 +129,7 @@ private class FindBranchPanel(
 
     private fun BranchMatch.describe(): String = when {
         main -> "$name  (main checkout)"
-        worktree != null -> "$name" + (if (worktree.locked) "  [locked]" else "") + (if (running.any { it.startsWith(worktree.path) }) "  [session running]" else "")
+        worktree != null -> "$name" + (if (worktree.locked) "  [locked]" else "") + (if (running.any { it.startsWith(worktree.path) }) "  [in use by a session]" else "")
         remoteOnly -> "$name  (remote only, no worktree)"
         else -> "$name  (no worktree)"
     }
@@ -161,10 +162,18 @@ private class FindBranchPanel(
 
     private fun new() = picked { m -> create("Creating worktree") { id -> createWorktree(repo, m.ref, null, id, running) } }
 
+    /** Asks only when the worktree holds something no other place does; uncommitted changes refuse the removal whatever the answer. */
     private fun recreate() = picked { m ->
-        create("Recreating worktree") { id ->
-            Git.removeWorktree(repo.mainRoot, m.worktree!!) { tree -> running.any { it.startsWith(tree) } }
-            createWorktree(repo, m.name, null, id, running)
+        val tree = m.worktree!!
+        background(project, "Reading ${tree.path.fileName}", { worktreeLosses(repo.mainRoot, tree).copy(uncommitted = emptyList()) }) { losses ->
+            val question = "Recreating ${tree.path} deletes for good:\n\n" + losses.describe(names = 10).joinToString("\n") { "• $it" }
+            if (!losses.isEmpty && Messages.showYesNoDialog(project, question, "Recreate Worktree", "Recreate", "Cancel", Messages.getWarningIcon()) != Messages.YES) return@background
+            val inTabs = runningDirs()
+            create("Recreating worktree") { id ->
+                val inUse = inTabs + liveDirsNow()
+                Git.removeWorktree(repo.mainRoot, tree, losses) { dir -> inUse.any { it.startsWith(dir) } }
+                createWorktree(repo, m.name, null, id, inUse)
+            }
         }
     }
 

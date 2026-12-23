@@ -162,7 +162,7 @@ fun createFanOutWorktrees(
         // without touching any pre-existing directory not registered as a git worktree.
         current?.let { failing ->
             runCatching {
-                val registered = Git.listWorktrees(plan.mainRoot, prune = false)
+                val registered = Git.listWorktrees(plan.mainRoot)
                     .firstOrNull { it.path.normalize() == failing.worktreePath.normalize() }
                 if (registered != null) Git.removeWorktree(plan.mainRoot, registered) { false }
             }

@@ -3,6 +3,7 @@ package dev.myair.dashboard
 import dev.myair.actions.Git
 import dev.myair.actions.Worktree
 import dev.myair.actions.mapParallel
+import dev.myair.actions.worktreeLosses
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import java.nio.file.Path
@@ -32,12 +33,6 @@ data class RemovalTarget(
     val sessionIds: List<String>,
 )
 
-/** Per-target result from [removeWorktreesBatch]; [error] is null when removal succeeded. */
-data class RemovalOutcome(
-    val target: RemovalTarget,
-    val error: String?,
-)
-
 /** Segment-safe check of whether [path] equals or lies within [root] after normalizing both to absolute paths. */
 fun isPathUnder(path: Path, root: Path): Boolean =
     path.toAbsolutePath().normalize().startsWith(root.toAbsolutePath().normalize())
@@ -62,7 +57,7 @@ fun collectMainRoots(candidateDirs: Collection<Path>): Set<Path> {
 /**
  * Scans linked worktrees across [mainRoots], mapping non-settled [sessions] whose `workDir` or `cwd` lies under a
  * linked worktree to its [WorktreeStatus], and collecting [OrphanedWorktree]s used by no non-settled session or
- * active directory ([runningDirs] / [live]). Off EDT.
+ * active directory ([runningDirs] / [live]). Only looks: worktrees whose directory is gone are left out, not pruned. Off EDT.
  */
 fun scanWorktrees(
     mainRoots: Set<Path>,
@@ -88,19 +83,17 @@ fun scanWorktrees(
         }
         // allTrees.first() is the main checkout and is never removable or orphaned.
         val linkedTrees = allTrees.drop(1)
-        val cleanChecks = mapParallel(linkedTrees) { tree ->
-            tree to runCatching { Git.uncommitted(tree.path).isEmpty() }
-        }
-        for ((tree, cleanResult) in cleanChecks) {
-            val isClean = cleanResult.getOrDefault(false)
-            val uncleanReason = cleanResult.exceptionOrNull()?.let { it.message ?: it.toString() }
-                ?: "Worktree has uncommitted changes"
+        val read = mapParallel(linkedTrees) { tree -> tree to runCatching { worktreeLosses(mainRoot, tree) } }
+        for ((tree, result) in read) {
+            val losses = result.getOrNull()
+            val problem = result.exceptionOrNull()?.let { it.message ?: it.toString() }
             val inUse = activeRunningDirs.any { isPathUnder(it, tree.path) }
 
             val eligibility = when {
                 tree.locked -> WorktreeEligibility.Ineligible("Worktree is locked")
                 inUse -> WorktreeEligibility.Ineligible("A session is running in this worktree")
-                !isClean -> WorktreeEligibility.Ineligible(uncleanReason)
+                losses == null -> WorktreeEligibility.Ineligible(checkNotNull(problem))
+                !losses.isEmpty -> WorktreeEligibility.Ineligible("Worktree has " + losses.describe().joinToString("; "))
                 else -> WorktreeEligibility.Eligible
             }
             val status = WorktreeStatus(tree.path, tree.branch, mainRoot, eligibility)
@@ -129,8 +122,9 @@ fun scanWorktrees(
                     mainRoot = mainRoot,
                     path = tree.path,
                     branch = tree.branch,
-                    clean = isClean,
+                    losses = losses,
                     locked = tree.locked,
+                    problem = problem,
                 )
             }
         }
@@ -163,20 +157,3 @@ fun batchRemovalTargets(
                 sessionIds = entries.map { it.first }.distinct(),
             )
         }
-
-/**
- * Executes [Git.removeWorktree] for each target in [targets], never aborting remaining removals on failure. Off EDT.
- * When [force] is true, uncommitted/untracked files in unlocked, unused linked worktrees are discarded.
- */
-fun removeWorktreesBatch(
-    targets: List<RemovalTarget>,
-    force: Boolean = false,
-    inUse: (Path) -> Boolean,
-): List<RemovalOutcome> =
-    targets.map { target ->
-        val error = runCatching {
-            if (force) Git.forceRemoveWorktree(target.mainRoot, target.tree, inUse)
-            else Git.removeWorktree(target.mainRoot, target.tree, inUse)
-        }.exceptionOrNull()?.let { it.message ?: it.toString() }
-        RemovalOutcome(target, error)
-    }

@@ -4,6 +4,8 @@ import dev.myair.actions.BlockReason
 import dev.myair.actions.BranchFate
 import dev.myair.actions.FileChange
 import dev.myair.actions.Worktree
+import dev.myair.actions.WorktreeLosses
+import dev.myair.actions.counted
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.SessionStatus
 import java.nio.file.FileVisitResult
@@ -15,9 +17,9 @@ import java.time.Instant
 
 /** High-level safety verdict for triaging a linked worktree. */
 enum class SafetyVerdict(val label: String) {
-    /** Clean, unlocked, no active/pinned/unsettled sessions, and merged, 0 commits ahead, or prunable. */
+    /** Nothing in it is kept nowhere else, it is unlocked, without active/pinned/unsettled sessions, and merged, 0 commits ahead, or its directory is gone. */
     SAFE("Safe to Remove"),
-    /** No hard process/window/lock blocker, but has dirty files, unsettled/pinned sessions, or unmerged commits. */
+    /** No hard process/window/lock blocker, but has dirty or ignored files or commits only it holds, unsettled/pinned sessions, or unmerged commits. */
     REVIEW("Needs Review"),
     /** Protected right now: locked, live Claude process, open IDE window, or git error. */
     ACTIVE("Active / Protected"),
@@ -111,6 +113,8 @@ data class WorktreeGitDetails(
     val uncommitted: List<DirtyFileInfo>,
     val stashCount: Int,
     val diskSizeBytes: Long?,
+    /** What only the worktree holds; its uncommitted files are those of [uncommitted]. */
+    val losses: WorktreeLosses,
     val gitError: String?,
 ) {
     val addedLines: Int get() = uncommitted.sumOf { it.change.added }
@@ -122,6 +126,7 @@ data class WorktreeGitDetails(
 
 /**
  * Full inventory record for one linked git worktree. Main checkouts are never represented here.
+ * [nested]: other worktrees of the repository lying inside it, which removing it would take along.
  * [detailsLoaded] is false while the fast phase-1 listing is shown and phase-2 git/disk checks are still running.
  */
 data class WorktreeItem(
@@ -133,6 +138,7 @@ data class WorktreeItem(
     val sessions: SessionSummary,
     val details: WorktreeGitDetails? = null,
     val detailsLoaded: Boolean = false,
+    val nested: List<Path> = emptyList(),
 ) {
     val path: Path get() = tree.path
     val name: String get() = (tree.path.fileName ?: tree.path).toString()
@@ -143,6 +149,8 @@ data class WorktreeItem(
     val isMerged: Boolean get() = details?.fate?.merged != null && !isDefaultBranch
     val commitsAhead: Int? get() = details?.commitsAhead
     val unpushedCommits: Int get() = details?.fate?.unpushed ?: 0
+    /** Commits of [branch] its base lacks; the branch keeps them when the worktree goes. */
+    val unmergedCommits: Int get() = if (isMerged) 0 else commitsAhead ?: 0
     val diskSizeBytes: Long? get() = details?.diskSizeBytes
 
     /** Hard blockers that prevent any removal (including force/stash removal). */
@@ -163,6 +171,7 @@ data class WorktreeItem(
             for (extra in sessions.extraLiveLabels) {
                 add(BlockReason.LiveSession(extra))
             }
+            if (nested.isNotEmpty()) add(BlockReason.ContainsWorktrees(nested))
             details?.gitError?.let { add(BlockReason.GitError(it)) }
         }
 
@@ -173,19 +182,17 @@ data class WorktreeItem(
         get() = buildList {
             val d = details
             if (d != null && d.uncommitted.isNotEmpty()) {
-                val n = d.uncommitted.size
                 val note = if (d.hasOnlyNoise) " (config/noise only)" else ""
-                add("$n uncommitted file${if (n == 1) "" else "s"}$note")
+                add(counted(d.uncommitted.size, "uncommitted file") + note)
             }
+            if (d != null) addAll(d.losses.copy(uncommitted = emptyList()).describe())
             if (sessions.pinnedCount > 0) {
                 add("${sessions.pinnedCount} pinned session${if (sessions.pinnedCount == 1) "" else "s"}")
             }
             if (sessions.unsettledCount > 0) {
                 add("${sessions.unsettledCount} unsettled session${if (sessions.unsettledCount == 1) "" else "s"}")
             }
-            if (!isMerged && commitsAhead != null && commitsAhead!! > 0) {
-                add("$commitsAhead unmerged commit${if (commitsAhead == 1) "" else "s"}")
-            }
+            if (unmergedCommits > 0) add(counted(unmergedCommits, "unmerged commit"))
             if (d != null && d.stashCount > 0) {
                 add("${d.stashCount} stash${if (d.stashCount == 1) "" else "es"} on branch")
             }
@@ -195,13 +202,13 @@ data class WorktreeItem(
         get() {
             if (isHardBlocked) return SafetyVerdict.ACTIVE
             if (!detailsLoaded) return SafetyVerdict.REVIEW
-            if (isDirty) return SafetyVerdict.REVIEW
+            if (isDirty || details?.losses?.isEmpty != true) return SafetyVerdict.REVIEW
             if (sessions.hasUnsettledOrPinned) return SafetyVerdict.REVIEW
             val gitSafe = isPrunable || isMerged || branch == null || commitsAhead == 0
             return if (gitSafe) SafetyVerdict.SAFE else SafetyVerdict.REVIEW
         }
 
-    /** True when the worktree can be cleanly removed without discarding uncommitted changes. */
+    /** True when the worktree can be removed without discarding uncommitted changes; what else only it holds is asked about first. */
     val canRemoveCleanly: Boolean
         get() = !isHardBlocked && detailsLoaded && !isDirty
 

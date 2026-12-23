@@ -3,6 +3,8 @@ package dev.myair.worktrees
 import dev.myair.actions.BranchFate
 import dev.myair.actions.FileChange
 import dev.myair.actions.Worktree
+import dev.myair.actions.WorktreeLosses
+import dev.myair.actions.describeBlockReason
 import dev.myair.claude.SessionStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -31,6 +33,8 @@ class WorktreeInventoryModelTest {
         diskBytes: Long? = 1024L,
         created: Instant? = Instant.parse("2026-10-01T10:00:00Z"),
         detailsLoaded: Boolean = true,
+        losses: WorktreeLosses = WorktreeLosses(uncommitted.map { it.change.path }),
+        nested: List<Path> = emptyList(),
     ): WorktreeItem = WorktreeItem(
         mainRoot = root,
         tree = Worktree(root.resolve(".claude/worktrees/$name"), branch, locked, prunable),
@@ -46,9 +50,11 @@ class WorktreeInventoryModelTest {
             uncommitted = uncommitted,
             stashCount = 0,
             diskSizeBytes = diskBytes,
+            losses = losses,
             gitError = null,
         ) else null,
         detailsLoaded = detailsLoaded,
+        nested = nested,
     )
 
     private fun sessionInfo(
@@ -96,6 +102,29 @@ class WorktreeInventoryModelTest {
         assertTrue(wt.isDirty)
         assertFalse(wt.canRemoveCleanly)
         assertTrue(wt.canStashOrForceRemove)
+    }
+
+    @Test
+    fun `a clean worktree holding commits on no branch or files the main checkout lacks is REVIEW and says why`() {
+        val detached = item(name = "detached", branch = null, losses = WorktreeLosses(stranded = 2))
+        assertEquals(SafetyVerdict.REVIEW, detached.verdict)
+        assertEquals(listOf("2 commits on no branch"), detached.reviewReasons)
+        assertTrue(detached.canRemoveCleanly)
+
+        val withNotes = item(name = "notes", merged = true, losses = WorktreeLosses(ignored = listOf(".env")))
+        assertEquals(SafetyVerdict.REVIEW, withNotes.verdict)
+        assertEquals(listOf("1 ignored file missing or different in the main checkout (.env)"), withNotes.reviewReasons)
+
+        assertEquals(SafetyVerdict.SAFE, item(name = "empty-detached", branch = null).verdict)
+        assertEquals(SafetyVerdict.REVIEW, item(name = "gone", branch = null, prunable = "gone", losses = WorktreeLosses(stranded = 1)).verdict)
+    }
+
+    @Test
+    fun `a worktree holding another worktree is hard-blocked, and the reason names the inner one`() {
+        val outer = item(name = "outer", merged = true, nested = listOf(root.resolve(".claude/worktrees/outer/inner")))
+        assertEquals(SafetyVerdict.ACTIVE, outer.verdict)
+        assertFalse(outer.canRemoveCleanly)
+        assertTrue(describeBlockReason(outer.hardBlockReasons.single()).contains("inner"))
     }
 
     @Test

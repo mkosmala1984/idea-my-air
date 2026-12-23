@@ -31,9 +31,8 @@ import com.intellij.util.ui.UIUtil
 import dev.myair.actions.FileChange
 import dev.myair.actions.Git
 import dev.myair.actions.background
-import dev.myair.actions.collectActiveWorktreeRefsOnEdt
 import dev.myair.actions.collectAllCandidateDirsOnEdt
-import dev.myair.actions.collectOpenProjectDirsOnEdt
+import dev.myair.actions.counted
 import dev.myair.actions.describeBlockReason
 import dev.myair.actions.discoverMainRoots
 import dev.myair.actions.isPathAtOrUnder
@@ -41,13 +40,10 @@ import dev.myair.actions.openInIdea
 import dev.myair.actions.openInTerminal
 import dev.myair.actions.showBaseDiff
 import dev.myair.actions.showUncommittedDiff
-import dev.myair.claude.LiveSessionRegistry
 import dev.myair.claude.SessionStatus
 import dev.myair.editor.ClaudeSessionOpener
-import dev.myair.editor.SessionTerminals
 import dev.myair.planview.sessionFileOf
 import dev.myair.service.ClaudeSessionsService
-import dev.myair.store.ProfileStore
 import dev.myair.toolwindow.shortAge
 import java.awt.BorderLayout
 import java.awt.Component
@@ -99,7 +95,6 @@ class WorktreesEditor(
 ) : UserDataHolderBase(), FileEditor {
 
     private val service = ClaudeSessionsService.getInstance()
-    private val terminals = SessionTerminals.getInstance()
     private val filesService = WorktreesFiles.getInstance()
     private val bgExecutor = AppExecutorUtil.getAppExecutorService()
 
@@ -435,26 +430,7 @@ class WorktreesEditor(
             addAll(collectAllCandidateDirsOnEdt())
             addAll(extraCandidateDirs)
         }
-        val openTabIds = HashSet<String>()
-        for (p in ProjectManager.getInstance().openProjects) {
-            if (p.isDisposed) continue
-            for (vf in FileEditorManager.getInstance(p).openFiles) {
-                sessionFileOf(vf)?.let { openTabIds += it.sessionId }
-            }
-        }
-        val detachedIds = terminals.detached().mapTo(HashSet()) { it.second.sessionId }
-        val inputs = WorktreeScanInputs(
-            mainRoots = emptySet(),
-            sessions = service.listed,
-            pins = service.pins,
-            live = service.live,
-            unread = service.unread,
-            openTabSessionIds = openTabIds,
-            detachedSessionIds = detachedIds,
-            activeRefs = collectActiveWorktreeRefsOnEdt(),
-            openProjectDirs = collectOpenProjectDirsOnEdt(),
-        )
-        return candidateDirs to inputs
+        return candidateDirs to worktreeScanInputs()
     }
 
     private fun startScan() {
@@ -800,6 +776,13 @@ class WorktreesEditor(
                     val label = if (d.hasOnlyNoise) "${d.uncommitted.size} dirty (noise)" else "${d.uncommitted.size} dirty (+${d.addedLines}/-${d.removedLines})"
                     add(StatusPill(label, if (d.hasOnlyNoise) WT_AMBER else WT_ORANGE, bold = !d.hasOnlyNoise))
                 }
+                item.details?.losses?.let { l ->
+                    val why = l.copy(uncommitted = emptyList()).describe(names = 20).joinToString("; ")
+                    fun pill(text: String) = add(StatusPill(text, WT_ORANGE).apply { toolTipText = why })
+                    if (l.stranded > 0) pill("${counted(l.stranded, "commit")} on no branch")
+                    if (l.ignored.isNotEmpty()) pill(counted(l.ignored.size, "ignored file"))
+                    if (l.submodules.isNotEmpty()) pill(counted(l.submodules.size, "submodule"))
+                }
                 if ((item.details?.stashCount ?: 0) > 0) {
                     add(StatusPill("${item.details!!.stashCount} stash", WT_BLUE))
                 }
@@ -1031,11 +1014,15 @@ class WorktreesEditor(
                 return@apply
             }
 
+            // Nothing git status mentions, so said here whether the tree is clean or not.
+            val alone = details?.losses?.copy(uncommitted = emptyList())?.describe(names = 20).orEmpty()
+            for (loss in alone) add(wrappedText("Lost when the worktree is removed: $loss.", WT_AMBER.fg))
+
             if (details == null || details.uncommitted.isEmpty()) {
-                val cleanText = if (item.isPrunable) "Directory no longer exists on disk (safe to prune)."
+                val cleanText = if (item.isPrunable) "Directory no longer exists on disk."
                 else "Working tree is clean — no modified, staged, or untracked files."
                 add(JBLabel(cleanText).apply {
-                    foreground = WT_GREEN.fg
+                    foreground = if (alone.isEmpty()) WT_GREEN.fg else UIUtil.getContextHelpForeground()
                     alignmentX = Component.LEFT_ALIGNMENT
                 })
                 if ((details?.stashCount ?: 0) > 0) {
@@ -1246,7 +1233,7 @@ class WorktreesEditor(
             item.isPrunable -> {
                 buttons.add(JButton("Prune Missing Worktree").apply {
                     isFocusable = false
-                    addActionListener { executeSingleRemoval(item, RemovalMode.SAFE) }
+                    addActionListener { remove(listOf(item), RemovalMode.SAFE) }
                 })
                 add(buttons)
             }
@@ -1257,7 +1244,7 @@ class WorktreesEditor(
                 } else "Remove Worktree"
                 buttons.add(JButton(label).apply {
                     isFocusable = false
-                    addActionListener { confirmAndRemoveSingleClean(item) }
+                    addActionListener { remove(listOf(item), RemovalMode.SAFE) }
                 })
                 add(buttons)
             }
@@ -1266,13 +1253,13 @@ class WorktreesEditor(
                 buttons.add(JButton("Stash & Remove").apply {
                     isFocusable = false
                     toolTipText = "Runs `git stash push --include-untracked` then cleanly removes the worktree"
-                    addActionListener { executeSingleRemoval(item, RemovalMode.STASH_AND_REMOVE) }
+                    addActionListener { remove(listOf(item), RemovalMode.STASH_AND_REMOVE) }
                 })
                 buttons.add(JButton("Discard Changes & Remove...").apply {
                     isFocusable = false
                     foreground = WT_RED.fg
-                    toolTipText = "Runs `git worktree remove --force` after confirmation, permanently discarding uncommitted files"
-                    addActionListener { confirmAndForceRemove(item) }
+                    toolTipText = "Asks, then deletes the worktree with its uncommitted files for good"
+                    addActionListener { remove(listOf(item), RemovalMode.FORCE_DISCARD) }
                 })
                 add(buttons)
             }
@@ -1335,112 +1322,15 @@ class WorktreesEditor(
         }
     }
 
-    private fun confirmAndCleanAllSafe() {
-        val safeItems = itemsByPath.values.filter { it.verdict == SafetyVerdict.SAFE && it.canRemoveCleanly }
-        if (safeItems.isEmpty()) return
-        val branches = if (deleteBranchesCheck.isSelected) safeItems.count { it.canDeleteLocalBranch } else 0
-        val bytes = safeItems.mapNotNull { it.diskSizeBytes }.sum()
-        val msg = buildString {
-            appendLine("Remove ${safeItems.size} safe worktree${if (safeItems.size == 1) "" else "s"}?")
-            if (branches > 0) appendLine("• Delete $branches merged local branch${if (branches == 1) "" else "es"}")
-            if (bytes > 0L) appendLine("• Reclaim approximately ${formatBytes(bytes)} on disk")
-        }.trim()
-        if (Messages.showYesNoDialog(project, msg, "Clean All Safe Worktrees", null) != Messages.YES) return
-        val instructions = safeItems.map {
-            WorktreeRemovalInstruction(
-                item = it,
-                mode = RemovalMode.SAFE,
-                deleteBranch = deleteBranchesCheck.isSelected && it.canDeleteLocalBranch,
-                settleSessions = settleSessionsCheck.isSelected,
-            )
-        }
-        runRemovals(instructions)
-    }
+    /** Every safe worktree of every project, whatever the list shows now; the question names them. */
+    private fun confirmAndCleanAllSafe() =
+        remove(itemsByPath.values.filter { it.verdict == SafetyVerdict.SAFE && it.canRemoveCleanly }, RemovalMode.SAFE, acceptLosses = false, alwaysAsk = true)
 
-    private fun confirmAndRemoveChecked() {
-        val selected = checkedPaths.mapNotNull { itemsByPath[it] }.filter { it.canRemoveCleanly }
-        if (selected.isEmpty()) return
-        val unmerged = selected.filter { !it.isMerged && (it.commitsAhead ?: 0) > 0 }
-        if (unmerged.isNotEmpty()) {
-            val names = unmerged.joinToString("\n") { "• ${it.name} (+${it.commitsAhead} unmerged commit(s))" }
-            val confirm = Messages.showYesNoDialog(
-                project,
-                "The following selected worktrees have unmerged commits (local branches will be kept):\n\n$names\n\nRemove ${selected.size} worktree(s)?",
-                "Remove Selected Worktrees",
-                null,
-            )
-            if (confirm != Messages.YES) return
-        }
-        val instructions = selected.map {
-            WorktreeRemovalInstruction(
-                item = it,
-                mode = RemovalMode.SAFE,
-                deleteBranch = deleteBranchesCheck.isSelected && it.canDeleteLocalBranch,
-                settleSessions = settleSessionsCheck.isSelected,
-            )
-        }
-        runRemovals(instructions)
-    }
+    private fun confirmAndRemoveChecked() = remove(checkedPaths.mapNotNull { itemsByPath[it] }.filter { it.canRemoveCleanly }, RemovalMode.SAFE)
 
-    private fun confirmAndRemoveSingleClean(item: WorktreeItem) {
-        if (!item.isMerged && (item.commitsAhead ?: 0) > 0) {
-            val confirm = Messages.showYesNoDialog(
-                project,
-                "Worktree '${item.name}' has ${item.commitsAhead} unmerged commit(s). The local branch '${item.branch}' will be kept.\n\nRemove worktree directory?",
-                "Remove Worktree",
-                null,
-            )
-            if (confirm != Messages.YES) return
-        }
-        executeSingleRemoval(item, RemovalMode.SAFE)
-    }
-
-    private fun confirmAndForceRemove(item: WorktreeItem) {
-        val files = item.details?.uncommitted.orEmpty()
-        val sample = files.take(12).joinToString("\n") { "  • ${it.change.path} (${it.change.kind.name.lowercase()})" }
-        val extra = if (files.size > 12) "\n  ... and ${files.size - 12} more file(s)" else ""
-        val unmergedNote = if (!item.isMerged && (item.commitsAhead ?: 0) > 0) {
-            "\n\nNote: Branch '${item.branch}' also has ${item.commitsAhead} unmerged commit(s) (the local branch will be kept)."
-        } else ""
-        val confirm = Messages.showYesNoDialog(
-            project,
-            "Permanently discard ${files.size} uncommitted file(s) and force-remove worktree '${item.name}'?\n\n$sample$extra$unmergedNote\n\nThis cannot be undone.",
-            "Discard Changes & Remove Worktree",
-            "Discard & Remove",
-            "Cancel",
-            Messages.getWarningIcon(),
-        )
-        if (confirm != Messages.YES) return
-        executeSingleRemoval(item, RemovalMode.FORCE_DISCARD)
-    }
-
-    private fun executeSingleRemoval(item: WorktreeItem, mode: RemovalMode) {
-        runRemovals(
-            listOf(
-                WorktreeRemovalInstruction(
-                    item = item,
-                    mode = mode,
-                    deleteBranch = deleteBranchesCheck.isSelected && item.canDeleteLocalBranch,
-                    settleSessions = settleSessionsCheck.isSelected,
-                ),
-            ),
-        )
-    }
-
-    private fun runRemovals(instructions: List<WorktreeRemovalInstruction>) {
-        if (instructions.isEmpty()) return
-        val freshRefs = collectActiveWorktreeRefsOnEdt().map { it.dir }
-        val freshOpenProjects = collectOpenProjectDirsOnEdt()
-
-        background(project, "Removing worktrees", {
-            val liveNow = readFreshLiveDirsOffEdt()
-            val allInUse = freshRefs + liveNow
-            executeWorktreeRemovals(
-                instructions = instructions,
-                inUse = { treePath -> allInUse.any { isPathAtOrUnder(it, treePath) } },
-                isOpenProject = { treePath -> freshOpenProjects.any { isPathAtOrUnder(it, treePath) } },
-            )
-        }) { report ->
+    private fun remove(items: List<WorktreeItem>, mode: RemovalMode, acceptLosses: Boolean = true, alwaysAsk: Boolean = false) {
+        val instructions = items.map { WorktreeRemovalInstruction(it, mode, deleteBranch = deleteBranchesCheck.isSelected, settleSessions = settleSessionsCheck.isSelected) }
+        removeWorktreesAsking(project, instructions, acceptLosses, alwaysAsk) { report ->
             if (report.settledSessionIds.isNotEmpty()) {
                 service.updatePins { it.settle(report.settledSessionIds) }
             }
@@ -1458,37 +1348,13 @@ class WorktreesEditor(
             service.refresh()
             refreshProjectCombo()
             rebuildAll()
-            showRemovalNotification(report)
-        }
-    }
-
-    private fun showRemovalNotification(report: WorktreeRemovalReport) {
-        val summary = report.summaryLine()
-        if (!report.hasErrors) {
-            NotificationGroupManager.getInstance()
+            val problems = removalProblems(report)
+            if (problems != null) Messages.showWarningDialog(project, problems, "Worktree Removal Report")
+            else NotificationGroupManager.getInstance()
                 .getNotificationGroup("My Air")
-                .createNotification("Worktrees Manager", summary, NotificationType.INFORMATION)
+                .createNotification("Worktrees Manager", report.summaryLine(), NotificationType.INFORMATION)
                 .notify(project)
-            return
         }
-        val details = buildString {
-            appendLine(summary)
-            if (report.failedWorktrees.isNotEmpty()) {
-                appendLine()
-                appendLine("Worktrees not removed:")
-                for (o in report.failedWorktrees) {
-                    appendLine("• ${o.item.name} (${o.item.branch ?: "detached"}): ${o.worktreeError}")
-                }
-            }
-            if (report.failedBranches.isNotEmpty()) {
-                appendLine()
-                appendLine("Branches kept:")
-                for (o in report.failedBranches) {
-                    appendLine("• ${o.item.branch}: ${o.branchError}")
-                }
-            }
-        }.trim()
-        Messages.showWarningDialog(project, details, "Worktree Removal Report")
     }
 
     // --- Haiku Diff Assessment ---
@@ -1579,11 +1445,3 @@ class WorktreesEditor(
         alignmentX = Component.LEFT_ALIGNMENT
     }
 }
-
-/** Re-reads live session directories across all configured profiles right before destructive removal. Off EDT. */
-private fun readFreshLiveDirsOffEdt(): List<Path> =
-    runCatching { ProfileStore.getInstance().all() }.getOrDefault(emptyList()).flatMap { profile ->
-        val sessionsDir = profile.dir.resolve("sessions")
-        if (!sessionsDir.isDirectory()) emptyList()
-        else runCatching { LiveSessionRegistry(sessionsDir).read().values.map { it.cwd } }.getOrDefault(emptyList())
-    }

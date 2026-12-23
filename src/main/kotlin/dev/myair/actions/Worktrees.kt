@@ -76,8 +76,11 @@ fun nearestBases(refs: String, branch: String, keepContaining: Boolean): List<St
         .joinToString("\n") { it.first },
 )
 
-/** An entry of `git worktree list --porcelain`; [branch] is null on a detached HEAD, [prunableReason] is non-null when git marks the directory missing. */
-data class Worktree(val path: Path, val branch: String?, val locked: Boolean, val prunableReason: String? = null) {
+/**
+ * An entry of `git worktree list --porcelain`; [branch] is null on a detached HEAD, [prunableReason] is non-null when git
+ * marks the directory missing, [head] is the commit checked out, null for one not read from git.
+ */
+data class Worktree(val path: Path, val branch: String?, val locked: Boolean, val prunableReason: String? = null, val head: String? = null) {
     constructor(path: Path, branch: String?, locked: Boolean) : this(path, branch, locked, null)
 }
 
@@ -92,7 +95,23 @@ fun parseWorktrees(porcelain: String): List<Worktree> = porcelain.trim().split(R
         lines.firstOrNull { it.startsWith("branch refs/heads/") }?.removePrefix("branch refs/heads/"),
         lines.any { it == "locked" || it.startsWith("locked ") },
         prunable,
+        lines.firstOrNull { it.startsWith("HEAD ") }?.removePrefix("HEAD "),
     )
+}
+
+/**
+ * Why the linked worktree [tree] of [all] (every worktree of its repository, the main checkout first) must stay whatever
+ * its user accepts to lose, null when nothing is in the way. [inUse] says whether a session has a directory at or under a path.
+ */
+fun removalBlock(all: List<Worktree>, tree: Worktree, inUse: (Path) -> Boolean): String? {
+    val nested = all.filter { it != tree && it.path.normalize().startsWith(tree.path.normalize()) }
+    return when {
+        tree == all.first() -> "${tree.path} is the main checkout."
+        tree.locked -> "${tree.path} is locked."
+        inUse(tree.path) -> "A session is running in ${tree.path}, or a tab of one is open."
+        nested.isNotEmpty() -> "${tree.path} contains ${nested.joinToString { it.path.toString() }}, which would go with it."
+        else -> null
+    }
 }
 
 /**
@@ -124,6 +143,9 @@ fun discoverProjectMcpServers(dir: Path): List<String> = generateSequence(dir.to
     .distinct()
     .sorted()
     .toList()
+
+/** The branch a session [id] works on that was asked to stay apart from [base] and given no name: with one of its own no commit of it moves [base]. */
+fun ownBranch(base: String, date: LocalDate, id: String): String = "worktree-" + worktreeName(base, date, id)
 
 /** Copies [files], relative to [mainRoot], to the same relative paths in [worktree]. */
 fun copyIncluded(mainRoot: Path, worktree: Path, files: List<String>) {

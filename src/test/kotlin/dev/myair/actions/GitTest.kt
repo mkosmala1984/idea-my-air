@@ -10,6 +10,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.assertContains
@@ -155,20 +156,52 @@ class GitTest {
     }
 
     @Test
-    fun `a clean idle worktree holding the branch is removed and the branch checked out anew`() {
+    fun `a clean idle worktree holding the branch is taken as it is, the files git ignores in it untouched`() {
         val repo = init("plain")
+        repo.resolve(".gitignore").writeText("notes.md\n")
+        git(repo, "add", ".gitignore")
+        git(repo, "commit", "-m", "ignore notes")
         git(repo, "branch", "topic")
-        val old = dir.resolve("old")
-        git(repo, "worktree", "add", old.toString(), "topic")
+        val held = dir.resolve("held")
+        git(repo, "worktree", "add", held.toString(), "topic")
+        held.resolve("notes.md").writeText("kept nowhere else")
         val path = dir.resolve("wt")
-        Git.addWorktree(repo, path, "topic", "worktree-x", idle)
-        assertEquals("topic", git(path, "branch", "--show-current"))
-        assertEquals(false, old.toFile().exists())
+        assertEquals(held.toRealPath(), Git.addWorktree(repo, path, "topic", "worktree-x", idle).toRealPath())
+        assertEquals("kept nowhere else", held.resolve("notes.md").readText())
+        assertEquals(false, path.exists())
         assertEquals(listOf("main", "topic"), branches(repo))
     }
 
     @Test
-    fun `a worktree that cannot be removed keeps the branch, and a new branch off it is made`() {
+    fun `a branch whose worktree is gone from disk is checked out anew, and other missing worktrees stay on record`() {
+        val repo = init("plain")
+        for (name in listOf("topic", "other")) {
+            git(repo, "worktree", "add", "-b", name, dir.resolve(name).toString())
+            dir.resolve(name).toFile().deleteRecursively()
+        }
+        val path = dir.resolve("wt")
+        assertEquals(path, Git.addWorktree(repo, path, "topic", "worktree-x", idle))
+        assertEquals("topic", git(path, "branch", "--show-current"))
+        assertEquals(listOf("main", "other", "topic"), Git.listWorktrees(repo).mapNotNull { it.branch }.sorted())
+        assertEquals(listOf("main", "topic"), Git.worktrees(repo).mapNotNull { it.branch }.sorted())
+    }
+
+    @Test
+    fun `forgetting a missing worktree leaves the others on record, also when its parent folder is gone, and refuses one that exists`() {
+        val repo = init("plain")
+        val here = dir.resolve("here").also { git(repo, "worktree", "add", "--detach", it.toString()) }
+        val gone = dir.resolve("parent/gone").also { git(repo, "worktree", "add", "--detach", it.toString()) }
+        val unmounted = dir.resolve("unmounted").also { git(repo, "worktree", "add", "--detach", it.toString()) }
+        dir.resolve("parent").toFile().deleteRecursively()
+        unmounted.toFile().deleteRecursively()
+        Git.forgetWorktree(repo, gone)
+        assertEquals(listOf("here", "plain", "unmounted"), Git.listWorktrees(repo).map { it.path.fileName.toString() }.sorted())
+        assertThrows<IllegalStateException> { Git.forgetWorktree(repo, here) }
+        assertEquals(true, here.exists())
+    }
+
+    @Test
+    fun `a worktree that cannot be taken keeps the branch, and a new branch off it is made`() {
         val repo = init("plain")
         git(repo, "branch", "dirty")
         git(repo, "branch", "busy")
@@ -180,7 +213,7 @@ class GitTest {
         val inBusy: (Path) -> Boolean = { it == busy }
         for ((branch, held) in listOf("dirty" to dirty, "busy" to busy, "locked" to dir.resolve("locked"), "main" to repo)) {
             val path = dir.resolve("wt-$branch")
-            Git.addWorktree(repo, path, branch, "worktree-$branch", inBusy)
+            assertEquals(path, Git.addWorktree(repo, path, branch, "worktree-$branch", inBusy))
             assertEquals("worktree-$branch", git(path, "branch", "--show-current"))
             assertEquals(branch, Git.storedBase(repo, "worktree-$branch"))
             assertEquals(branch, git(held, "branch", "--show-current"))
@@ -192,9 +225,32 @@ class GitTest {
         val repo = init("plain")
         git(repo, "branch", "topic")
         val tree = dir.resolve("wt").also { git(repo, "worktree", "add", it.toString(), "topic") }
-        Git.removeWorktree(repo, Git.worktrees(repo).single { it.branch == "topic" }, idle)
+        Git.removeWorktree(repo, Git.worktrees(repo).single { it.branch == "topic" }, inUse = idle)
         assertEquals(false, tree.toFile().exists())
         assertEquals(listOf("main", "topic"), branches(repo))
+    }
+
+    @Test
+    fun `removeWorktree names what only the worktree holds and removes it once exactly that is accepted`() {
+        val repo = init("plain")
+        repo.resolve(".gitignore").writeText("*.local\n")
+        git(repo, "add", ".gitignore")
+        git(repo, "commit", "-m", "ignore local files")
+        val path = dir.resolve("wt").also { git(repo, "worktree", "add", "--detach", it.toString()) }
+        git(path, "commit", "--allow-empty", "-m", "on no branch")
+        path.resolve("notes.local").writeText("x")
+        path.resolve("new.txt").writeText("x")
+        val tree = Git.worktrees(repo).single { it.branch == null }
+        val refusal = assertThrows<IllegalStateException> { Git.removeWorktree(repo, tree, inUse = idle) }.message!!
+        for (part in listOf("1 uncommitted file (new.txt)", "1 commit on no branch", "1 ignored file", "notes.local")) assertContains(refusal, part)
+
+        val losses = worktreeLosses(repo, tree)
+        val forgotOne = assertThrows<IllegalStateException> { Git.removeWorktree(repo, tree, losses.copy(ignored = emptyList()), idle) }.message!!
+        assertContains(forgotOne, "notes.local")
+        assertEquals(false, "new.txt" in forgotOne)
+        assertEquals(true, path.exists())
+        Git.removeWorktree(repo, tree, losses, idle)
+        assertEquals(false, path.exists())
     }
 
     @Test
@@ -208,9 +264,14 @@ class GitTest {
         val staged = dir.resolve("staged").also { git(repo, "worktree", "add", it.toString(), "staged") }
         staged.resolve("a.txt").writeText("x")
         git(staged, "add", "a.txt")
+        val outer = dir.resolve("outer").also { git(repo, "worktree", "add", "-b", "outer", it.toString()) }
+        git(repo, "worktree", "add", "-b", "inner", outer.resolve("inner").toString())
         val before = Git.worktrees(repo)
-        for ((branch, reason) in listOf("main" to "main checkout", "locked" to "locked", "busy" to "session is running", "dirty" to "uncommitted", "staged" to "uncommitted")) {
-            val error = assertThrows<IllegalStateException> { Git.removeWorktree(repo, before.single { it.branch == branch }, { it == busy }) }
+        val refusals = listOf(
+            "main" to "main checkout", "locked" to "locked", "busy" to "session is running", "dirty" to "uncommitted", "staged" to "uncommitted", "outer" to "contains",
+        )
+        for ((branch, reason) in refusals) {
+            val error = assertThrows<IllegalStateException> { Git.removeWorktree(repo, before.single { it.branch == branch }) { it == busy } }
             assertContains(error.message!!, reason)
         }
         assertEquals(before, Git.worktrees(repo))
