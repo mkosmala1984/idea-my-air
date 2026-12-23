@@ -2,10 +2,12 @@ package dev.myair.claude
 
 import com.google.gson.JsonParser
 import dev.myair.store.DEFAULT_PROFILE
+import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.Instant
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.nameWithoutExtension
 import kotlin.io.path.readText
 
 enum class SessionStatus {
@@ -69,7 +71,14 @@ class LiveSessionRegistry(
     internal fun entry(file: Path): Record? {
         // A `claude` that exits between the listing and this read has deleted its file: the process is gone.
         val text = try { file.readText() } catch (_: NoSuchFileException) { return null }
-        val o = JsonParser.parseString(text).asJsonObject
+        val o = try {
+            JsonParser.parseString(text).asJsonObject
+        } catch (e: RuntimeException) {
+            // A power loss leaves the files of the processes it ended damaged. One of a running process has to be readable:
+            // its session would pass for one that runs nowhere, and be started a second time.
+            if (writerEnded(file)) return null
+            throw IllegalStateException("cannot read $file", e)
+        }
         if (o["spare"]?.asBoolean == true) return null
         val bg = when (val kind = checkNotNull(o["kind"]) { "no kind in $file" }.asString) {
             "interactive" -> false
@@ -95,6 +104,13 @@ class LiveSessionRegistry(
         val started = Instant.ofEpochMilli(checkNotNull(o["startedAt"]) { "no startedAt in $file" }.asLong)
         val live = LiveSession(pid, entrypoint, status, o["waitingFor"]?.asString, Instant.ofEpochMilli(since), cwd, started, job)
         return Record(o["sessionId"].asString, live, o["parkedJobId"]?.asString)
+    }
+
+    /** Whether the process [file] is named after no longer runs; one started after the last write to it only got the same pid. */
+    private fun writerEnded(file: Path): Boolean {
+        val pid = checkNotNull(file.nameWithoutExtension.toLongOrNull()) { "$file is not named after a process" }
+        val started = ProcessHandle.of(pid).flatMap { it.info().startInstant() }.orElse(null) ?: return true
+        return started > Files.getLastModifiedTime(file).toInstant()
     }
 
     companion object {

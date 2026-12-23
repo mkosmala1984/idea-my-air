@@ -6,6 +6,7 @@ import com.sun.jna.platform.win32.WinBase
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinError
 import com.sun.jna.platform.win32.WinNT
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
@@ -17,7 +18,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
-import kotlin.io.path.writeText
 
 private val jvmLocks = ConcurrentHashMap<Path, ReentrantLock>()
 
@@ -61,12 +61,17 @@ private fun acquireFileLock(channel: FileChannel, target: Path, deadline: Long, 
 /**
  * Writes to a temp name and moves it into place, so a reader never sees half a file. `Files.move` (MoveFileEx) refuses
  * to replace a file anyone holds open, as the taskbar app and other IDEs do while reading; a POSIX-semantics rename
- * replaces it anyway, leaving readers that share delete access on the old contents.
+ * replaces it anyway, leaving readers that share delete access on the old contents. The contents reach the disk before the
+ * name does (a few ms): NTFS keeps a rename through a power loss, but not data still in its cache, which leaves zeros.
  */
 fun writeAtomically(target: Path, text: String) {
     val temp = target.resolveSibling("${target.fileName}.${UUID.randomUUID()}.tmp")
-    temp.writeText(text)
     try {
+        FileChannel.open(temp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
+            val bytes = ByteBuffer.wrap(text.toByteArray())
+            while (bytes.hasRemaining()) channel.write(bytes)
+            channel.force(true)
+        }
         // A virus scanner or indexer may hold a just-written file without sharing delete for a moment; Windows then
         // refuses the rename with access denied or a sharing violation, as it does to the IDE's own temp files here.
         for (attempt in 1..RENAME_ATTEMPTS) {

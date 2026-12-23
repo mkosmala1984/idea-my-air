@@ -1,5 +1,6 @@
 package dev.myair.actions
 
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -287,11 +288,12 @@ object Git {
     /**
      * The work tree [dir] lies in and its branch, read from its HEAD file without running git, so a refresh can ask it
      * for every session and row; null outside a repository and for a folder gone, which would otherwise read the
-     * repository above it (a removed worktree, its main checkout's). A linked worktree's `.git` is a file naming its git dir.
+     * repository above it (a removed worktree, its main checkout's). A linked worktree's `.git` is a file naming its git dir;
+     * with that gone, as after a removal that stopped half way or a main checkout that moved, git calls it no repository.
      */
     fun head(dir: Path): Head? {
         val dotGit = dotGit(dir) ?: return null
-        val head = gitDirOf(dotGit).resolve("HEAD").readText().trim()
+        val head = try { gitDirOf(dotGit).resolve("HEAD").readText().trim() } catch (_: NoSuchFileException) { return null }
         return Head(dotGit.parent, if (head.startsWith(BRANCH_REF)) head.removePrefix(BRANCH_REF) else null)
     }
 

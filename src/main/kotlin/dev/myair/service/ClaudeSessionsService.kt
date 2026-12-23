@@ -31,15 +31,19 @@ import dev.myair.folders.SessionFolders
 import dev.myair.folders.StructureHistory
 import dev.myair.folders.StructureStore
 import dev.myair.search.SessionIndex
+import dev.myair.store.OnProblem
 import dev.myair.store.PinStore
 import dev.myair.store.Pins
 import dev.myair.store.ProfileStore
 import dev.myair.store.isDefault
 import dev.myair.store.pinnedSessions
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.isRegularFile
+import kotlin.io.path.nameWithoutExtension
 
 /**
  * The one watcher over every profile's directory ([ProfileStore]) and `~/.my-air`, shared by every project: session
@@ -48,10 +52,10 @@ import kotlin.io.path.isRegularFile
 @Service(Service.Level.APP)
 class ClaudeSessionsService : Disposable {
     private val structure = StructureStore(Homes.myAir.resolve("structure.json"))
-    private val desktop = DesktopSessionReader(Path.of(checkNotNull(System.getenv("LOCALAPPDATA")) { "LOCALAPPDATA is not set" }, "Claude-Data"))
+    private val desktop = DesktopSessionReader(Path.of(checkNotNull(System.getenv("LOCALAPPDATA")) { "LOCALAPPDATA is not set" }, "Claude-Data"), ::report)
     private val pinStore = PinStore(structure.file.resolveSibling("pins.json"))
     private val boardExecutor = AppExecutorUtil.createBoundedApplicationPoolExecutor("My Air taskbar board", 1)
-    private val board = BoardWriter(structure.file.parent) { work ->
+    private val board = BoardWriter(structure.file.parent, ::report) { work ->
         if (disposed) return@BoardWriter
         boardExecutor.execute {
             if (disposed) return@execute
@@ -67,10 +71,18 @@ class ClaudeSessionsService : Disposable {
     val seenStore get() = board.seenStore
 
     /** Opened on first use, off the EDT: creating the file loads sqlite's native library. */
-    private val index by lazy { SessionIndex(structure.file.parent.resolve("search.db")) }
+    private val index by lazy { SessionIndex(structure.file.parent.resolve("search.db"), ::report) }
 
     /** False until the first refresh lands; without a saved scan the first one reads every transcript and takes seconds. */
     var loaded = false
+        private set
+
+    /** Why the last refresh failed, while everything here is as the one before it read; null when it did not. */
+    var refreshError: String? = null
+        private set
+
+    /** When the refresh shown now began to read: what happened later, [sessions] and [live] may not say yet. */
+    var readAt: Instant = Instant.EPOCH
         private set
 
     /** What the last refresh read, compared whole to tell whether it changed. */
@@ -78,6 +90,7 @@ class ClaudeSessionsService : Disposable {
         val sessions: List<ClaudeSession> = emptyList(), val live: Map<String, LiveSession> = emptyMap(), val pins: Pins = Pins(),
         val folders: SessionFolders = SessionFolders(), val foldersError: String? = null,
         val heads: Map<Path, Git.Head?> = emptyMap(), val unscanned: List<ClaudeSession> = emptyList(),
+        val broken: Map<Path, String> = emptyMap(),
     )
 
     private var state = State()
@@ -100,6 +113,12 @@ class ClaudeSessionsService : Disposable {
 
     /** Why `structure.json` could not be read; Folders mode shows it instead of the tree and allows no changes meanwhile. */
     val foldersError get() = state.foldersError
+
+    /** The transcripts that cannot be read, with why; their sessions are as they were read before, or missing from [sessions]. */
+    val broken get() = state.broken
+
+    /** The ids of the sessions that wrote a transcript, readable or not. */
+    fun withTranscript(): Set<String> = sessions.mapTo(HashSet()) { it.id }.apply { broken.keys.mapTo(this) { it.nameWithoutExtension } }
 
     /** Running idle sessions with a message the user has not seen, as the taskbar's "Unread" group lists them. */
     var unread = emptySet<String>()
@@ -133,6 +152,15 @@ class ClaudeSessionsService : Disposable {
     /** One refresh at a time, so an older result never lands after a newer one. */
     private val refresher = AppExecutorUtil.createBoundedApplicationPoolExecutor("Claude sessions refresh", 1)
 
+    /** A refresh waits for [refresher]; it reads all that changes until it begins, so asking again adds nothing. */
+    private val asked = AtomicBoolean()
+
+    /** The latest result waiting for the EDT; behind a modal dialog, which holds it up, each refresh replaces the one before. */
+    private val landing = AtomicReference<Result<Read>?>()
+
+    /** The problems already logged: a refresh meets the same ones every time. */
+    private val reported = ConcurrentHashMap.newKeySet<String>()
+
     /** Indexing apart from refreshing: the first run reads every transcript. [toIndex] is the latest list, so refreshes during a run queue up as one. */
     private val indexer = AppExecutorUtil.createBoundedApplicationPoolExecutor("Claude sessions index", 1)
     private val toIndex = AtomicReference<List<Path>>()
@@ -163,64 +191,100 @@ class ClaudeSessionsService : Disposable {
     }
 
     fun refresh() {
-        // Nobody reads the Future, so an exception would vanish with it and freeze the list; log it as an IDE error instead.
+        if (!asked.compareAndSet(false, true)) return
         refresher.execute {
+            // Before anything is read: what changes from here on asks for another.
+            asked.set(false)
             if (disposed) return@execute
-            val (scanned, current, unscanned, heads, diskSeen) = try {
-                // With briefs turned off nothing downstream sees them: rows, tree, tooltips and the board.
-                val briefs = MyAirSettings.getInstance().briefs
-                val readers = currentReaders() ?: return@execute
-                // Claude Desktop runs its sessions in the default profile.
-                val byProfile = readers.scanners.mapValues { (profile, scanner) -> if (profile.isDefault) scanner.scan(desktop.read()) else scanner.scan() }
-                val read = mergeSessions(byProfile).map { if (briefs) it else it.copy(brief = null) }
-                indexConversations(read.mapNotNull { it.transcript })
-                val current = mergeLive(readers.registries.mapValues { it.value.read() })
-                val ids = read.mapTo(HashSet()) { it.id }
-                // Together, so a new session in a worktree finds its project among the directories the others ran in.
-                val (scanned, unscanned) = inProjects(read + unscannedSessions(read, current)).partition { it.id in ids }
-                Read(scanned, current, unscanned, tabHeads(scanned + unscanned), board.readSeen())
-            } catch (e: Throwable) {
-                thisLogger().error("Claude session refresh failed", e)
-                return@execute
-            }
-            ApplicationManager.getApplication().invokeLater {
+            // Nobody reads the Future, so an exception would vanish with it.
+            val result = runCatching { read() ?: return@execute }.onFailure(::refreshFailed)
+            if (landing.getAndSet(result) == null) ApplicationManager.getApplication().invokeLater {
+                val latest = checkNotNull(landing.getAndSet(null)) { "nothing to land" }
                 if (disposed) return@invokeLater
-                // Read on the EDT, where updateFolders writes, so a read from before a drop cannot undo it; on its own,
-                // so a broken structure.json does not hide the sessions.
-                val (read, failure) = try {
-                    structure.read() to null
-                } catch (e: Exception) {
-                    SessionFolders() to e
+                latest.mapCatching(::land).onFailure { e ->
+                    refreshFailed(e)
+                    refused(e)
                 }
-                val error = failure?.let { "${it.javaClass.simpleName}: ${it.message}" }
-                // Also read where updatePins writes, taking the cross-IDE file lock only when dismissals actually need pruning;
-                // a broken pins.json is logged and falls back to the last known pins instead of freezing the service.
-                val (pinned, pinsFailure) = try {
-                    val currentPins = pinStore.read()
-                    val result = if (currentPins.prune(scanned, current) != currentPins) pinStore.update { it.prune(scanned, current) } else currentPins
-                    result to null
-                } catch (e: Exception) {
-                    state.pins to e
-                }
-                val nextPinsError = pinsFailure?.let { "${it.javaClass.simpleName}: ${it.message}" }
-                if (pinsFailure != null && nextPinsError != pinsError) thisLogger().error("Cannot read ${pinStore.file}", pinsFailure)
-                pinsError = nextPinsError
-                // Before the check below: a session the user looked at changes the board and nothing else.
-                val unreadChanged = updateBoard(scanned, current, effectiveSettled(scanned, pinned.settled, read), diskSeen)
-                // On every refresh, changed or not: an idle detached session changes nothing, yet its time runs out.
-                SessionTerminals.getInstance().retireIdle(
-                    current, scanned.associateBy { it.id }, Instant.now(),
-                    ScheduledRuns.getInstance().held(unread) + BotService.getInstance().held(unread),
-                )
-                val next = State(scanned, current, pinned, read, error, heads, unscanned)
-                if (loaded && !unreadChanged && next == state) return@invokeLater
-                if (failure != null && error != foldersError) thisLogger().error("Cannot read ${structure.file}", failure)
-                loaded = true
-                state = next
-                retargetTabs()
-                changed()
             }
         }
+    }
+
+    /** Reads everything a refresh shows but folders and pins ([land]); null once disposed. */
+    private fun read(): Read? {
+        val began = Instant.now()
+        // With briefs turned off nothing downstream sees them: rows, tree, tooltips and the board.
+        val briefs = MyAirSettings.getInstance().briefs
+        val readers = currentReaders() ?: return null
+        // Claude Desktop runs its sessions in the default profile.
+        val byProfile = readers.scanners.mapValues { (profile, scanner) -> if (profile.isDefault) scanner.scan(desktop.read()) else scanner.scan() }
+        val sessions = mergeSessions(byProfile).map { if (briefs) it else it.copy(brief = null) }
+        indexConversations(sessions.mapNotNull { it.transcript })
+        val live = mergeLive(readers.registries.mapValues { it.value.read() })
+        val ids = sessions.mapTo(HashSet()) { it.id }
+        // Together, so a new session in a worktree finds its project among the directories the others ran in.
+        val (scanned, unscanned) = inProjects(sessions + unscannedSessions(sessions, live), ::report).partition { it.id in ids }
+        val broken = readers.scanners.values.flatMap { it.broken.entries }.associate { it.key to it.value }
+        return Read(began, scanned, live, unscanned, tabHeads(scanned + unscanned, ::report), board.readSeen(), broken)
+    }
+
+    /** Shows what a refresh read, on the EDT. */
+    private fun land(result: Read) {
+        val (began, scanned, current, unscanned, heads, diskSeen, broken) = result
+        // Read on the EDT, where updateFolders writes, so a read from before a drop cannot undo it; on its own,
+        // so a broken structure.json does not hide the sessions.
+        val (read, failure) = try {
+            structure.read() to null
+        } catch (e: Exception) {
+            SessionFolders() to e
+        }
+        val error = failure?.let(::described)
+        // Also read where updatePins writes, taking the cross-IDE file lock only when dismissals actually need pruning;
+        // a broken pins.json is logged and falls back to the last known pins instead of freezing the service.
+        val (pinned, pinsFailure) = try {
+            val currentPins = pinStore.read()
+            val pruned = if (currentPins.prune(scanned, current) != currentPins) pinStore.update { it.prune(scanned, current) } else currentPins
+            pruned to null
+        } catch (e: Exception) {
+            state.pins to e
+        }
+        val nextPinsError = pinsFailure?.let(::described)
+        if (pinsFailure != null && nextPinsError != pinsError) thisLogger().error("Cannot read ${pinStore.file}", pinsFailure)
+        pinsError = nextPinsError
+        // Before the check below: a session the user looked at changes the board and nothing else.
+        val unreadChanged = updateBoard(scanned, current, effectiveSettled(scanned, pinned.settled, read), diskSeen)
+        // On every refresh, changed or not: an idle detached session changes nothing, yet its time runs out.
+        SessionTerminals.getInstance().retireIdle(
+            current, scanned.associateBy { it.id }, Instant.now(),
+            ScheduledRuns.getInstance().held(unread) + BotService.getInstance().held(unread),
+        )
+        val next = State(scanned, current, pinned, read, error, heads, unscanned, broken)
+        val recovered = refreshError != null
+        refreshError = null
+        readAt = began
+        if (loaded && !unreadChanged && !recovered && next == state) return
+        if (failure != null && error != foldersError) thisLogger().error("Cannot read ${structure.file}", failure)
+        loaded = true
+        state = next
+        retargetTabs()
+        changed()
+    }
+
+    /** Tells the panels that a refresh failed with [e], so what they show stays as the last one read it. */
+    private fun refused(e: Throwable) {
+        val error = described(e)
+        if (error == refreshError) return
+        refreshError = error
+        changed()
+    }
+
+    private fun refreshFailed(e: Throwable) = report("Claude session refresh failed: ${described(e)}", e)
+
+    private fun described(e: Throwable) = "${e.javaClass.simpleName}: ${e.message}"
+
+    /** Logs [problem] once, as an IDE error; past the first few, as when a new `claude` writes another format everywhere, as a warning. */
+    private fun report(problem: String, e: Throwable) {
+        if (!reported.add(problem)) return
+        if (reported.size <= REPORTED_AS_ERRORS) thisLogger().error(problem, e) else thisLogger().warn(problem, e)
     }
 
     /**
@@ -234,13 +298,12 @@ class ClaudeSessionsService : Disposable {
         profiles.forEach(::requireProfileDirs)
         readers?.close()
         readers = null
-        val watched = listOf(structure.file.parent, board.seenStore.dir)
         return ProfileReaders(
             profiles,
             structure.file.parent,
             pluginJar(),
-            watched,
             onError = { thisLogger().warn("Claude home watcher error", it) },
+            onProblem = ::report,
         ) { refresh() }.also { readers = it }
     }
 
@@ -322,11 +385,13 @@ class ClaudeSessionsService : Disposable {
     private fun changed() = listeners.toList().forEach { it() }
 
     private data class Read(
+        val began: Instant,
         val scanned: List<ClaudeSession>,
         val live: Map<String, LiveSession>,
         val unscanned: List<ClaudeSession>,
         val heads: Map<Path, Git.Head?>,
         val diskSeen: Map<String, Long>,
+        val broken: Map<Path, String>,
     )
 
     private fun retargetTabs() {
@@ -355,6 +420,9 @@ class ClaudeSessionsService : Disposable {
     }
 
     companion object {
+        /** How many different problems of a run are IDE errors, which the status bar shows. */
+        private const val REPORTED_AS_ERRORS = 10
+
         fun getInstance(): ClaudeSessionsService = ApplicationManager.getApplication().getService(ClaudeSessionsService::class.java)
     }
 }
@@ -362,14 +430,21 @@ class ClaudeSessionsService : Disposable {
 /**
  * The work trees the tabs' marks ([dev.myair.editor.tabMark]), the tree's work tree filter and its search by branch
  * compare, read from HEAD files: where every session started and works and its project lies, where every open tab
- * started, and every open project's base.
+ * started, and every open project's base. A directory whose HEAD cannot be read has none ([onProblem] is told).
  */
-private fun tabHeads(sessions: List<ClaudeSession>): Map<Path, Git.Head?> {
+private fun tabHeads(sessions: List<ClaudeSession>, onProblem: OnProblem): Map<Path, Git.Head?> {
     val projects = ProjectManager.getInstance().openProjects.toList()
     val tabs = projects.flatMap { shownSessionFiles(FileEditorManager.getInstance(it)) } +
         SessionTerminals.getInstance().detached().map { it.second }
     val dirs = sessions.flatMap { listOf(it.cwd, it.workDir, it.project) } + tabs.flatMap { listOf(it.cwd, it.project) } + projects.map(::projectBase)
-    return dirs.distinct().associateWith(Git::head)
+    return dirs.distinct().associateWith { dir ->
+        try {
+            Git.head(dir)
+        } catch (e: Exception) {
+            onProblem("Cannot read the branch checked out in $dir", e)
+            null
+        }
+    }
 }
 
 /** The jar the plugin's classes come from. */

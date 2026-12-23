@@ -1,5 +1,6 @@
 package dev.myair.claude
 
+import dev.myair.store.writeAtomically
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -7,6 +8,7 @@ import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -23,7 +25,7 @@ class ClaudeHomeWatcherTest {
 
     private val otherProjects by lazy { home.resolve("other/projects").createDirectories() }
 
-    private fun watcher() = ClaudeHomeWatcher(listOf(sessions), listOf(projects, otherProjects)) { calls.put(System.nanoTime()) }
+    private fun watcher() = ClaudeHomeWatcher(listOf(WatchedDir(sessions)), listOf(projects, otherProjects)) { calls.put(System.nanoTime()) }
 
     private fun awaitCall() = assertNotNull(calls.poll(5, TimeUnit.SECONDS), "onChange was not called")
     private fun assertNoCall() = assertNull(calls.poll(1500, TimeUnit.MILLISECONDS), "unexpected onChange")
@@ -81,6 +83,24 @@ class ClaudeHomeWatcherTest {
     }
 
     @Test
+    fun `in a directory watched for some names only those count, written in place or by a rename`() {
+        val board = home.resolve("taskbar").createDirectories()
+        ClaudeHomeWatcher(listOf(WatchedDir(home, setOf("pins.json"))), emptyList()) { calls.put(System.nanoTime()) }.use {
+            repeat(5) {
+                home.resolve("search.db-wal").writeText("x")
+                home.resolve("search.db-wal").deleteExisting()
+                writeAtomically(board.resolve("board.json"), "$it")
+            }
+            assertNoCall()
+            writeAtomically(home.resolve("pins.json"), "{}")
+            awaitCall()
+            assertNoCall()
+            home.resolve("pins.json").writeText("{ }")
+            awaitCall()
+        }
+    }
+
+    @Test
     fun `close stops the watcher thread`() {
         val w = watcher()
         w.close()
@@ -93,7 +113,7 @@ class ClaudeHomeWatcherTest {
     fun `an error in onChange is reported and does not stop subsequent notifications`() {
         val errors = LinkedBlockingQueue<Throwable>()
         var failFirst = true
-        val w = ClaudeHomeWatcher(listOf(sessions), listOf(projects), onError = { errors.put(it) }) {
+        val w = ClaudeHomeWatcher(listOf(WatchedDir(sessions)), listOf(projects), onError = { errors.put(it) }) {
             if (failFirst) {
                 failFirst = false
                 error("boom")

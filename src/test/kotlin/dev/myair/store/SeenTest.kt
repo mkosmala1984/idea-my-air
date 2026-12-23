@@ -28,6 +28,16 @@ class SeenTest {
     }
 
     @Test
+    fun `a mark a power loss left empty or zeroed counts as none, and the others are read`() {
+        val problems = ArrayList<String>()
+        val store = SeenStore(root.resolve("seen")) { problem, _ -> problems += problem }
+        store.mark("a", 42)
+        val broken = listOf("b" to "", "c" to "\u0000".repeat(13)).map { (id, text) -> store.dir.resolve(id).apply { writeText(text) } }
+        assertEquals(mapOf("a" to 42L), store.read())
+        assertEquals(broken.map { "Cannot read the seen mark $it" }.toSet(), problems.toSet())
+    }
+
+    @Test
     fun `running sessions not seen yet are marked at their last message, others are left alone`() {
         val live = mapOf("a" to LiveSession(1, "cli", SessionStatus.IDLE, null, Instant.EPOCH, Path.of("/p"), Instant.EPOCH), "b" to LiveSession(2, "cli", SessionStatus.IDLE, null, Instant.EPOCH, Path.of("/p"), Instant.EPOCH))
         assertEquals(mapOf("b" to 200L), firstSight(sessions, live, mapOf("a" to 10L)))

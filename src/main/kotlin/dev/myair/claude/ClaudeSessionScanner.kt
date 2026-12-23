@@ -8,13 +8,18 @@ import com.google.gson.TypeAdapter
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import com.google.gson.stream.JsonWriter
+import dev.myair.store.OnProblem
 import dev.myair.store.Profile
+import dev.myair.store.failOnProblem
 import dev.myair.store.isDefault
 import dev.myair.store.writeAtomically
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.zip.ZipFile
@@ -32,13 +37,31 @@ import kotlin.io.path.readText
  * Reads `<projectsDir>/<encoded-cwd>/<sessionId>.jsonl`. Subagent transcripts live one level deeper and are not listed.
  * The directory name encodes the cwd lossily, so the cwd comes from the transcript itself.
  * Transcripts are append-only, so a rescan reads only the lines added since the previous one; with [saved], so does the
- * first scan after a restart.
+ * first scan after a restart. One that cannot be read does not stop the others: [onProblem] is told, and a damaged line is
+ * left out alone, so its session stays current.
  */
-class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Saved? = null) {
+class ClaudeSessionScanner(
+    private val projectsDir: Path,
+    private val saved: Saved? = null,
+    private val onProblem: OnProblem = ::failOnProblem,
+) {
     /** Loaded by the first scan, off the thread that builds the scanner: the file holds megabytes. */
-    private val cache by lazy { saved?.load() ?: HashMap() }
+    private val cache by lazy {
+        try {
+            saved?.load()
+        } catch (e: Exception) {
+            // Nothing is lost with it: all it holds is in the transcripts.
+            onProblem("Cannot read ${saved?.file}, so every transcript is read again", e)
+            null
+        } ?: HashMap()
+    }
     private var unsaved = false
     private var savedAt = 0L
+
+    /** The transcripts the last [scan] could not read, with why: their sessions are as an earlier scan read them, else not listed. */
+    @Volatile
+    var broken: Map<Path, String> = emptyMap()
+        private set
 
     /** [desktopProjects]: the folder Claude Desktop started each of its sessions in, by session id ([DesktopSessionReader]). */
     @Synchronized
@@ -46,14 +69,26 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
         val files = projectsDir.listDirectoryEntries().filter { it.isDirectory() }
             .flatMap { dir -> dir.listDirectoryEntries().filter { it.extension == "jsonl" } }
         if (cache.keys.retainAll(files.toSet())) unsaved = true
+        val unread = LinkedHashMap<Path, String>()
+        fun failed(file: Path, e: Exception) {
+            unread[file] = e.message ?: e.javaClass.simpleName
+            onProblem("Cannot read transcript $file", e)
+        }
         val merged = files.mapNotNull { file ->
-            val size = Files.size(file)
-            // A file shorter than what was already read has been rewritten: start over.
-            val known = cache[file]?.takeIf { size >= it.offset }
-            val transcript = if (known != null && known.offset == size) known else read(file, known ?: Transcript.EMPTY)
-            if (transcript != known) unsaved = true
-            cache[file] = transcript
-            transcript.toSession(file, desktopProjects[file.nameWithoutExtension])?.let { it to transcript.offset }
+            val transcript = try {
+                readOn(file)
+            } catch (_: NoSuchFileException) {
+                return@mapNotNull null // deleted since it was listed
+            } catch (e: IOException) {
+                failed(file, e)
+                cache[file] ?: return@mapNotNull null
+            }
+            try {
+                transcript.toSession(file, desktopProjects[file.nameWithoutExtension])?.let { it to transcript.offset }
+            } catch (e: Exception) {
+                failed(file, e)
+                null
+            }
         }
             // `claude --resume` from another folder, as after EnterWorktree, copies the transcript into that folder's
             // project directory and writes on in one of the copies: the one with the latest message, else the longest, is the session.
@@ -63,7 +98,21 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
         val sessions = merged.filter { it.continuedIn !in ids }.sortedByDescending { it.lastMessage }
         // Live sessions append every second; after a crash, a minute of lines is cheap to read again.
         if (saved != null && System.currentTimeMillis() - savedAt >= SAVE_INTERVAL_MS) save()
+        broken = unread
         return sessions
+    }
+
+    /** What [file] says now, read on from where the last scan stopped. */
+    private fun readOn(file: Path): Transcript {
+        val size = Files.size(file)
+        val known = cache[file]
+        if (known != null && known.offset == size) return known
+        val transcript = read(file, known?.takeIf { size > it.offset && endsLine(file, it.offset) } ?: Transcript.EMPTY) { e ->
+            onProblem("Transcript $file has a line that cannot be read, which is left out", e)
+        }
+        if (transcript != known) unsaved = true
+        cache[file] = transcript
+        return transcript
     }
 
     /** Writes what was read to [Saved.file], if anything changed since the last write. */
@@ -436,11 +485,27 @@ class ClaudeSessionScanner(private val projectsDir: Path, private val saved: Sav
 
         fun parse(file: Path): ClaudeSession? = read(file, Transcript.EMPTY).toSession(file)
 
-        /** Continues [from] with the complete lines after its offset; a line still being written is left for the next read. */
-        fun read(file: Path, from: Transcript): Transcript {
+        /**
+         * Continues [from] with the complete lines after its offset; a line still being written is left for the next read, one
+         * that cannot be read is left out when [onBadLine] returns.
+         */
+        fun read(file: Path, from: Transcript, onBadLine: (Exception) -> Unit = { throw it }): Transcript {
             var transcript = from
-            val offset = forEachCompleteLine(file, from.offset) { transcript = transcript.next(Line(it)) }
+            val offset = forEachCompleteLine(file, from.offset) { line ->
+                transcript = try {
+                    transcript.next(Line(line))
+                } catch (e: Exception) {
+                    onBadLine(e)
+                    transcript
+                }
+            }
             return transcript.copy(offset = offset)
+        }
+
+        /** Whether a line of [file] ends at [offset]; where reading stopped after one, none does once the file was rewritten. */
+        internal fun endsLine(file: Path, offset: Long): Boolean = offset == 0L || FileChannel.open(file).use { channel ->
+            val last = ByteBuffer.allocate(1)
+            channel.read(last, offset - 1) == 1 && last[0] == NEWLINE
         }
 
         /**

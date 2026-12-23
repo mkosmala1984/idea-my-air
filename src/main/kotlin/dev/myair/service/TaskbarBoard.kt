@@ -27,7 +27,7 @@ fun boardSessions(sessions: List<ClaudeSession>, live: Map<String, LiveSession>,
         val at = s.lastMessage.toEpochMilli()
         live[s.id]?.let {
             val unread = it.status == SessionStatus.IDLE && seen[s.id]?.let { seenAt -> at > seenAt } == true
-            BoardSession(s.id, s.title, s.project.fileName.toString(), it.status, it.waitingFor, at, unread, s.brief?.current?.content ?: s.brief?.goal)
+            BoardSession(s.id, s.title, projectName(s), it.status, it.waitingFor, at, unread, s.brief?.current?.content ?: s.brief?.goal)
         }
     }
     val unscanned = (live.keys - sessions.map { it.id }.toSet()).map { id ->
@@ -49,8 +49,11 @@ const val RECENT = 5
 fun recentSessions(sessions: List<ClaudeSession>, board: List<BoardSession>, settled: Set<String>): List<RecentSession> {
     val grouped = board.filter { it.status != SessionStatus.IDLE || it.unread }.map { it.id }.toSet()
     return sessions.asSequence().filter { it.id !in grouped && it.id !in settled }.take(RECENT)
-        .map { RecentSession(it.id, it.title, it.project.fileName.toString(), it.lastMessage.toEpochMilli()) }.toList()
+        .map { RecentSession(it.id, it.title, projectName(it), it.lastMessage.toEpochMilli()) }.toList()
 }
+
+/** The last name of [session]'s project; a drive root has none and shows whole. */
+private fun projectName(session: ClaudeSession) = (session.project.fileName ?: session.project).toString()
 
 /** The file the widget reads; status names are the enum constants, a null field is left out. */
 fun boardJson(board: List<BoardSession>, recent: List<RecentSession>): String = Gson().toJson(mapOf("sessions" to board, "recent" to recent))

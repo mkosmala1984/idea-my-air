@@ -10,7 +10,8 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
 
 ## Interface
 
-- `writeAtomically(target, text)` and `withFileLock(target, timeoutMs, block)` (`AtomicFiles.kt`): temp file + Win32 POSIX-semantics rename over the target; `withFileLock` serializes read-modify-write stores across threads and IDE processes using a sibling `.locks/<name>.lock` file with a 5 s default timeout.
+- `writeAtomically(target, text)` and `withFileLock(target, timeoutMs, block)` (`AtomicFiles.kt`): temp file, flushed to the disk, + Win32 POSIX-semantics rename over the target; `withFileLock` serializes read-modify-write stores across threads and IDE processes using a sibling `.locks/<name>.lock` file with a 5 s default timeout.
+- `OnProblem` (a callback for one file of many that cannot be read) and `failOnProblem`, its default, which throws (`Problems.kt`).
 - `Homes` (`Homes.kt`): `claude` (`~/.claude`, the `default` profile), `myAir` (`~/.my-air`).
 - `TabStore(root, self, isAlive)` (`TabStore.kt`): `publish(tabs)`, `all()`, `requestFocus(pid, sessionId)`,
   `receiveRequests(onError, onRequest): Closeable`, `withdraw()`; `TabStore.startMillis`, `TabStore.isAlive`; data `OpenTab`,
@@ -18,7 +19,7 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
 - `Pins` (`PinnedSessions.kt`): `sessions`, `dismissed`, `settled`; `pin`, `unpin`, `remove`, `settle`, `unsettle`,
   `shown`, `prune`, `toJson`, `Pins.parse`. `pinnedSessions(sessions, live, pins, unread)`. `PinStore(file)`: `read()`,
   `update(op)`.
-- `SeenStore(dir)` (`Seen.kt`): `read()`, `mark(sessionId, at)`; `firstSight(sessions, live, seen)`,
+- `SeenStore(dir, onProblem)` (`Seen.kt`): `read()`, `mark(sessionId, at)`; `firstSight(sessions, live, seen)`,
   `newToUser(visible, sessions, seen)`.
 - `Preset` (`Presets.kt`): `dir(ideBase)`, `missingDirs(dir)`, `claudeArgs(prompt)`, `withVariant(variant)`,
   `firstVariant()`, `promptHead()`, optional `disabledMcpServers: List<String>`; `Variant(model, effort)`, `parseVariants(text)`, `variantsText(variants)`; `EFFORTS`, `presetOf(session, name)`,
@@ -81,7 +82,7 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
   changed; a parse failure is returned as a failed `Result`, a missing review profiles file as none.
   `ProfileStore.all()` is cached the same way but throws on a broken file. `ReviewFiles.readAll` and `CanvasFiles.readAll` keep a broken
   `review.json` or `canvas.json` as a failed `Result`. A canvas keeps at most `MAX_FRAMES` frames, the newest; `next` is never lowered.
-- `SeenStore.read` skips names with a dot (temp files); session ids have none.
+- `SeenStore.read` skips names with a dot (temp files); session ids have none. A mark that cannot be read counts as none and is told to `onProblem`.
 - `TabStore` ignores and deletes the tab file of an IDE whose pid no longer has the recorded start time; a file
   removed between listing and reading is skipped.
 - `PromptFiles` names files `<IDE pid>-<uuid>.md`; `prune` deletes those whose IDE process is not alive.

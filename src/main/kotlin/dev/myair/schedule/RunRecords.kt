@@ -157,16 +157,17 @@ sealed interface Verdict {
 }
 
 /**
- * What [record] has come to at [now], seen by an IDE that wrote it ([own]) or not; [ideAlive]: the IDE that wrote it
- * runs; [hasTranscript]: its session wrote its first message; [processRuns]: this IDE still runs its process. Null: no
- * change. A start runs on the EDT in one go, so an own run still starting was cut short by an exception.
+ * What [record] has come to, seen by an IDE that wrote it ([own]) or not; [ideAlive]: the IDE that wrote it runs;
+ * [hasTranscript]: its session wrote its first message, as the session list read at [readAt] has it, which a list that
+ * cannot be read again does not tell; [processRuns]: this IDE still runs its process. Null: no change. A start runs on the
+ * EDT in one go, so an own run still starting was cut short by an exception.
  */
-fun verdict(record: RunRecord, own: Boolean, ideAlive: Boolean, hasTranscript: Boolean, processRuns: Boolean, now: Instant): Verdict? = when {
+fun verdict(record: RunRecord, own: Boolean, ideAlive: Boolean, hasTranscript: Boolean, processRuns: Boolean, readAt: Instant): Verdict? = when {
     record.state != RunState.STARTING && record.state != RunState.STARTED -> null
     record.state == RunState.STARTED && hasTranscript -> Verdict.Ran
     own && record.state == RunState.STARTING -> Verdict.Failed("the start did not finish", close = false)
-    own && !processRuns -> Verdict.Failed("claude ended before its first message", close = false)
-    own && java.time.Duration.between(record.startedAt, now).toKotlinDuration() >= START_DEADLINE ->
+    own && !processRuns && readAt > record.startedAt -> Verdict.Failed("claude ended before its first message", close = false)
+    own && java.time.Duration.between(record.startedAt, readAt).toKotlinDuration() >= START_DEADLINE ->
         Verdict.Failed("no first message within 5 minutes", close = true)
     !own && !ideAlive -> Verdict.Failed("the IDE running it ended", close = false)
     else -> null

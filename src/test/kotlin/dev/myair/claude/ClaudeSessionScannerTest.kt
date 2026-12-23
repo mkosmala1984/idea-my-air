@@ -1,5 +1,7 @@
 package dev.myair.claude
 
+import com.sun.jna.platform.win32.Kernel32
+import com.sun.jna.platform.win32.WinNT
 import dev.myair.store.DEFAULT_PROFILE
 import dev.myair.store.Profile
 import org.junit.jupiter.api.Test
@@ -647,6 +649,82 @@ class ClaudeSessionScannerTest {
         val restarted = ClaudeSessionScanner(dir, ClaudeSessionScanner.Saved(saved, "b1")).scan().single()
         assertEquals("Old" to Instant.parse("2026-10-25T10:00:00Z"), restarted.title to restarted.lastMessage)
         assertEquals("Bad", ClaudeSessionScanner(dir, ClaudeSessionScanner.Saved(saved, "b2")).scan().single().title)
+    }
+
+    private val problems = ArrayList<String>()
+
+    private fun tolerant(saved: ClaudeSessionScanner.Saved? = null) = ClaudeSessionScanner(dir, saved) { problem, _ -> problems += problem }
+
+    @Test
+    fun `a damaged line is left out alone, so its session stays current and the others are listed`() {
+        val scanner = tolerant()
+        val torn = write("s1", user("\"prompt\""), """{"type":"ai-title","aiTitle":"Torn","sessionId":"s1"}""")
+        write("s2", user("\"other\"", at = "2026-10-24T09:00:00Z"))
+        assertEquals(listOf("s1", "s2"), scanner.scan().map { it.id })
+
+        // As a power loss leaves it: a line cut short with zeros after it, onto which `claude` goes on writing.
+        torn.appendText(user("\"cut\"").take(60) + "\u0000".repeat(40) + user("\"lost\"", at = "2026-10-24T11:00:00Z") + "\n")
+        torn.appendText(user("\"after\"", at = "2026-10-24T12:00:00Z") + "\n")
+        val sessions = scanner.scan()
+        assertEquals(listOf("s1", "s2"), sessions.map { it.id })
+        assertEquals("Torn" to Instant.parse("2026-10-24T12:00:00Z"), sessions.first().let { it.title to it.lastMessage })
+        assertEquals(listOf("Transcript $torn has a line that cannot be read, which is left out"), problems)
+        assertEquals(emptyMap(), scanner.broken)
+        // A scanner that starts over meets the line again and gets past it too.
+        assertEquals(sessions.map { it.lastMessage }, tolerant().scan().map { it.lastMessage })
+    }
+
+    @Test
+    fun `a last line replaced by a longer one is read whole, as nothing ends where reading stopped`() {
+        val scanner = ClaudeSessionScanner(dir)
+        val prompt = user("\"prompt\"") + "\n"
+        val file = write("s1").apply { writeText(prompt + """{"type":"custom-title","customTitle":"Old","sessionId":"s1"}""" + "\n") }
+        assertEquals("Old", scanner.scan().single().title)
+        file.writeText(prompt + """{"type":"custom-title","customTitle":"A longer title","sessionId":"s1"}""" + "\n" + user("\"next\"", at = "2026-10-24T11:00:00Z") + "\n")
+        assertEquals("A longer title" to listOf("prompt", "next"), scanner.scan().single().let { it.title to it.prompts })
+    }
+
+    @Test
+    fun `a transcript nobody else may open now stays as it was read, and is named until it opens again`() {
+        val scanner = tolerant()
+        val file = write("s1", user("\"prompt\""))
+        write("s2", user("\"other\"", at = "2026-10-24T09:00:00Z"))
+        scanner.scan()
+        file.appendText(user("\"more\"", at = "2026-10-24T12:00:00Z") + "\n")
+        write("s2", user("\"other\"", at = "2026-10-24T13:00:00Z"), user("\"newest\"", at = "2026-10-24T13:00:00Z"))
+        val held = Kernel32.INSTANCE.CreateFile(file.toString(), WinNT.GENERIC_READ, 0, null, WinNT.OPEN_EXISTING, WinNT.FILE_ATTRIBUTE_NORMAL, null)
+        try {
+            assertEquals(listOf("s2" to "2026-10-24T13:00:00Z", "s1" to "2026-10-24T10:00:00Z"), scanner.scan().map { it.id to it.lastMessage.toString() })
+            assertEquals(setOf(file), scanner.broken.keys)
+        } finally {
+            Kernel32.INSTANCE.CloseHandle(held)
+        }
+        assertEquals("2026-10-24T12:00:00Z", scanner.scan().first { it.id == "s1" }.lastMessage.toString())
+        assertEquals(emptyMap(), scanner.broken)
+    }
+
+    @Test
+    fun `a transcript that makes no session is named, and the others are listed`() {
+        val scanner = tolerant()
+        val file = write("s1", """{"type":"ai-title","aiTitle":"T","sessionId":"s1"}""")
+        write("s2", user("\"other\""))
+        repeat(2) {
+            assertEquals(listOf("s2"), scanner.scan().map { it.id })
+            assertEquals(mapOf(file to "titled session without cwd: $file"), scanner.broken)
+        }
+    }
+
+    @Test
+    fun `a scan cache full of zeros or empty costs a full read, not the sessions`() {
+        write("s1", user("\"prompt\""))
+        for (damage in listOf("\u0000".repeat(200), "")) {
+            val cache = dir.resolve("cache").createDirectories().resolve("scan-cache.json").apply { writeText(damage) }
+            assertEquals(listOf("s1"), tolerant(ClaudeSessionScanner.Saved(cache, "b1")).scan().map { it.id })
+            assertEquals(listOf("Cannot read $cache, so every transcript is read again"), problems)
+            problems.clear()
+            // Written anew by that scan.
+            assertEquals(1, ClaudeSessionScanner.Saved(cache, "b1").load().size)
+        }
     }
 
     private fun jar(name: String, vararg entries: Pair<String, String>): Path = dir.resolve(name).also { jar ->

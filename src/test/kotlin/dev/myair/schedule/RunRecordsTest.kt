@@ -108,9 +108,16 @@ class RunRecordsTest {
     @Test
     fun `this IDE fails its run whose process ended before the first message or that waited 5 minutes for it`() {
         val started = record.copy(state = RunState.STARTED)
-        assertEquals(Verdict.Failed("claude ended before its first message", close = false), verdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = false, slot))
+        assertEquals(Verdict.Failed("claude ended before its first message", close = false), verdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = false, slot.plusSeconds(1)))
         assertNull(verdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = true, slot.plusSeconds(299)))
         assertEquals(Verdict.Failed("no first message within 5 minutes", close = true), verdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = true, slot.plusSeconds(300)))
+    }
+
+    @Test
+    fun `a run is not given up on by a session list last read before or soon after it began`() {
+        val started = record.copy(state = RunState.STARTED)
+        assertNull(verdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = false, readAt = slot.minusSeconds(3600)))
+        assertNull(verdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = true, readAt = slot.plusSeconds(20)))
     }
 
     @Test

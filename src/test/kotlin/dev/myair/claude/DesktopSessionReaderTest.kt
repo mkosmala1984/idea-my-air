@@ -48,6 +48,20 @@ class DesktopSessionReaderTest {
     }
 
     @Test
+    fun `a file caught half way through a rewrite stays as it was read, and the others are read`() {
+        val problems = ArrayList<String>()
+        val reader = DesktopSessionReader(dataDir) { problem, _ -> problems += problem }
+        write("a", """{"cliSessionId":"c1","originCwd":"E:\\p"}""")
+        reader.read()
+        val half = write("a", """{"cliSessionId":"c1","origin""", modified = 2000)
+        write("b", """{"cliSessionId":"c2","originCwd":"E:\\q"}""")
+        assertEquals(mapOf("c1" to Path.of("E:\\p"), "c2" to Path.of("E:\\q")), reader.read())
+        assertEquals(listOf("Cannot read the Desktop session $half"), problems)
+        write("a", """{"cliSessionId":"c1","originCwd":"E:\\new"}""", modified = 3000)
+        assertEquals(Path.of("E:\\new"), reader.read().getValue("c1"))
+    }
+
+    @Test
     fun `a session without originCwd, or one claude session in two Desktop sessions, fails loudly`() {
         write("a", """{"cliSessionId":"c1"}""")
         assertFailsWith<IllegalStateException> { DesktopSessionReader(dataDir).read() }

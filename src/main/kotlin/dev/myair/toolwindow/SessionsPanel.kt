@@ -13,6 +13,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.KeepPopupOnPerform
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.project.DumbAware
@@ -21,12 +22,15 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.DoubleClickListener
+import com.intellij.ui.EditorNotificationPanel
+import com.intellij.ui.InlineBanner
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
@@ -194,6 +198,8 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
     private lateinit var pinnedLayout: PinnedLayout
     private val lists = JPanel(BorderLayout())
     private val mainContent = JPanel(CardLayout())
+    /** Says above the lists why they are not what is on disk ([listProblem]); hidden while they are. */
+    private val problem = InlineBanner("", EditorNotificationPanel.Status.Warning).showCloseButton(false).apply { isVisible = false }
     private val inboxPanel: InboxPanel
     /** The height, in unscaled pixels, the user dragged the pinned list's lower edge to; 0 until dragged, [PINNED_MAX_SHARE] of the panel then. */
     private var pinnedMax = PropertiesComponent.getInstance().getInt(PINNED_MAX, 0)
@@ -329,7 +335,10 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         mainContent.add(lists, CLASSIC_CARD)
         mainContent.add(inboxPanel, INBOX_CARD)
         (mainContent.layout as CardLayout).show(mainContent, if (inboxMode) INBOX_CARD else CLASSIC_CARD)
-        setContent(mainContent)
+        setContent(JPanel(BorderLayout()).apply {
+            add(problem, BorderLayout.NORTH)
+            add(mainContent, BorderLayout.CENTER)
+        })
         applyFontSize()
         val refresh = object : DumbAwareAction("Refresh", null, AllIcons.Actions.Refresh) {
             override fun actionPerformed(e: AnActionEvent) {
@@ -608,6 +617,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         Disposer.register(toolWindow.disposable) { ages.stop() }
         PaneFont.subscribe(toolWindow.disposable, ::applyFontSize)
         service.subscribe(toolWindow.disposable) {
+            renderProblem()
             renderPinned()
             updateTree()
         }
@@ -628,6 +638,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
             inboxFoldersTree.repaint()
             inboxWorkspacesTree.repaint()
         }
+        renderProblem()
         renderPinned()
         render()
         if (inboxMode) readWorkspaces()
@@ -725,7 +736,11 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         ApplicationManager.getApplication().executeOnPooledThread {
             val choices = workspaceChoices(open, recent, saved) { it.isDirectory() }
             val visible = visibleWorkspaces(choices, selected)
-            val wtMap = visible.associate { it.path to discoverWorkspaceWorktrees(it.path) }
+            // One whose repository cannot be read shows its sessions without worktrees, and does not hide the others.
+            val wtMap = visible.associate { workspace ->
+                workspace.path to runCatching { discoverWorkspaceWorktrees(workspace.path) }
+                    .getOrElse { thisLogger().warn("Cannot read the worktrees of ${workspace.path}", it); emptyList() }
+            }
             ApplicationManager.getApplication().invokeLater({
                 if (read != workspaceReads) return@invokeLater
                 val changed = !workspacesLoaded || choices != allWorkspaceChoices || wtMap != workspaceWorktrees
@@ -881,10 +896,19 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         .mapNotNull { it.sessionId }
         .toSet()
 
+    private fun renderProblem() {
+        val text = listProblem(service.loaded, service.refreshError, service.broken)
+        if (text != null) problem.setMessage(StringUtil.escapeXmlEntities(text))
+        problem.isVisible = text != null
+    }
+
+    /** What a list says before the first refresh worked. */
+    private fun notLoaded() = if (service.refreshError == null) "Loading sessions..." else "No sessions read"
+
     /** Rebuilt on every change, since a status change reorders it; the selection follows the session ids. */
     private fun renderPinned() {
         val selected = pinned.selectedValuesList.map { it.id }.toSet()
-        pinned.emptyText.text = if (service.loaded) "No running or pinned sessions" else LOADING
+        pinned.emptyText.text = if (service.loaded) "No running or pinned sessions" else notLoaded()
         val visible = shownSessions()
         val items = pinnedSessions(visible, service.live, service.pins, service.unread)
         pinned.setListData(items.toTypedArray())
@@ -958,7 +982,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
 
     // The heads, since a checkout changes what the work tree filter and a search by branch keep.
     private fun snapshot() = listOf(
-        service.loaded, viewMode, showSettled, treeSessions(), service.pins.settled, service.folders, service.foldersError, service.heads,
+        service.loaded, service.refreshError, viewMode, showSettled, treeSessions(), service.pins.settled, service.folders, service.foldersError, service.heads,
     )
 
     /** The work tree the tree is narrowed to: [windowRoot] while [workTreeOnly] is on, else null. */
@@ -1102,7 +1126,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         searchContent(if (inConversations) query else "")
         val error = service.foldersError.takeIf { foldersMode }
         tree.emptyText.text = when {
-            !service.loaded -> LOADING
+            !service.loaded -> notLoaded()
             error != null -> "Cannot read ${service.structureFile}: $error"
             workTreeRoot() != null -> "No sessions in this work tree"
             else -> StatusText.getDefaultEmptyText()
@@ -1208,7 +1232,6 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         private const val SEARCH_CARD = "search"
         private const val CLASSIC_CARD = "classic"
         private const val INBOX_CARD = "inbox"
-        private const val LOADING = "Loading sessions..."
         /** A tree row at the label font, taller than the platform's for the design's spacing. */
     }
 }

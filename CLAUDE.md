@@ -31,7 +31,7 @@ Tools › Install My Air Build and Restart (`InstallMyAirBuildAction`, shown onl
 
 ## Where the data comes from
 
-All state is read from files `claude` writes; the plugin never talks to a `claude` process. Unknown registry statuses and missing fields throw rather than being skipped: a new `claude` release that changes these formats should fail loudly. Details of each source: [docs/internals/data-sources.md](docs/internals/data-sources.md).
+All state is read from files `claude` writes; the plugin never talks to a `claude` process. Unknown registry statuses and missing fields throw rather than being skipped: a new `claude` release that changes these formats should fail loudly. A problem in the live registry fails the whole refresh, and the Claude Sessions panel says so above its lists; a transcript line is left out alone and reported as an IDE error, so one damaged file never stops the others (`store/Problems.kt`). Details of each source: [docs/internals/data-sources.md](docs/internals/data-sources.md).
 
 - **Profiles** (`store/Profiles.kt`): separate Claude Code config directories (`CLAUDE_CONFIG_DIR`) listed in `~/.my-air/profiles.json`; `default` is `~/.claude`, implicit. Every reader runs per profile and is merged; one session id in two profiles throws.
 - **Transcripts** `<profile>/projects/<encoded-cwd>/<sessionId>.jsonl` (`ClaudeSessionScanner`): the directory name is lossy, so the cwd comes from the first line carrying one; one session may lie in several files; the date is the last message's timestamp, not the file's mtime; the scan is incremental and cached in `~/.my-air/scan-cache-*.json`.

@@ -85,7 +85,7 @@ object SessionHosts {
         while (process != null) {
             val windows = visibleWindows(process.pid())
             if (windows.isNotEmpty()) {
-                val (hwnd, title) = windows.firstOrNull { cwd.fileName.toString() in it.second } ?: windows.first()
+                val (hwnd, title) = windows.firstOrNull { (cwd.fileName ?: cwd).toString() in it.second } ?: windows.first()
                 val executable = process.info().command().map { Path.of(it).fileName.toString() }.orElse("pid ${process.pid()}")
                 return HostWindow(process.pid(), executable, title, hwnd)
             }

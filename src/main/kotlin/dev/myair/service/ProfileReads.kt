@@ -5,9 +5,13 @@ import dev.myair.claude.ClaudeSession
 import dev.myair.claude.ClaudeSessionScanner
 import dev.myair.claude.LiveSession
 import dev.myair.claude.LiveSessionRegistry
+import dev.myair.claude.WatchedDir
+import dev.myair.store.OnProblem
 import dev.myair.store.Profile
+import dev.myair.store.failOnProblem
 import java.io.Closeable
 import java.nio.file.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.isDirectory
 
 /** The sessions of every profile, each stamped with its profile, newest first; one id in two profiles throws. */
@@ -38,18 +42,29 @@ fun requireProfileDirs(profile: Profile) {
 }
 
 /**
- * A scanner and a registry per profile of [profiles], and one watcher over [watched] and every profile's `sessions/` and
- * `projects/`, calling [onChange]. [close] stops the watcher and saves the scanners.
+ * What a refresh reads in [myAir], and nothing else there: the refresh itself writes there too, the conversation index with
+ * each run, the taskbar board and the scan cache, so watching all of it would have every refresh start the next one.
+ */
+fun watchedIn(myAir: Path): List<WatchedDir> =
+    listOf(WatchedDir(myAir, setOf("structure.json", "pins.json", "profiles.json"))) +
+        listOf("plans", "seen").map { WatchedDir(myAir.resolve(it).createDirectories()) }
+
+/**
+ * A scanner and a registry per profile of [profiles], and one watcher over [myAir] ([watchedIn]), which also keeps the scan
+ * caches, and every profile's `sessions/` and `projects/`, calling [onChange]. [close] stops the watcher and saves the scanners.
  */
 class ProfileReaders(
-    val profiles: List<Profile>, cacheDir: Path, jar: Path, watched: List<Path>, onError: (Throwable) -> Unit = {}, onChange: () -> Unit,
+    val profiles: List<Profile>, myAir: Path, jar: Path, onError: (Throwable) -> Unit = {}, onProblem: OnProblem = ::failOnProblem,
+    onChange: () -> Unit,
 ) : Closeable {
-    val scanners = profiles.associateWith { ClaudeSessionScanner(it.dir.resolve("projects"), ClaudeSessionScanner.Saved.forJar(cacheDir, jar, it)) }
+    val scanners = profiles.associateWith {
+        ClaudeSessionScanner(it.dir.resolve("projects"), ClaudeSessionScanner.Saved.forJar(myAir, jar, it), onProblem)
+    }
     val registries = profiles.associateWith { LiveSessionRegistry(it.dir.resolve("sessions")) }
 
     // Last, so a failure above leaves no watcher thread behind.
     private val watcher = ClaudeHomeWatcher(
-        profiles.map { it.dir.resolve("sessions") } + watched,
+        profiles.map { WatchedDir(it.dir.resolve("sessions")) } + watchedIn(myAir),
         profiles.map { it.dir.resolve("projects") },
         onError = onError,
         onChange = onChange,

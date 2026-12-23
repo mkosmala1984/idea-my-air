@@ -11,22 +11,25 @@ other files are pure functions the service and the UI call, kept here so plain J
 
 - `ClaudeSessionsService` (`ClaudeSessionsService.kt`, `@Service(APP)`, `getInstance()`):
   - state: `sessions`, `listed` (with unscanned running sessions), `live`, `folders`, `foldersError`, `heads`, `pins`,
-    `unread`, `loaded`, `structureFile`, `history`, `seenStore`, `indexGeneration`; `branchOf(session)`.
+    `unread`, `loaded`, `refreshError` (why the last refresh failed), `readAt` (when the one shown began to read), `broken`
+    (transcripts that cannot be read), `structureFile`, `history`, `seenStore`, `indexGeneration`; `branchOf(session)`,
+    `withTranscript()`.
   - `subscribe(parent, listener)`, `refresh()`, `lookedAt()`, `updateFolders(source, op)`, `updatePins(op)`,
     `searchContent(query)` (off the EDT, over the conversation index), `profileHome(name)` (the listed profile's directory).
 - `ProfileReads.kt`: `mergeSessions(byProfile)` and `mergeLive(byProfile)` (each entry stamped with its profile),
-  `requireProfileDirs(profile)`, `ProfileReaders(profiles, cacheDir, jar, watched, onError, onChange)` (`Closeable`: a scanner and
-  a registry per profile, one `ClaudeHomeWatcher` over them all).
+  `requireProfileDirs(profile)`, `watchedIn(myAir)` (what a refresh reads in `~/.my-air`),
+  `ProfileReaders(profiles, myAir, jar, onError, onProblem, onChange)` (`Closeable`: a scanner and a registry per profile, one
+  `ClaudeHomeWatcher` over them all and `watchedIn`).
 - `ActiveSession` (`ActiveSession.kt`, `@Service(PROJECT)`, `getInstance(project)`): `tab` (the active
   `ClaudeSessionVirtualFile`), `baseGeneration`, `subscribe(parent, listener)`, `baseChanged()`, `baseStored()` (companion: `baseChanged` in every open project), `tabFileChanged()`;
   pure `activeTab(selected, last, isOpen)`.
-- `BoardWriter(myAir, enqueue)` (`BoardWriter.kt`): `seenStore`, `readSeen()` (off the EDT), `update(sessions, live, settled, diskSeen, visible): Set<String>` (the unread ids; disk writes run via `enqueue` and coalesce).
+- `BoardWriter(myAir, onProblem, enqueue)` (`BoardWriter.kt`): `seenStore`, `readSeen()` (off the EDT), `update(sessions, live, settled, diskSeen, visible): Set<String>` (the unread ids; disk writes run via `enqueue` and coalesce).
 - `TaskbarBoard.kt`: `BoardSession`, `RecentSession`, `RECENT = 5`, `boardSessions(sessions, live, seen)`,
   `recentSessions(sessions, board, settled)`, `boardJson(board, recent)`.
 - `TabRetargeting.kt`: `NEW_SESSION_TITLE`, `TabTarget`, `retarget(sessionId, title, pid, job, live, titles)`,
   `retargetOpenTabs(live, titles, unread, workDirs, heads): List<Pair<String, String>>` (session switches, from to to).
 - `AttentionQueue.kt`: `attentionQueue(sessions, live, unread)`, `nextInQueue(queue, shown, last)`.
-- `SessionProjects.kt`: `inProjects(sessions)`, `LinkedWorktree(path, created)`, `gitWorktrees(root)`.
+- `SessionProjects.kt`: `inProjects(sessions, onProblem)`, `LinkedWorktree(path, created)`, `gitWorktrees(root)`.
 - `UnscannedSessions.kt`: `unscannedSessions(scanned, live)`, `withUnscanned(scanned, unscanned)`.
 - `LatestRead<K, V>(executor, edt, read, land)` (`LatestRead.kt`): `asked`, `request(key)`, `forget()`;
   `LatestRead.onPool(executor, modality, read, land)`.
@@ -37,8 +40,12 @@ other files are pure functions the service and the UI call, kept here so plain J
   executor (`refresher`), so an older result never lands after a newer one.
 - `structure.json` and `pins.json` are read on the EDT inside the refresh's `invokeLater`, where `updateFolders` and
   `updatePins` write, so a read from before a change cannot undo it.
-- A refresh exception is logged as an IDE error (`thisLogger().error`) and drops that refresh; a broken `structure.json`
-  sets `foldersError` instead of hiding the sessions, and `updateFolders` throws (`check`) while it is set.
+- At most one refresh waits while one runs (`asked`), and of the results waiting for the EDT only the latest lands (`landing`).
+- A refresh exception is logged as an IDE error and sets `refreshError`, while the state stays as the last refresh read it; a
+  broken `structure.json` sets `foldersError` instead of hiding the sessions, and `updateFolders` throws (`check`) while it is
+  set. One file of many that cannot be read does not fail the refresh (`report`: each problem logged once per IDE run, past
+  `REPORTED_AS_ERRORS` as a warning).
+- A refresh starts no other: of what it writes in `~/.my-air`, nothing is in `watchedIn` but the seen marks, each written once.
 - `updateFolders` also throws when its result places a plan, review or canvas folder where the kind rules forbid it
   (`refuseKindPlacement` over `ReviewService.onDiskIds` and `CanvasService.onDiskIds`).
 - `mergeSessions` and `mergeLive` throw on one id in two profiles, naming both directories; `requireProfileDirs` throws
@@ -56,14 +63,15 @@ other files are pure functions the service and the UI call, kept here so plain J
   repaints only the open ones (`tabFileOf`). It publishes to other IDEs (`TabsSync.publish`) only when a session or title changed, not a status alone.
 - `boardSessions` orders by `SessionStatus.waitRank`; `unread` means idle with a last message after `seen[id]`.
   `recentSessions` leaves out settled sessions and those in another flyout group, at most `RECENT`.
-- `gitWorktrees` skips an admin directory without `gitdir`, and `worktreeOf` throws on an empty `gitdir`.
+- `gitWorktrees` skips an admin directory without `gitdir` or with an empty or zeroed one, as git does.
 - `LatestRead` lands only the result of the latest `request`; `forget` drops the one under way.
 - `pluginJar()` throws unless the plugin's classes come from a regular jar file; `LOCALAPPDATA` must be set.
 
 ## Side Effects
 
-- Watches `sessions/` and `projects/*` of `~/.claude` and of every profile, `~/.my-air` and `~/.my-air/seen` (`ClaudeHomeWatcher`), plus a
-  60 s scheduled rescan (`safetyNet`).
+- Watches `sessions/` and `projects/*` of `~/.claude` and of every profile, and in `~/.my-air` `structure.json`, `pins.json`,
+  `profiles.json`, `plans/` and `seen/`, the last two created when missing (`ClaudeHomeWatcher`), plus a 60 s scheduled rescan
+  (`safetyNet`).
 - Reads transcripts, the registry, `%LOCALAPPDATA%/Claude-Data` (Desktop sessions), HEAD files of every session's and
   open project's directories (`Git.head`) and `.git/worktrees/*`.
 - Writes `~/.my-air/taskbar/board.json` (only when its content changed) and `~/.my-air/seen/<id>` via `BoardWriter`;

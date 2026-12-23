@@ -184,15 +184,18 @@ private fun parseBotRun(text: String): BotRunRecord {
     )
 }
 
-/** Settles an active [BotRunRecord] ([BotRunState.STARTING] or [BotRunState.STARTED]); null if still pending. */
+/**
+ * Settles an active [BotRunRecord] ([BotRunState.STARTING] or [BotRunState.STARTED]) as [dev.myair.schedule.verdict] does a
+ * scheduled run; null if still pending. [readAt]: when the session list that tells [hasTranscript] was read.
+ */
 fun botVerdict(
-    record: BotRunRecord, own: Boolean, ideAlive: Boolean, hasTranscript: Boolean, processRuns: Boolean, now: Instant,
+    record: BotRunRecord, own: Boolean, ideAlive: Boolean, hasTranscript: Boolean, processRuns: Boolean, readAt: Instant,
 ): Verdict? = when {
     record.state != BotRunState.STARTING && record.state != BotRunState.STARTED -> null
     record.state == BotRunState.STARTED && hasTranscript -> Verdict.Ran
     own && record.state == BotRunState.STARTING -> Verdict.Failed("the start did not finish", close = false)
-    own && !processRuns -> Verdict.Failed("claude ended before its first message", close = false)
-    own && java.time.Duration.between(record.startedAt, now).toKotlinDuration() >= START_DEADLINE ->
+    own && !processRuns && readAt > record.startedAt -> Verdict.Failed("claude ended before its first message", close = false)
+    own && java.time.Duration.between(record.startedAt, readAt).toKotlinDuration() >= START_DEADLINE ->
         Verdict.Failed("no first message within 5 minutes", close = true)
     !own && !ideAlive -> Verdict.Failed("the IDE running it ended", close = false)
     else -> null

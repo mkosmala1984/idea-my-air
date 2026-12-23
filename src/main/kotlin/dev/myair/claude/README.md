@@ -2,7 +2,7 @@
 
 ## Overview
 
-This package reads the files that `claude` and Claude Desktop write. It covers session transcripts, the live process registry, Desktop session metadata and skill definitions. It also watches the Claude home folder for changes. It never talks to a `claude` process and writes nothing but its own scan cache. When a format is unknown or a field is missing, it throws rather than skipping the line, so a `claude` release that changes a format fails loudly. Callers (`dev.myair.service.ClaudeSessionsService`, the MCP toolset and the UI) pass in the directories, so tests can point it at temporary folders.
+This package reads the files that `claude` and Claude Desktop write. It covers session transcripts, the live process registry, Desktop session metadata and skill definitions. It also watches the Claude home folder for changes. It never talks to a `claude` process and writes nothing but its own scan cache. When a format is unknown or a field is missing, it throws, so a `claude` release that changes a format fails loudly; the scanner and the Desktop reader, given an `onProblem`, tell it instead and go on with the next line or file. Callers (`dev.myair.service.ClaudeSessionsService`, the MCP toolset and the UI) pass in the directories, so tests can point it at temporary folders.
 
 ## Interface
 
@@ -23,20 +23,21 @@ This package reads the files that `claude` and Claude Desktop write. It covers s
   - `Brief.folderResult(id, path, created)`: formats the tool's result, `ok, folder <id> at '<path>'`.
   - `Brief.tasks(items)`: parses the task list.
   - Computed properties: `done` and `current`.
-- `ClaudeSessionScanner(projectsDir, saved)` (`ClaudeSessionScanner.kt`): reads `<projectsDir>/<encoded-cwd>/<sessionId>.jsonl`.
+- `ClaudeSessionScanner(projectsDir, saved, onProblem)` (`ClaudeSessionScanner.kt`): reads `<projectsDir>/<encoded-cwd>/<sessionId>.jsonl`.
   - `scan(desktopProjects): List<ClaudeSession>`: the sessions, newest first.
+  - `broken`: the transcripts the last scan could not read, with why.
   - `save()`: writes the scan cache.
   - `Saved(file, build)` with `Saved.forJar(dir, jar, profile)`: names the cache file `scan-cache-<hash of jar path>.json`, a profile other than `default` adding `-<hash of its dir>` before `.json`, and tags it with a hash of the jar's `dev/myair/claude/*.class` entries.
   - `Transcript` and its parts `Conversation`, `Messages`, `Environment` and `Call`: the incremental parse state. `Transcript.toSession(file, desktopProject)` turns it into a session.
-  - `parse(file)` and `read(file, from)` on the companion object; internal `promptText(o)`, the human's prompt text of a `user` line (a skill run as `/name args`), shared with `search/SessionIndex`.
+  - `parse(file)` and `read(file, from, onBadLine)` on the companion object; internal `endsLine(file, offset)`; internal `promptText(o)`, the human's prompt text of a `user` line (a skill run as `/name args`), shared with `search/SessionIndex`.
   - `PROMPTS = 3`.
 - `TranscriptReplies`, `ReplyTurn` and `ReplyChunk` (`TranscriptReplies.kt`): incrementally reads assistant replies from a single session's `.jsonl` transcript, grouped by turn (all non-blank text blocks between human prompts, skipping sidechains, `isMeta` and `<synthetic>` replies, keeping each chunk's timestamp in `ReplyTurn.chunks`); `ReplyTurn.matches(query)` filters by words in text or prompt.
 - `TraceParser.kt`: `TraceEventKind`, `TraceEvent`, `TraceTurn`, `parseTraceTranscript(file)`, `groupTraceTurns(events)`, `findTurnForEvent(turns, eventIndex)`, `normalizeTraceWhitespace(text)`, `textIncludesQuote(haystack, quote)`, `extractCommitsFromTranscript(file)` (extracts local git commit SHAs from Bash `tool_result` outputs).
 - `TraceBlame.kt`: `MY_AIR_NOTES_REF` (`refs/notes/my-air-sessions`, local-only), `BlameCommit`, `AttributionKind`, `AttributedSession`, `BlameAttribution`, `readLocalSessionNote`, `writeLocalSessionNote`, `blameCommits`, `parsePorcelainBlame`, `attributeBlameCommits`.
 - `LiveSessionRegistry(dir, isSameProcess)` (`LiveSessionRegistry.kt`): reads `<dir>/<pid>.json` (`~/.claude/sessions`, or a profile's `sessions/`; one instance per profile, merged by `service/ProfileReads.kt`) with `read(): Map<String, LiveSession>`; internal `entry(file): Record?` reads one file. `isSameProcess(pid, procStart)` (companion, the default) compares the process start time with `procStart`, a Windows FILETIME.
 - `LiveSession` (its `profile`: the profile whose `sessions/` lists the process, set by `service/ProfileReads.kt`), `SessionStatus` (`WORKING`, `NEEDS_INPUT`, `IDLE`; `waitRank`) (`LiveSessionRegistry.kt`). `Map<String, LiveSession>.shownBy(pid, job)` returns the entry a tab shows: the entry with that job, else the entry with that pid or whose `parkedBy` contains it.
-- `DesktopSessionReader(dataDir)` (`DesktopSessions.kt`): `read()` maps `cliSessionId` to `originCwd` from `<dataDir>/*/claude-code-sessions/*/*/local_*.json`. Each file is cached by its modification time. `DesktopSessionReader.parse(file)` reads one file's `cliSessionId` and `originCwd`.
-- `ClaudeHomeWatcher(dirs, projectsDirs, quiet = 500 ms, maxWait = 700 ms, onError, onChange)` (`ClaudeHomeWatcher.kt`), `Closeable`: calls `onChange` once a burst of file events settles; reports handler/watch errors to `onError` without terminating the watcher thread and re-registers subdirectories after `OVERFLOW`.
+- `DesktopSessionReader(dataDir, onProblem)` (`DesktopSessions.kt`): `read()` maps `cliSessionId` to `originCwd` from `<dataDir>/*/claude-code-sessions/*/*/local_*.json`. Each file is cached by its modification time. `DesktopSessionReader.parse(file)` reads one file's `cliSessionId` and `originCwd`.
+- `ClaudeHomeWatcher(dirs, projectsDirs, quiet = 500 ms, maxWait = 700 ms, onError, onChange)` (`ClaudeHomeWatcher.kt`), `Closeable`: calls `onChange` once a burst of file events settles, in a `WatchedDir(dir, names)` only of the entries named (all when null; a change in a subdirectory is one of its entry); reports handler/watch errors to `onError` without terminating the watcher thread and re-registers subdirectories after `OVERFLOW`.
 - `skillFiles(name, home, cwd, agents): SkillFiles?` and `SkillFiles` (`SkillFiles.kt`): find the definition of a skill or command, plain or `plugin:skill`. The result holds its frontmatter `description` (as a `Result`), the files of the skill folder and its `SkillOrigin` (a linked skill's lock read from `agents`, `~/.agents` of the user whatever the profile). The function returns `null` for a skill built into `claude`.
 - `SkillOrigin` (`SkillOrigin.kt`): where a skill came from, with the installed and latest versions as read from local files. `installs(home)`, `Install` and `skillOrigin(...)` are internal. `USER_AGENTS`: `~/.agents`, whatever the profile.
 
@@ -44,7 +45,8 @@ This package reads the files that `claude` and Claude Desktop write. It covers s
 
 - Transcripts are append-only.
   - A scan reads only the complete, newline-terminated lines after the stored offset (`forEachCompleteLine`).
-  - A file shorter than its stored offset is read again from the start.
+  - A file shorter than its stored offset, or with no line ending there, was rewritten and is read again from the start.
+  - A line that cannot be read is left out alone; a file that cannot be opened keeps its cached state and is in `broken`, as is a transcript `toSession` throws on, which is not listed.
   - Cache entries for files that no longer exist are dropped (`scan`).
 - Each session id appears once in the scan result. The copy with the latest message wins, and among copies with the same message time, the longest one. A session whose `continuedIn` id is also in the result is dropped (`scan`).
 - `scan` and `save` are `@Synchronized`. `save` without a `Saved` throws.
@@ -73,9 +75,9 @@ This package reads the files that `claude` and Claude Desktop write. It covers s
 - `LiveSessionRegistry` rules:
   - These fields are required: `kind`, `procStart`, `status`, `entrypoint`, `cwd`, `startedAt`, and `jobId` for `bg`.
   - An unknown `kind` (other than `interactive`, `bg`, `daemon`, `daemon-worker`) throws, and so does an unknown `status` (other than `busy`, `shell`, `waiting`, `idle`).
-  - These files are skipped: `spare` workers, daemons, files without `statusUpdatedAt`, files whose pid start time differs from `procStart`, and files deleted while being read.
+  - These files are skipped: `spare` workers, daemons, files without `statusUpdatedAt`, files whose pid start time differs from `procStart`, files deleted while being read, and damaged files (no JSON) whose process ended (`writerEnded`: no process has the pid the file is named after, or one started after the last write). A damaged file of a running process throws.
   - Each session id gets one entry. A job's worker wins; otherwise the last record wins. Parked processes go into `parkedBy`.
-- `DesktopSessionReader` asserts that each `cliSessionId` appears in only one Desktop session and that each file has an `originCwd`.
+- `DesktopSessionReader` asserts that each `cliSessionId` appears in only one Desktop session and that each file has an `originCwd`. A file that cannot be read keeps what it said before.
 - `skillFiles` asserts that a skill is defined in at most one place. A broken frontmatter is kept as `Result.failure` and does not throw.
 
 ## Side Effects

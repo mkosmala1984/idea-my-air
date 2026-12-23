@@ -78,7 +78,7 @@ class ScheduledRuns(private val scope: CoroutineScope) {
         // Before the first refresh no session or folder is known, and every run would look gone.
         if (!withContext(Dispatchers.EDT) { service.loaded }) return
         val all = withContext(Dispatchers.IO) { records.all() }
-        withContext(Dispatchers.EDT) { check(all.filter { it.state == RunState.STARTING || it.state == RunState.STARTED }, now) }
+        withContext(Dispatchers.EDT) { check(all.filter { it.state == RunState.STARTING || it.state == RunState.STARTED }) }
         val read = withContext(Dispatchers.IO) { ScheduledTaskStore.INSTANCE.read() }
         val broken = records.broken().map { (file, error) -> "Run record $file is broken: $error" } +
             listOfNotNull(read.exceptionOrNull()?.let { "${ScheduledTaskStore.INSTANCE.file} is broken, so no task runs: ${it.message}" })
@@ -101,14 +101,15 @@ class ScheduledRuns(private val scope: CoroutineScope) {
     }
 
     /** Settles the [active] runs ([verdict]); the IDE that writes a failure tells the user. */
-    private fun check(active: List<RunRecord>, now: Instant) {
+    private fun check(active: List<RunRecord>) {
         val terminals = SessionTerminals.getInstance()
-        val scanned = ClaudeSessionsService.getInstance().sessions.mapTo(HashSet()) { it.id }
+        val service = ClaudeSessionsService.getInstance()
+        val written = service.withTranscript()
         files.entries.removeIf { !terminals.runs(it.value) }
         for (record in active) {
             val own = record.ide == pid && record.ideStart == ideStart
             val file = files[record.session]
-            val verdict = verdict(record, own, ideAlive(record.ide, record.ideStart), record.session in scanned, file != null, now) ?: continue
+            val verdict = verdict(record, own, ideAlive(record.ide, record.ideStart), record.session in written, file != null, service.readAt) ?: continue
             pending.remove(record.session)
             when (verdict) {
                 Verdict.Ran -> records.update(record.copy(state = RunState.RAN))

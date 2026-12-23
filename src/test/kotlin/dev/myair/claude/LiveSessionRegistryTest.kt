@@ -2,7 +2,9 @@ package dev.myair.claude
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.Instant
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -43,6 +45,22 @@ class LiveSessionRegistryTest {
     fun `unknown status fails loudly`() {
         entry(1, "a", "sleeping")
         assertFailsWith<IllegalStateException> { LiveSessionRegistry(dir) { _, _ -> true }.read() }
+    }
+
+    @Test
+    fun `a damaged file counts only while a process with its pid runs, and then fails loudly naming it`() {
+        entry(1, "a", "busy")
+        val gone = dir.resolve("99999999.json")
+        for (damage in listOf("", "\u0000".repeat(300))) {
+            gone.writeText(damage)
+            assertEquals(setOf("a"), LiveSessionRegistry(dir) { _, _ -> true }.read().keys)
+        }
+        val running = dir.resolve("${ProcessHandle.current().pid()}.json").apply { writeText("") }
+        val e = assertFailsWith<IllegalStateException> { LiveSessionRegistry(dir) { _, _ -> true }.read() }
+        assertEquals("cannot read $running", e.message)
+        // Written before the process with its pid started, as when Windows gives the pid to another after a restart.
+        Files.setLastModifiedTime(running, FileTime.from(ProcessHandle.current().info().startInstant().get().minusSeconds(60)))
+        assertEquals(setOf("a"), LiveSessionRegistry(dir) { _, _ -> true }.read().keys)
     }
 
     @Test

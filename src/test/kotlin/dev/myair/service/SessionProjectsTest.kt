@@ -54,6 +54,27 @@ class SessionProjectsTest {
     }
 
     @Test
+    fun `an admin directory whose gitdir a power loss left empty or zeroed is no worktree`() {
+        val worktree = root.resolve("elsewhere/b")
+        val app = repo(root.resolve("app"), worktree, root.resolve("elsewhere/empty"), root.resolve("elsewhere/zeroed"))
+        app.resolve(".git/worktrees/empty/gitdir").writeText("")
+        app.resolve(".git/worktrees/zeroed/gitdir").writeText("\u0000".repeat(40))
+        assertEquals(listOf(worktree), gitWorktrees(app).map { it.path })
+    }
+
+    @Test
+    fun `a repository whose worktrees cannot be read leaves its sessions in their own cwd and the others in their projects`() {
+        val worktree = root.resolve("elsewhere/b")
+        val app = repo(root.resolve("app"), worktree)
+        val broken = repo(root.resolve("broken"), root.resolve("elsewhere/c"))
+        broken.resolve(".git/worktrees/c/gitdir").writeText("C:/no|such?name/.git")
+        val problems = ArrayList<String>()
+        val sessions = listOf(broken, root.resolve("elsewhere/c"), app, worktree).map(::session)
+        assertEquals(listOf(broken, root.resolve("elsewhere/c"), app, app), inProjects(sessions) { problem, _ -> problems += problem }.map { it.project })
+        assertEquals(listOf("Cannot read the worktrees of $broken"), problems)
+    }
+
+    @Test
     fun `a worktree is dated by when git made its admin directory`() {
         val old = root.resolve("w/old")
         val new = root.resolve("w/new")

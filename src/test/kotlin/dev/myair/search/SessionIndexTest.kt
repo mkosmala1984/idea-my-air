@@ -124,6 +124,27 @@ class SessionIndexTest {
     }
 
     @Test
+    fun `a damaged line is left out alone, and the transcripts after it are indexed`() {
+        val problems = ArrayList<String>()
+        val tolerant = SessionIndex(dir.resolve("search.db")) { problem, _ -> problems += problem }
+        val torn = transcript("s1", user("before"), user("torn").take(40) + "\u0000".repeat(20) + user("lost"), user("after"))
+        val next = transcript("s2", user("another"))
+        assertTrue(tolerant.update(listOf(torn, next)))
+        assertEquals(listOf(setOf(torn), emptySet(), setOf(torn), setOf(next)), listOf("before", "lost", "after", "another").map { tolerant.search(it).keys })
+        assertEquals(listOf("Transcript $torn has a line that cannot be read, which is left out"), problems)
+        assertFalse(tolerant.update(listOf(torn, next)))
+    }
+
+    @Test
+    fun `a last line replaced by a longer one is read whole`() {
+        val file = transcript("s1", user("first"), user("short"))
+        index.update(listOf(file))
+        file.writeText(user("first") + "\n" + user("something much longer") + "\n")
+        assertTrue(index.update(listOf(file)))
+        assertEquals(listOf(setOf(file), emptySet(), setOf(file)), listOf("first", "short", "much longer").map { index.search(it).keys })
+    }
+
+    @Test
     fun `a file rewritten shorter is read again, a file no longer listed is forgotten`() {
         val file = transcript("s1", user("long original text with oldmarker and plenty more words to make it long"))
         val other = transcript("s2", user("othermarker"))

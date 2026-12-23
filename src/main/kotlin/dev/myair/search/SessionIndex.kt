@@ -4,8 +4,11 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.myair.claude.ClaudeSessionScanner
 import dev.myair.claude.queryWords
+import dev.myair.store.OnProblem
+import dev.myair.store.failOnProblem
 import org.sqlite.JDBC
 import org.sqlite.SQLiteConfig
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -24,8 +27,10 @@ import kotlin.io.path.createDirectories
  * Queries with at least one word of three or more characters also filter by any shorter words; a multi-word query of only
  * short words matches as a phrase when it is at least three characters long (such as `pr 42`), while a single word shorter
  * than three characters matches nothing to avoid full-table scans.
+ *
+ * A line or transcript that cannot be read is left out and told to [onProblem], so the transcripts after it are still indexed.
  */
-class SessionIndex(private val file: Path) {
+class SessionIndex(private val file: Path, private val onProblem: OnProblem = ::failOnProblem) {
     init {
         file.parent.createDirectories()
         connect { c ->
@@ -142,19 +147,26 @@ class SessionIndex(private val file: Path) {
         val path: String, val transcript: Path, val expectedPrev: Long?, val rewritten: Boolean, val end: Long, val messages: List<String>,
     )
 
-    /** Reads and parses lines appended since [prev] (or from 0 if rewritten); null if the file disappeared. */
-    private fun readDelta(path: String, transcript: Path, prev: Long?): Delta? {
-        val size = try { Files.size(transcript) } catch (_: NoSuchFileException) { return null }
-        if (prev == size) return null
-        val rewritten = prev != null && size < prev
-        val start = if (rewritten || prev == null) 0L else prev
-        val messages = ArrayList<String>()
-        val end = try {
-            ClaudeSessionScanner.forEachCompleteLine(transcript, start) { line -> messages.addAll(texts(line)) }
-        } catch (_: NoSuchFileException) {
-            return null
+    /** Reads and parses lines appended since [prev] (or from 0 if rewritten); null if the file disappeared or cannot be read. */
+    private fun readDelta(path: String, transcript: Path, prev: Long?): Delta? = try {
+        val size = Files.size(transcript)
+        if (prev == size) null else {
+            val rewritten = prev != null && (size < prev || !ClaudeSessionScanner.endsLine(transcript, prev))
+            val messages = ArrayList<String>()
+            val end = ClaudeSessionScanner.forEachCompleteLine(transcript, if (rewritten || prev == null) 0L else prev) { line ->
+                try {
+                    messages.addAll(texts(line))
+                } catch (e: Exception) {
+                    onProblem("Transcript $transcript has a line that cannot be read, which is left out", e)
+                }
+            }
+            Delta(path, transcript, prev, rewritten, end, messages)
         }
-        return Delta(path, transcript, prev, rewritten, end, messages)
+    } catch (_: NoSuchFileException) {
+        null
+    } catch (e: IOException) {
+        onProblem("Cannot read transcript $transcript", e)
+        null
     }
 
     private sealed interface ApplyOutcome {

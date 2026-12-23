@@ -42,6 +42,13 @@ class TaskbarBoardTest {
     }
 
     @Test
+    fun `a session in a drive root is named after the drive`() {
+        val root = ClaudeSession("r", Path.of("E:\\"), "t", Instant.ofEpochMilli(1), emptyList(), emptyList())
+        assertEquals(listOf("E:\\"), boardSessions(listOf(root), mapOf("r" to live(SessionStatus.WORKING)), emptyMap()).map { it.project })
+        assertEquals(listOf("E:\\"), recentSessions(listOf(root), emptyList(), emptySet()).map { it.project })
+    }
+
+    @Test
     fun `a process whose transcript is not scanned yet is shown as a new session without a project, last in its group`() {
         val board = boardSessions(sessions, mapOf("fresh" to live(SessionStatus.NEEDS_INPUT, "dialog open"), "s3" to live(SessionStatus.NEEDS_INPUT)), emptyMap())
         assertEquals(

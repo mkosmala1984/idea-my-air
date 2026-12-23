@@ -2,7 +2,9 @@ package dev.myair.service
 
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
+import dev.myair.store.OnProblem
 import dev.myair.store.SeenStore
+import dev.myair.store.failOnProblem
 import dev.myair.store.firstSight
 import dev.myair.store.newToUser
 import dev.myair.store.writeAtomically
@@ -17,8 +19,8 @@ import kotlin.io.path.createDirectories
  * files, so it needs no single owner. Disk reads ([readSeen]) run off the EDT and disk writes are dispatched through
  * [enqueue] so [update] never blocks the EDT; rapid board changes coalesce into the latest JSON.
  */
-class BoardWriter(myAir: Path, private val enqueue: (() -> Unit) -> Unit = { it() }) {
-    // In a directory of its own: the service watches `~/.my-air`, and every IDE would rescan on each write.
+class BoardWriter(myAir: Path, onProblem: OnProblem = ::failOnProblem, private val enqueue: (() -> Unit) -> Unit = { it() }) {
+    // In a directory of its own, which the service does not watch ([watchedIn]): every IDE would rescan on each write.
     private val file = myAir.resolve("taskbar").createDirectories().resolve("board.json")
 
     /** What this IDE last computed for [file]; folder, pin and title changes refresh too, but leave the board as it is. */
@@ -30,7 +32,7 @@ class BoardWriter(myAir: Path, private val enqueue: (() -> Unit) -> Unit = { it(
     private val pendingBoard = AtomicReference<String?>()
     private val pendingMarks = ConcurrentHashMap<String, Long>()
 
-    val seenStore = SeenStore(myAir.resolve("seen"))
+    val seenStore = SeenStore(myAir.resolve("seen"), onProblem)
 
     /** Reads `<myAir>/seen/` from disk; call off the EDT. */
     fun readSeen(): Map<String, Long> = seenStore.read()

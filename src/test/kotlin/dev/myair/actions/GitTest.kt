@@ -610,6 +610,9 @@ class GitTest {
         git(repo, "worktree", "remove", "--force", worktree.toString())
         assertEquals(null, Git.head(worktree))
         assertEquals(null, Git.head(repo.resolve("gone")))
+        // Its folder outlives its git dir when an open file stops `git worktree remove`, or the main checkout moves.
+        worktree.createDirectories().resolve(".git").writeText("gitdir: ${repo.resolve(".git/worktrees/gone").toString().replace('\\', '/')}\n")
+        assertEquals(null, Git.head(worktree))
         // A repository without commits has its branch already.
         assertEquals("main", Git.headBranch(dir.resolve("unborn").createDirectories().also { git(it, "init", "-b", "main") }))
     }

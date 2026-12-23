@@ -280,7 +280,7 @@ class BotService(private val scope: CoroutineScope) : Disposable {
     private suspend fun tick(now: Instant) {
         if (!withContext(Dispatchers.EDT) { sessions.loaded }) return
         val allRuns = withContext(Dispatchers.IO) { records.all() }
-        withContext(Dispatchers.EDT) { checkActive(allRuns.filter { it.state == BotRunState.STARTING || it.state == BotRunState.STARTED }, now) }
+        withContext(Dispatchers.EDT) { checkActive(allRuns.filter { it.state == BotRunState.STARTING || it.state == BotRunState.STARTED }) }
 
         val currentBots = withContext(Dispatchers.EDT) { bots.mapNotNull { (id, r) -> r.getOrNull()?.let { id to it } } }
         if (withContext(Dispatchers.EDT) { openProjects().isNotEmpty() }) {
@@ -326,15 +326,15 @@ class BotService(private val scope: CoroutineScope) : Disposable {
         if (pruned != today) withContext(Dispatchers.IO) { records.prune(now) }.also { pruned = today }
     }
 
-    private fun checkActive(active: List<BotRunRecord>, now: Instant) {
+    private fun checkActive(active: List<BotRunRecord>) {
         val terminals = SessionTerminals.getInstance()
-        val scanned = sessions.sessions.mapTo(HashSet()) { it.id }
+        val written = sessions.withTranscript()
         runFiles.entries.removeIf { !terminals.runs(it.value) }
         var updatedAny = false
         for (record in active) {
             val own = record.ide == pid && record.ideStart == ideStart
             val file = runFiles[record.session]
-            val verdict = botVerdict(record, own, ideAlive(record.ide, record.ideStart), record.session in scanned, file != null, now) ?: continue
+            val verdict = botVerdict(record, own, ideAlive(record.ide, record.ideStart), record.session in written, file != null, sessions.readAt) ?: continue
             pending.remove(record.session)
             when (verdict) {
                 Verdict.Ran -> records.update(record.copy(state = BotRunState.RAN))

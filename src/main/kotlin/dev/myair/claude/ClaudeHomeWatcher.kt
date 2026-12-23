@@ -19,12 +19,18 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
+ * A directory [ClaudeHomeWatcher] watches, for changes of the entries [names] alone, or of any when null. A change inside a
+ * subdirectory counts as one of that subdirectory: Windows reports the time written into its entry.
+ */
+data class WatchedDir(val dir: Path, val names: Set<String>? = null)
+
+/**
  * Watches [dirs] (not their subdirectories), every directory of [projectsDirs] and each `<encoded-cwd>/` in them, and
  * calls [onChange] on its own thread once a burst of writes settles: [quiet] after the last event, but no later than [maxWait] after the first, so a session
  * that keeps writing still refreshes. Air uses the same 500/700 ms.
  */
 class ClaudeHomeWatcher(
-    dirs: List<Path>,
+    dirs: List<WatchedDir>,
     private val projectsDirs: List<Path>,
     private val quiet: Duration = 500.milliseconds,
     private val maxWait: Duration = 700.milliseconds,
@@ -32,12 +38,12 @@ class ClaudeHomeWatcher(
     private val onChange: () -> Unit,
 ) : Closeable {
     private val service = FileSystems.getDefault().newWatchService()
-    private val rootDirs = dirs.toSet()
+    private val namesIn = dirs.associate { it.dir to it.names }
     private val keys = HashMap<Path, WatchKey>()
 
     init {
         try {
-            dirs.forEach(::register)
+            dirs.forEach { register(it.dir) }
             projectsDirs.forEach { projects ->
                 register(projects)
                 projects.listDirectoryEntries().filter { it.isDirectory() }.forEach(::registerChild)
@@ -51,8 +57,8 @@ class ClaudeHomeWatcher(
     private val worker = thread(isDaemon = true, name = "Claude home watcher") {
         try {
             while (true) {
-                val first = service.take()
-                handleSafely(first)
+                // A burst begins with a change that counts.
+                if (!handleSafely(service.take())) continue
                 val deadline = System.nanoTime() + maxWait.inWholeNanoseconds
                 while (true) {
                     val left = deadline - System.nanoTime()
@@ -72,15 +78,16 @@ class ClaudeHomeWatcher(
         }
     }
 
-    private fun handleSafely(key: WatchKey) {
+    /** Whether a change that counts is among the events of [key]; a failure may hide one, so it counts too. */
+    private fun handleSafely(key: WatchKey): Boolean =
         try {
             handle(key)
         } catch (e: ClosedWatchServiceException) {
             throw e
         } catch (e: Throwable) {
             onError(e)
+            true
         }
-    }
 
     private fun register(dir: Path) {
         // Always register directly: on Windows an existing directory returns the same WatchKey, while a renamed/recreated
@@ -101,17 +108,24 @@ class ClaudeHomeWatcher(
         }
     }
 
-    /** A new project directory gets its own watch; its first transcript may predate that, but the burst refreshes anyway. */
-    private fun handle(key: WatchKey) {
+    /**
+     * Whether [key]'s events hold a change that counts ([WatchedDir.names]). A new project directory gets its own watch; its
+     * first transcript may predate that, but the burst refreshes anyway.
+     */
+    private fun handle(key: WatchKey): Boolean {
         val dir = key.watchable() as Path
+        var counts = false
         try {
             var overflow = false
             for (event in key.pollEvents()) {
                 if (event.kind() == OVERFLOW) {
                     overflow = true
+                    counts = true
                     continue
                 }
-                val child = dir.resolve(event.context() as? Path ?: continue)
+                val name = event.context() as? Path ?: continue
+                counts = counts || (namesIn[dir]?.contains(name.toString()) ?: true)
+                val child = dir.resolve(name)
                 if (dir in projectsDirs) {
                     // Cancel stale key on delete so a quickly recreated directory of the same path gets a fresh watch.
                     if (event.kind() == ENTRY_DELETE) keys.remove(child)?.cancel()
@@ -130,11 +144,12 @@ class ClaudeHomeWatcher(
         } finally {
             if (!key.reset()) {
                 val removed = keys.remove(dir, key)
-                if (removed && (dir in rootDirs || dir in projectsDirs)) {
+                if (removed && (dir in namesIn || dir in projectsDirs)) {
                     onError(IllegalStateException("Watched directory key invalidated: $dir"))
                 }
             }
         }
+        return counts
     }
 
     override fun close() {

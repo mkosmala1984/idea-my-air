@@ -98,16 +98,18 @@ class BotChangesAndRunsTest {
     @Test
     fun `botVerdict settles started, timed out, and orphaned runs`() {
         val started = BotRunRecord("b1", "TR1", "Check", t0, false, 100L, t0, "s1", BotRunState.STARTED, null, false, t0)
-        assertEquals(Verdict.Ran, botVerdict(started, own = true, ideAlive = true, hasTranscript = true, processRuns = true, now = t0.plusSeconds(10)))
-        assertNull(botVerdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = true, now = t0.plusSeconds(60)))
+        assertEquals(Verdict.Ran, botVerdict(started, own = true, ideAlive = true, hasTranscript = true, processRuns = true, readAt = t0.plusSeconds(10)))
+        assertNull(botVerdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = true, readAt = t0.plusSeconds(60)))
         assertEquals(
             Verdict.Failed("no first message within 5 minutes", close = true),
-            botVerdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = true, now = t0.plusSeconds(301)),
+            botVerdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = true, readAt = t0.plusSeconds(301)),
         )
         assertEquals(
             Verdict.Failed("the IDE running it ended", close = false),
-            botVerdict(started, own = false, ideAlive = false, hasTranscript = false, processRuns = false, now = t0.plusSeconds(10)),
+            botVerdict(started, own = false, ideAlive = false, hasTranscript = false, processRuns = false, readAt = t0.plusSeconds(10)),
         )
+        // The session list was last read before the run began, so it cannot tell whether the run wrote anything.
+        assertNull(botVerdict(started, own = true, ideAlive = true, hasTranscript = false, processRuns = false, readAt = t0.minusSeconds(3600)))
     }
 
     @Test

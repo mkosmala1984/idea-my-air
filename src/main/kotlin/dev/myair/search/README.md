@@ -9,7 +9,7 @@ copy is a library module no plugin can depend on.
 
 ## Interface
 
-- `SessionIndex(file)` (`SessionIndex.kt`):
+- `SessionIndex(file, onProblem)` (`SessionIndex.kt`):
   - `update(files): Boolean`: reads the complete lines after the stored offset of each transcript, forgets the files not
     listed, returns whether anything changed;
   - `search(query): Map<Path, String>`: the transcripts with one message holding every word of the query, each with the
@@ -31,12 +31,13 @@ copy is a library module no plugin can depend on.
   accents (`remove_diacritics 1`) and `ł` (folded in the indexed column while `text` keeps the original for snippets);
   queries with at least one 3+ character word also filter candidates by any shorter words, multi-word queries of only short words
   match as a phrase when at least 3 characters long (such as `pr 42`), and a single word shorter than 3 characters returns empty to avoid full-table scans.
-- Transcripts are append-only: each file's offset is stored in `progress`; a file shorter than it was rewritten and is read
-  again; a file not among those listed is forgotten (the copy of a session the scanner does not pick, a session `/bg`
+- Transcripts are append-only: each file's offset is stored in `progress`; a file shorter than it, or with no line ending
+  there, was rewritten and is read again; a file not among those listed is forgotten (the copy of a session the scanner does not pick, a session `/bg`
   continued elsewhere); a file missing on read is skipped. New lines are parsed outside the write transaction and applied in batches on a single connection; each file's offset is re-checked inside the transaction,
   and a concurrent change is retried outside the write lock before falling back to an inline read.
 - Connections come from `JDBC.createConnection` (not `DriverManager`, whose system class loader does not see the plugin's
   jar), in WAL journal mode with IMMEDIATE transactions and a 60 s busy timeout.
 - `PRAGMA user_version` holds `FORMAT`; another value drops both tables and starts over, as the scanner's cache does for a
   rebuilt reader. Bump it whenever `texts` or the schema changes.
-- Anything else wrong (a corrupt file, a line that does not parse) throws.
+- A line that does not parse or a transcript that cannot be opened is left out and told to `onProblem`, which throws unless one
+  is given. Anything else wrong (a corrupt index) throws.
