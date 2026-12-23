@@ -90,6 +90,11 @@
             description="Create a worktree on a new branch off a chosen branch and start claude in it in an editor tab">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
+    <action id="dev.myair.StartFromJira" class="dev.myair.actions.StartFromJiraAction"
+            text="Start from Jira Ticket..." icon="/icons/jira.svg"
+            description="Analyze a Jira ticket with Haiku, prepare or reuse its branch and worktree, pull, and start a Claude session">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
     <action id="dev.myair.FindBranch" class="dev.myair.actions.FindBranchAction"
             text="Find Claude Session Branch and Worktree..." icon="AllIcons.Actions.Find"
             description="Find the branches and worktrees a pasted text names, then start claude in one, in a new worktree or in a recreated one">
@@ -115,6 +120,10 @@
     </action>
     <action id="dev.myair.NewBot" class="dev.myair.botview.NewBotToolsAction" text="New Bot..."
             description="Create an autonomous bot folder with SOUL.md, MEMORY.md, and scheduled triggers" icon="/icons/bot.svg">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+    <action id="dev.myair.QuickReview" class="dev.myair.reviewview.QuickReviewAction" text="Quick Review Branch..."
+            description="Start a lightweight conductor session with hidden background reviewer subagents" icon="AllIcons.Actions.Preview">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
     <action id="dev.myair.FocusClaudeSession" class="dev.myair.actions.FocusClaudeSessionAction" text="Focus Claude Session..."
@@ -169,6 +178,7 @@
       <reference ref="dev.myair.NewSessionWithPrompt"/>
       <reference ref="dev.myair.NewClaudeSession"/>
       <reference ref="dev.myair.NewClaudeSessionInWorktree"/>
+      <reference ref="dev.myair.StartFromJira"/>
       <group id="dev.myair.Presets" class="dev.myair.actions.PresetsGroup"/>
       <separator/>
       <add-to-group group-id="MainToolbarRight" anchor="first"/>

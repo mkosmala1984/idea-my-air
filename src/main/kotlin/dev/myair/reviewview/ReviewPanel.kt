@@ -71,6 +71,7 @@ import dev.myair.review.removeRun
 import dev.myair.review.resolveQuestion
 import dev.myair.review.reviewerArgs
 import dev.myair.review.reviewerPrompt
+import dev.myair.review.reviewerPromptVars
 import dev.myair.review.setBase
 import dev.myair.review.storeBase
 import dev.myair.service.ActiveSession
@@ -500,8 +501,10 @@ class ReviewPanel(
                     val profiles = ProfileStore.getInstance()
                     val claudeProfile = reviewer.profile?.let(profiles::byName) ?: profiles.default
                     managerToolsRefusal(claudeProfile, profiles.defaultDir.resolveSibling(".claude.json"))?.let { error("Reviewer ${reviewer.name}: $it") }
-                    val prompt = reviewerPrompt(folderId, runId, review, mergeBase, head, range, Git.rangeSize(review.dir, range))
-                    Result.success(Reviewers.start(review.dir, reviewerArgs(reviewer, prompt), claudeProfile))
+                    val size = Git.rangeSize(review.dir, range)
+                    val prompt = reviewerPrompt(folderId, runId, review, mergeBase, head, range, size)
+                    val vars = reviewerPromptVars(folderId, runId, review, mergeBase, head, range, size)
+                    Result.success(Reviewers.start(review.dir, reviewerArgs(reviewer, prompt, vars), claudeProfile))
                 } catch (e: Exception) {
                     Result.failure(e)
                 }

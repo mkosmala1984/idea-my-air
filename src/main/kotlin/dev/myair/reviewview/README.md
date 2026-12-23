@@ -15,6 +15,7 @@ The review tab and New Review. A review folder opens as an editor tab, the revie
 - `ReviewEdits.kt`: `sealed interface ReviewEdit`, `ReviewEdit.current(review)` and `ReviewEdit.apply(text)`.
 - `ReviewTabsProviders.kt`: `class ReviewTabTitleProvider` and `class ReviewFileIconProvider`.
 - `NewReview.kt`: `data class ReviewPlace`, `reviewParent(structure, reviews, place, canvases)`, `reviewFolderName(structure, parent, branch)`, `reviewDir(...)`, `reviewWorkTree(dirHint, branch, worktreesSetting)`, `prNumber(input)`, `startReview(project, branch, dirHint, place, pr, profile)`, `data class ReviewStart`, `class NewReviewAction`, `chooseProfile(project, title, message)` (also used by New Canvas...).
+- `QuickReviewAction.kt`: `startQuickReview(...)`, `openQuickReviewDialog(...)`, `class QuickReviewAction` (registered in `plugin.xml`), and `class QuickReviewDialog` (branch/base/PR/context, conductor model & effort, and editable hidden background reviewer subagents stored in `~/.my-air/quick-review.json`).
 
 ## Invariants
 

@@ -13,7 +13,7 @@ import java.security.SecureRandom
 const val API_TOKEN_HEADER = "X-My-Air-Token"
 
 /** Supported session kinds for `POST /api/my-air/sessions/start`. */
-val SESSION_KINDS = setOf("session", "canvas", "review")
+val SESSION_KINDS = setOf("session", "canvas", "review", "quick-review")
 
 /** Request body of `POST /api/my-air/sessions/start`. */
 data class StartSessionRequest(
@@ -64,6 +64,7 @@ data class HealthResponse(
     val presets: List<String>,
     val models: List<String> = emptyList(),
     val efforts: List<String> = EFFORTS,
+    val kinds: List<String> = SESSION_KINDS.sorted(),
 )
 
 /** Error payload returned on 4xx/5xx responses. */
@@ -92,8 +93,8 @@ fun isValidApiToken(expected: String?, provided: String?): Boolean {
     return MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), provided.toByteArray(Charsets.UTF_8))
 }
 
-/** Parses and validates the JSON body of `POST /api/my-air/sessions/start`. */
-fun parseStartSessionRequest(body: String): StartSessionRequest {
+/** Parses and validates the JSON body of `POST /api/my-air/sessions/start` (or `/quick-review` with [defaultKind]). */
+fun parseStartSessionRequest(body: String, defaultKind: String = "session"): StartSessionRequest {
     val root = try {
         JsonParser.parseString(body)
     } catch (e: JsonParseException) {
@@ -156,7 +157,7 @@ fun parseStartSessionRequest(body: String): StartSessionRequest {
     require(!branch.startsWith("-")) { "Invalid branch name '$branch'." }
     val dest = optString("dest")
     require(dest == null || !dest.startsWith("-")) { "Invalid dest branch name '$dest'." }
-    val kind = optString("kind") ?: "session"
+    val kind = optString("kind") ?: defaultKind
     require(kind in SESSION_KINDS) { "'kind' must be one of: ${SESSION_KINDS.sorted().joinToString()}." }
     val prompt = optString("prompt")
     val preset = optString("preset")

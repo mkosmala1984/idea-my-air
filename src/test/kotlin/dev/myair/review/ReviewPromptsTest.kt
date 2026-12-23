@@ -28,6 +28,16 @@ class ReviewPromptsTest {
     }
 
     @Test
+    fun `reviewer prompt placeholders expand known vars and leave unknown ones untouched`() {
+        val vars = reviewerPromptVars("f1", "W2", review().copy(pr = 77), "mb1", "hd2", "mb1..hd2", RangeSize(4, 9))
+        assertEquals(REVIEWER_PROMPT_VARS.map { it.name }.toSet(), vars.keys)
+        val expanded = expandReviewerPrompt("Review {{branch}} -> {{base}} ({{range}}, PR #{{pr}}, {{commits}}c/{{files}}f) {{unknown}}", vars)
+        assertEquals("Review feat -> main (mb1..hd2, PR #77, 4c/9f) {{unknown}}", expanded)
+        val args = reviewerArgs(Reviewer("a", "/shop-code-review {{range}}"), "SYS", vars)
+        assertEquals("/shop-code-review mb1..hd2", args.last())
+    }
+
+    @Test
     fun `the reviewer prompt names folder, run, range and the report tool on one line`() {
         val p = reviewerPrompt("4f1c-id", "W3", review(), "mb", "def", "abc..def", RangeSize(3, 2))
         listOf(

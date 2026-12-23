@@ -13,12 +13,16 @@ import dev.myair.actions.Git
 import dev.myair.actions.GitFailure
 import dev.myair.bots.BotService
 import dev.myair.canvas.CanvasService
+import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.projectBase
 import dev.myair.folders.ChangeSource
 import dev.myair.review.ReviewChanges
 import dev.myair.review.ReviewGit
 import dev.myair.review.ReviewService
 import dev.myair.review.baseProblem
+import dev.myair.review.buildQuickReviewPreflight
+import dev.myair.review.quickReviewClaudeArgs
+import dev.myair.review.quickReviewTabTitle
 import dev.myair.review.readGit
 import dev.myair.review.reviewApplyJson
 import dev.myair.review.reviewJson
@@ -32,8 +36,11 @@ import dev.myair.service.ActiveSession
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.BranchReview
 import dev.myair.store.DEFAULT_PROFILE
+import dev.myair.store.EFFORTS
+import dev.myair.store.Homes
 import dev.myair.store.PlanManager
 import dev.myair.store.ProfileStore
+import dev.myair.store.QuickReviewConfigStore
 import dev.myair.store.ReviewProfileStore
 import dev.myair.store.parseReviewProfilesInput
 import kotlinx.coroutines.Dispatchers
@@ -244,7 +251,9 @@ class ReviewMcpToolset : McpToolset {
         "Replaces My Air reviewer profiles in ~/.my-air/review-profiles.json, all or none; call only when the user asked " +
             "to change reviewer profiles. Takes either a JSON array of profiles or {\"profiles\":[...]}, where each profile " +
             "has name and reviewers ([{name, prompt, model?, effort?, profile?}]); effort is low, medium, high, xhigh or max, " +
-            "and profile (when set) must name an existing Claude profile. Read current profiles first with " +
+            "and profile (when set) must name an existing Claude profile. Reviewer prompts may use template placeholders " +
+            "{{range}}, {{branch}}, {{base}}, {{mergeBase}}, {{head}}, {{pr}}, {{dir}}, {{folderId}}, {{run}}, {{commits}}, {{files}} " +
+            "expanded at run start. Read current profiles first with " +
             "my_air_review_profiles_get so untouched profiles are preserved. Returns JSON with file, saved profile count, " +
             "and total reviewer count.",
     )
@@ -279,6 +288,94 @@ class ReviewMcpToolset : McpToolset {
             "reviewers" to reviewers,
         ))
     }
+
+    @McpTool
+    @McpDescription(
+        "Starts a lightweight Quick Review session for a git branch without creating a review folder. " +
+            "Runs a deterministic pre-flight noise filter, then opens one conductor session that delegates to 2-3 hidden " +
+            "background reviewer subagents, synthesizes top evidence-backed findings, and proposes deterministic prevention rules. " +
+            "Start one only when the user asked for it.",
+    )
+    suspend fun my_air_quick_review(
+        @McpDescription("Git branch to review; defaults to the currently checked-out branch.") branch: String? = null,
+        @McpDescription("Base branch or commit to review against; defaults to the branch's stored base or repository default.") base: String? = null,
+        @McpDescription("A directory inside the git repository; defaults to the IDE project's directory.") dir: String? = null,
+        @McpDescription("Optional pull request number (positive integer).") pr: Int? = null,
+        @McpDescription("Optional PR goal or ticket context for the completeness check.") context: String? = null,
+        @McpDescription("Optional model override for the conductor session (e.g. opus, sonnet).") model: String? = null,
+        @McpDescription("Optional effort override for the conductor session (low, medium, high, xhigh, max).") effort: String? = null,
+        @McpDescription("Claude Code profile name for the conductor session; default: default.") profile: String? = null,
+    ): String {
+        val project = currentCoroutineContext().project
+        val (dirHint, sessionProfile, worktreesSetting) = withContext(Dispatchers.EDT) {
+            try {
+                require(pr == null || pr > 0) { "pr must be a positive number, got $pr" }
+                require(effort == null || effort in EFFORTS) { "effort must be one of $EFFORTS, got $effort" }
+                val resolvedDir = dir?.let(Path::of) ?: projectBase(project)
+                val resolvedProfile = ProfileStore.getInstance().byName(profile ?: DEFAULT_PROFILE)
+                Triple(resolvedDir, resolvedProfile, MyAirSettings.getInstance().worktreesDir)
+            } catch (e: IllegalArgumentException) {
+                throw McpExpectedError(e.message ?: e.toString())
+            }
+        }
+        val prepared = try {
+            withContext(Dispatchers.IO) {
+                val resolvedBranch = branch?.trim()?.ifEmpty { null }
+                    ?: Git.headBranch(dirHint)
+                    ?: throw IllegalArgumentException("Could not determine current branch in $dirHint; specify 'branch'.")
+                val worktree = reviewWorkTree(dirHint, resolvedBranch, worktreesSetting)
+                val resolvedBase = base?.trim()?.ifEmpty { null } ?: Git.baseOf(worktree)
+                val main = Git.mainCheckout(worktree)
+                val config = QuickReviewConfigStore.INSTANCE.read()
+                    .getOrElse { throw IllegalArgumentException("Cannot read ${QuickReviewConfigStore.INSTANCE.file}: ${it.message}") }
+                val preflight = buildQuickReviewPreflight(worktree, resolvedBranch, resolvedBase, pr, context, config.filterNoise)
+                val args = quickReviewClaudeArgs(
+                    config = config,
+                    preflight = preflight,
+                    promptDir = Homes.myAir.resolve("prompts"),
+                    modelOverride = model,
+                    effortOverride = effort,
+                )
+                QuickReviewPrep(worktree, main, resolvedBranch, resolvedBase, preflight, args, config.reviewers.filter { it.enabled }.map { it.name })
+            }
+        } catch (e: GitFailure) {
+            throw McpExpectedError(e.message ?: e.toString())
+        } catch (e: IllegalArgumentException) {
+            throw McpExpectedError(e.message ?: e.toString())
+        }
+        val sessionId = UUID.randomUUID().toString()
+        withContext(Dispatchers.EDT) {
+            ClaudeSessionOpener.startNew(
+                project = project,
+                sessionProject = prepared.main,
+                cwd = prepared.worktree,
+                id = sessionId,
+                args = prepared.args,
+                profile = sessionProfile,
+                title = quickReviewTabTitle(prepared.branch, pr),
+            )
+        }
+        return GsonBuilder().disableHtmlEscaping().create().toJson(mapOf(
+            "sessionId" to sessionId,
+            "branch" to prepared.branch,
+            "base" to prepared.base,
+            "dir" to prepared.worktree.toString(),
+            "pr" to pr,
+            "signalFiles" to prepared.preflight.signalFiles.size,
+            "noiseFiles" to prepared.preflight.noiseFiles.size,
+            "reviewers" to prepared.reviewers,
+        ))
+    }
+
+    private data class QuickReviewPrep(
+        val worktree: Path,
+        val main: Path,
+        val branch: String,
+        val base: String,
+        val preflight: dev.myair.review.QuickReviewPreflight,
+        val args: List<String>,
+        val reviewers: List<String>,
+    )
 
     /** [reviewJson] of the review [block] returns for the folder [folder] names, its git read now, off the EDT. */
     private suspend fun reviewJsonOf(folder: String, block: (ReviewService, String) -> BranchReview): String {

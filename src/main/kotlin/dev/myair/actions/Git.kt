@@ -63,6 +63,18 @@ data class RangeSize(val commits: Int, val files: Int)
 /** A `git` run that ended with an exit code its caller did not expect; the message carries git's stderr. */
 class GitFailure(message: String) : IllegalStateException(message)
 
+/** Outcome of a safe `git pull --ff-only` in an existing worktree. */
+enum class PullOutcome {
+    UPDATED,
+    UP_TO_DATE,
+    SKIPPED_DIRTY,
+    SKIPPED_NO_UPSTREAM,
+    FAILED_DIVERGED,
+}
+
+/** Result of [Git.pullFastForward]: [outcome] and an optional short [detail] (commit range or skip/error reason). */
+data class PullResult(val outcome: PullOutcome, val detail: String? = null)
+
 /** Runs the `git` on PATH; any exit code outside `ok` throws [GitFailure] with git's stderr. */
 object Git {
     fun run(dir: Path, vararg args: String, input: String? = null, ok: Set<Int> = setOf(0)): String =
@@ -95,6 +107,36 @@ object Git {
     fun fetchBranch(mainRoot: Path, branch: String, remote: String = "origin") {
         require(!branch.startsWith("-")) { "invalid branch name: $branch" }
         run(mainRoot, "fetch", "--", remote, branch)
+    }
+
+    /** Fetches [remote] (with `--prune` when [prune] is true). Returns false when [remote] is not configured. */
+    fun fetchRemote(mainRoot: Path, remote: String = "origin", prune: Boolean = true): Boolean {
+        if (remote !in remotes(mainRoot)) return false
+        if (prune) run(mainRoot, "fetch", "--prune", "--", remote)
+        else run(mainRoot, "fetch", "--", remote)
+        return true
+    }
+
+    /**
+     * Safely fast-forwards the checked-out branch in [worktreeDir] from its upstream (`git pull --ff-only`).
+     * Never modifies a dirty worktree or creates a merge commit; returns a structured [PullResult] instead of throwing
+     * when skipped or diverged.
+     */
+    fun pullFastForward(worktreeDir: Path): PullResult {
+        if (!isClean(worktreeDir)) return PullResult(PullOutcome.SKIPPED_DIRTY, "Worktree has uncommitted changes")
+        val branch = run(worktreeDir, "branch", "--show-current").trim().ifEmpty { null }
+            ?: return PullResult(PullOutcome.SKIPPED_NO_UPSTREAM, "Detached HEAD")
+        val upstream = upstreamOf(worktreeDir, branch)
+            ?: return PullResult(PullOutcome.SKIPPED_NO_UPSTREAM, "Branch $branch has no upstream")
+        val before = run(worktreeDir, "rev-parse", "HEAD").trim()
+        return try {
+            run(worktreeDir, "pull", "--ff-only")
+            val after = run(worktreeDir, "rev-parse", "HEAD").trim()
+            if (after == before) PullResult(PullOutcome.UP_TO_DATE, upstream)
+            else PullResult(PullOutcome.UPDATED, "${before.take(7)}..${after.take(7)}")
+        } catch (e: GitFailure) {
+            PullResult(PullOutcome.FAILED_DIVERGED, e.message?.lines()?.lastOrNull { it.isNotBlank() } ?: e.message)
+        }
     }
 
     /** Whether [name] is a valid git branch name (and not a flag starting with `-`). */

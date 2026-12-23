@@ -100,6 +100,7 @@ import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 import kotlin.io.path.name
+import dev.myair.reviewview.openQuickReviewDialog
 import dev.myair.service.ActiveSession
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.service.LatestRead
@@ -960,6 +961,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         val group = DefaultActionGroup(listOfNotNull(
             DumbAwareAction.create("Show Diff") { showCombinedBaseDiff(project, git) },
             DumbAwareAction.create("Show as Folder Tree") { showBaseChangesTree(project, git) },
+            DumbAwareAction.create("Quick Review...") { openQuickReviewDialog(project, git.root, git.branch, git.base) },
             plannotator?.let { DumbAwareAction.create("Review in Plannotator") { reviewInPlannotator(project, git) } },
         ))
         JBPopupFactory.getInstance()

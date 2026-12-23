@@ -112,6 +112,9 @@ there by class name, so moving or renaming one means updating that file too.
 
 - `suggestBranchName(dir, text, jiraTools)`: Haiku names a branch through `claude -p` (2 minute timeout).
 - `ticketKey(text)`, `branchName(key, slug)`, `namingPrompt(text)`.
+- `JiraTicketPlan.kt` (no IDE dependencies): `JiraCategory`, `JiraTicketAnalysis`, `JiraWorktreePlan` (`ReuseWorktree`, `AttachBranch`, `CreateBranch`), `JIRA_ANALYSIS_SCHEMA`, `extractJiraKey`, `extractJiraUrl`, `clipboardJiraInput`, `candidateBaseBranches`, `jiraAnalysisPrompt`, `jiraAnalysisArgs`, `parseJiraTicketAnalysis`, `resolveBaseBranch`, `planJiraWorktree`, `jiraSessionPrompt`.
+- `JiraWorktreeRunner.kt`: `JiraPreparedContext`, `JiraLaunchResult`, `analyzeJiraTicket`, `executeJiraWorktreePlan`, `notifyJiraWarnings`.
+- `StartFromJiraAction` (`StartFromJiraAction.kt`, `dev.myair.StartFromJira`, Tools menu + toolbars): opens `prompt.showStartFromJiraPopup`, runs cancellable Haiku ticket analysis, optionally opens `prompt.showJiraReviewPopup`, executes the worktree plan with safe `Git.pullFastForward`, and launches the session.
 
 ## Invariants
 

@@ -63,6 +63,16 @@ class MyAirApiProtocolTest {
         assertEquals("review", review.kind)
         assertEquals(42, review.prNumber)
         assertEquals(listOf<Variant?>(null), review.launchVariants())
+
+        val quick = parseStartSessionRequest("""{"branch":"feat/retry","kind":"quick-review","dest":"main","prNumber":418,"model":"opus","effort":"high"}""")
+        assertEquals("quick-review", quick.kind)
+        assertEquals("main", quick.dest)
+        assertEquals(418, quick.prNumber)
+        assertEquals("opus", quick.model)
+        assertEquals("high", quick.effort)
+
+        val quickDefault = parseStartSessionRequest("""{"branch":"feat/retry"}""", defaultKind = "quick-review")
+        assertEquals("quick-review", quickDefault.kind)
     }
 
     @Test

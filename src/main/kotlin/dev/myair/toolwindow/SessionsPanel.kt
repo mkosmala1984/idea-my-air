@@ -508,6 +508,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         val withPrompt = ActionManager.getInstance().getAction("dev.myair.NewSessionWithPrompt")
         val newSession = ActionManager.getInstance().getAction("dev.myair.NewClaudeSession")
         val newSessionInWorktree = ActionManager.getInstance().getAction("dev.myair.NewClaudeSessionInWorktree")
+        val startFromJira = ActionManager.getInstance().getAction("dev.myair.StartFromJira")
         val dashboard = ActionManager.getInstance().getAction("dev.myair.OpenSessionsDashboard")
         val scheduled = ActionManager.getInstance().getAction("dev.myair.OpenScheduledTasks")
         val worktrees = ActionManager.getInstance().getAction("dev.myair.CleanUpWorktrees")
@@ -560,7 +561,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         fun bar(place: String, vararg actions: AnAction) =
             ActionManager.getInstance().createActionToolbar(place, DefaultActionGroup(*actions), true).apply { targetComponent = this@SessionsPanel }.component
         val actions = JPanel(BorderLayout()).apply {
-            add(bar("ClaudeSessions", withPrompt, newSession, newSessionInWorktree, PresetsGroup(), newFolder, dashboard, scheduled, worktrees), BorderLayout.CENTER)
+            add(bar("ClaudeSessions", withPrompt, newSession, newSessionInWorktree, startFromJira, PresetsGroup(), newFolder, dashboard, scheduled, worktrees), BorderLayout.CENTER)
             add(bar("ClaudeSessionsView", workTree, options, search), BorderLayout.EAST)
         }
         val close = InplaceButton(IconButton("Close Search", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) { showSearch(false) }

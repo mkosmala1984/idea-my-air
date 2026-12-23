@@ -45,7 +45,7 @@ class SessionSystemPromptTest {
         val folderTools = toolsOf(FoldersMcpToolset::class.java)
         assertEquals(setOf("my_air_sessions_find", "my_air_session_tail", "my_air_session_start", "my_air_folders_get", "my_air_folders_apply", "my_air_plan_get", "my_air_plan_apply", "my_air_plan_set_manager", "my_air_canvas_set_manager", "my_air_history_list", "my_air_history_restore"), folderTools)
         val reviewTools = toolsOf(ReviewMcpToolset::class.java)
-        assertEquals(setOf("my_air_review_start", "my_air_review_get", "my_air_review_apply", "my_air_review_report", "my_air_review_profiles_get", "my_air_review_profiles_set"), reviewTools)
+        assertEquals(setOf("my_air_review_start", "my_air_review_get", "my_air_review_apply", "my_air_review_report", "my_air_review_profiles_get", "my_air_review_profiles_set", "my_air_quick_review"), reviewTools)
         val botTools = toolsOf(BotMcpToolset::class.java)
         assertEquals(setOf("my_air_bot_get", "my_air_bot_soul_update", "my_air_bot_memory_update", "my_air_bot_triggers_apply", "my_air_bot_run_now", "my_air_bot_spawn_worker"), botTools)
         val tools = folderTools + reviewTools + botTools

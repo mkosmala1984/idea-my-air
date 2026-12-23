@@ -29,12 +29,61 @@ const val REVIEW_MANAGER_FIRST_MESSAGE =
     "Read the review with my_air_review_get and the branch's changes against its base, then fill the review's summary and " +
         "its chapters (File Lenses, adding optional ranges when one file belongs to multiple chapters), aiming for zero uncategorized files, with my_air_review_apply. Then tell me in a few lines what the branch does and where to look first."
 
+/** A `{{name}}` placeholder a reviewer prompt may use, expanded from the review and run before `claude --bg` starts. */
+data class ReviewerPromptVar(val name: String, val description: String) {
+    val placeholder: String get() = "{{$name}}"
+}
+
+/** Variables expanded in a reviewer's `prompt` template when a review run starts. */
+val REVIEWER_PROMPT_VARS: List<ReviewerPromptVar> = listOf(
+    ReviewerPromptVar("range", "Git range to review (start..head)"),
+    ReviewerPromptVar("branch", "Reviewed branch name"),
+    ReviewerPromptVar("base", "Base branch or ref"),
+    ReviewerPromptVar("mergeBase", "Merge base commit SHA"),
+    ReviewerPromptVar("head", "HEAD commit SHA"),
+    ReviewerPromptVar("pr", "Pull request number (empty if none)"),
+    ReviewerPromptVar("dir", "Review worktree directory"),
+    ReviewerPromptVar("folderId", "Review folder id for my_air_review_report"),
+    ReviewerPromptVar("run", "Reviewer run id (e.g. W1)"),
+    ReviewerPromptVar("commits", "Number of commits in the range"),
+    ReviewerPromptVar("files", "Number of changed files in the range"),
+)
+
+fun reviewerPromptVars(
+    folderId: String,
+    run: String,
+    review: BranchReview,
+    mergeBase: String,
+    head: String,
+    range: String,
+    size: RangeSize,
+): Map<String, String> = mapOf(
+    "range" to range,
+    "branch" to review.branch,
+    "base" to review.base,
+    "mergeBase" to mergeBase,
+    "head" to head,
+    "pr" to (review.pr?.toString().orEmpty()),
+    "dir" to review.dir.toString(),
+    "folderId" to folderId,
+    "run" to run,
+    "commits" to size.commits.toString(),
+    "files" to size.files.toString(),
+)
+
+private val TEMPLATE_VAR = Regex("\\{\\{([a-zA-Z0-9_]+)}}")
+
+/** Replaces known `{{var}}` placeholders in [template] with values from [vars]; unknown placeholders stay as written. */
+fun expandReviewerPrompt(template: String, vars: Map<String, String>): String =
+    TEMPLATE_VAR.replace(template) { m -> vars[m.groupValues[1]] ?: m.value }
+
 /** `claude --bg` ignores `--session-id`, so none is passed; the prompt follows `--`. */
-fun reviewerArgs(reviewer: Reviewer, prompt: String): List<String> = buildList {
+fun reviewerArgs(reviewer: Reviewer, prompt: String, vars: Map<String, String> = emptyMap()): List<String> = buildList {
     add("--bg")
     reviewer.model?.let { addAll(listOf("--model", it)) }
     reviewer.effort?.let { addAll(listOf("--effort", it)) }
-    addAll(listOf("--append-system-prompt", prompt, "--", reviewer.prompt))
+    val firstMessage = if (vars.isEmpty()) reviewer.prompt else expandReviewerPrompt(reviewer.prompt, vars)
+    addAll(listOf("--append-system-prompt", prompt, "--", firstMessage))
 }
 
 private val BACKGROUNDED = Regex("^backgrounded · ([0-9a-f]{8})$")

@@ -24,6 +24,9 @@ import dev.myair.mcp.firstMessage
 import dev.myair.mcp.sessionStartPreset
 import dev.myair.review.REVIEW_MANAGER_FIRST_MESSAGE
 import dev.myair.review.ReviewService
+import dev.myair.review.buildQuickReviewPreflight
+import dev.myair.review.quickReviewClaudeArgs
+import dev.myair.review.quickReviewTabTitle
 import dev.myair.reviewview.ReviewOpener
 import dev.myair.reviewview.ReviewTabs
 import dev.myair.reviewview.reviewFolderName
@@ -32,11 +35,13 @@ import dev.myair.store.BranchReview
 import dev.myair.store.Canvas
 import dev.myair.store.DEFAULT_PROFILE
 import dev.myair.store.EFFORTS
+import dev.myair.store.Homes
 import dev.myair.store.PlanManager
 import dev.myair.store.Preset
 import dev.myair.store.PresetStore
 import dev.myair.store.Profile
 import dev.myair.store.ProfileStore
+import dev.myair.store.QuickReviewConfigStore
 import io.netty.buffer.Unpooled
 import io.netty.channel.ChannelFutureListener
 import io.netty.channel.ChannelHandlerContext
@@ -107,6 +112,11 @@ class MyAirHttpHandler : HttpRequestHandler() {
                     handleStartSession(body, context, keepAlive)
                 }
             }
+            method == HttpMethod.POST && path == "quick-review" -> {
+                ApplicationManager.getApplication().executeOnPooledThread {
+                    handleStartSession(body, context, keepAlive, defaultKind = "quick-review")
+                }
+            }
             else -> {
                 sendJson(context, keepAlive, HttpResponseStatus.NOT_FOUND, ApiErrorResponse("not_found", "Unknown endpoint: $method $PREFIX$path"))
             }
@@ -131,9 +141,9 @@ class MyAirHttpHandler : HttpRequestHandler() {
         }
     }
 
-    private fun handleStartSession(body: String, context: ChannelHandlerContext, keepAlive: Boolean) {
+    private fun handleStartSession(body: String, context: ChannelHandlerContext, keepAlive: Boolean, defaultKind: String = "session") {
         val req = try {
-            parseStartSessionRequest(body)
+            parseStartSessionRequest(body, defaultKind = defaultKind)
         } catch (e: IllegalArgumentException) {
             sendJson(context, keepAlive, HttpResponseStatus.BAD_REQUEST, ApiErrorResponse("invalid_request", e.message ?: "Invalid request"))
             return
@@ -262,6 +272,41 @@ class MyAirHttpHandler : HttpRequestHandler() {
                             ProjectUtil.focusProjectWindow(project, true)
                         }
                         fId
+                    }
+                    "quick-review" -> {
+                        val reviewBase = destRef ?: Git.baseOf(cwd)
+                        val config = QuickReviewConfigStore.INSTANCE.read()
+                            .getOrElse { throw IllegalArgumentException("Cannot read ${QuickReviewConfigStore.INSTANCE.file}: ${it.message}") }
+                        val preflight = buildQuickReviewPreflight(
+                            dir = cwd,
+                            branch = checkedOutBranch,
+                            base = reviewBase,
+                            prNumber = req.prNumber,
+                            context = req.prompt,
+                            filterNoise = config.filterNoise,
+                        )
+                        val quickArgs = quickReviewClaudeArgs(
+                            config = config,
+                            preflight = preflight,
+                            promptDir = Homes.myAir.resolve("prompts"),
+                            modelOverride = prepared.start.model,
+                            effortOverride = prepared.start.effort,
+                        )
+                        val tabTitle = quickReviewTabTitle(checkedOutBranch, req.prNumber)
+                        runOnEdt {
+                            rememberBase(repo, pickRef)
+                            ClaudeSessionOpener.startNew(
+                                project = project,
+                                sessionProject = sessionProject,
+                                cwd = cwd,
+                                id = id,
+                                args = quickArgs,
+                                profile = prepared.profile,
+                                title = tabTitle,
+                            )
+                            ProjectUtil.focusProjectWindow(project, true)
+                        }
+                        null
                     }
                     else -> {
                         runOnEdt {

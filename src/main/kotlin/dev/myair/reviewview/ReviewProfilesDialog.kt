@@ -15,6 +15,7 @@ import com.intellij.ui.ToolbarDecorator
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
+import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.dsl.builder.Align
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.COLUMNS_MEDIUM
@@ -26,14 +27,18 @@ import com.intellij.ui.dsl.builder.rows
 import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import com.intellij.util.ui.WrapLayout
 import dev.myair.actions.MODELS
 import dev.myair.actions.OWN_SETTING
 import dev.myair.actions.profileComboBox
+import dev.myair.prompt.Chip
+import dev.myair.review.REVIEWER_PROMPT_VARS
 import dev.myair.store.DEFAULT_PROFILE
 import dev.myair.store.EFFORTS
 import dev.myair.store.ReviewProfile
 import dev.myair.store.Reviewer
 import java.awt.BorderLayout
+import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.datatransfer.StringSelection
@@ -144,7 +149,7 @@ class ReviewProfilesDialog(
             secondComponent = right
             preferredSize = Dimension(JBUI.scale(760), JBUI.scale(420))
         }
-        val footer = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
+        val footer = JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(8), JBUI.scale(4))).apply {
             border = JBUI.Borders.emptyTop(6)
             add(JBLabel("$file").apply { foreground = UIUtil.getContextHelpForeground() })
             if (file.exists()) {
@@ -313,6 +318,7 @@ private class ReviewerDialog(
     private var effort: String? = reviewer?.effort.orEmpty()
     private var profile: String = reviewer?.profile ?: DEFAULT_PROFILE
     private var prompt = reviewer?.prompt.orEmpty()
+    private lateinit var promptArea: JBTextArea
 
     init {
         title = dialogTitle
@@ -342,7 +348,7 @@ private class ReviewerDialog(
             profileComboBox(::profile)
         }
         row("Prompt:") {
-            textArea()
+            promptArea = textArea()
                 .bindText(::prompt)
                 .rows(10)
                 .columns(55)
@@ -351,9 +357,34 @@ private class ReviewerDialog(
                     lineWrap = true
                     wrapStyleWord = true
                 }
-                .comment("The reviewer's first message.")
+                .comment("The reviewer's first message. Placeholders like {{range}} are expanded when a run starts.")
                 .validationOnApply { if (it.text.isBlank()) error("Enter a prompt") else null }
+                .component
         }.resizableRow()
+        row("") {
+            val chips = JPanel(WrapLayout(FlowLayout.LEFT, JBUI.scale(6), JBUI.scale(4))).apply {
+                isOpaque = false
+                add(JBLabel("Insert:").apply { foreground = UIUtil.getContextHelpForeground() })
+                for (v in REVIEWER_PROMPT_VARS) {
+                    add(Chip(null) { insertPlaceholder(v.placeholder) }.apply {
+                        text = v.placeholder
+                        chevron = false
+                        selected = true
+                        toolTipText = v.description
+                        cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                    })
+                }
+            }
+            cell(chips).align(AlignX.FILL)
+        }
+    }
+
+    private fun insertPlaceholder(placeholder: String) {
+        val start = promptArea.selectionStart
+        val end = promptArea.selectionEnd
+        promptArea.replaceRange(placeholder, start, end)
+        promptArea.caretPosition = start + placeholder.length
+        promptArea.requestFocusInWindow()
     }
 
     fun reviewer(): Reviewer? {

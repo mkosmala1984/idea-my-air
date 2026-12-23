@@ -19,6 +19,7 @@ Review folders: the application service that reads and writes `~/.my-air/reviews
 - `ReviewMirror.kt`: `data class Mirror(changes, blockers)`, `mirrorToPlan(review, plan, liveJobs)`.
 - `ReviewPrompts.kt`: `reviewerPrompt` (base, merge base, head, range with its `RangeSize`), `reviewManagerPrompt`, `REVIEW_MANAGER_FIRST_MESSAGE` (a new manager's first message), `reviewerArgs`, `parseJobId`, `rangeFor` (throws on an empty range), `runProblem` (why Run is disabled).
 - `Reviewers.kt`: `object Reviewers` with `start(dir, args, profile)`, which runs `claude --bg` with the Claude profile's environment (`profileEnv`) and returns the job id.
+- `QuickReview.kt`: `data class QuickReviewPreflight`, `classifyQuickReviewFiles(paths, filterNoise)`, `buildQuickReviewPreflight(...)`, `quickReviewAgentsJson(reviewers)`, `quickReviewConductorSystemPrompt(...)`, `quickReviewFirstMessage(preflight)`, `quickReviewClaudeArgs(...)`, and `quickReviewTabTitle(branch, prNumber)`.
 
 ## Invariants
 

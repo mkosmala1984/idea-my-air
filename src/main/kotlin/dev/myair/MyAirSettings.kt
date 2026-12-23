@@ -40,6 +40,7 @@ import javax.swing.JLabel
 import com.intellij.ui.dsl.builder.Align
 import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
+import com.intellij.ui.dsl.builder.rows
 import com.intellij.ui.dsl.builder.toNonNullableProperty
 
 /** Settings of this IDE, shared by all its projects. */
@@ -62,8 +63,11 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
         /** A session tab that closes leaves its `claude` running until it is idle ([dev.myair.editor.SessionTerminals]). */
         var keepDetached by property(true)
 
-        /** The tools Haiku may call to read a Jira issue when it names a branch, separated by spaces. */
+        /** The tools Haiku may call to read a Jira issue when naming branches or starting from a Jira ticket, separated by spaces. */
         var jiraTools by string("mcp__atlassian__getJiraIssue mcp__atlassian__getAccessibleAtlassianResources")
+
+        /** Natural-language or mapping rules Haiku uses to pick a base branch from a Jira ticket's Fix Versions. */
+        var jiraBaseBranchRules by string("Fix version \"next-release\" -> release/highway")
 
         /** Expose `/api/my-air/...` on the IDE's built-in loopback HTTP server for browser extensions. */
         var httpApiEnabled by property(false)
@@ -88,6 +92,8 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
     }
 
     val jiraTools: List<String> get() = state.jiraTools.orEmpty().split(Regex("\\s+")).filter { it.isNotEmpty() }
+
+    val jiraBaseBranchRules: String get() = state.jiraBaseBranchRules.orEmpty()
 
     val worktreesDir: String get() = checkNotNull(state.worktreesDir) { "worktrees directory is not set" }
 
@@ -155,9 +161,16 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
                 .bindSelected(MyAirSettings.getInstance().state::keepDetached)
                 .comment("claude goes on without the tab and ends once it has been idle for a minute with no background task of its own. Open the session again to see it. Close and Settle ends it at once.")
         }
-        row("Jira tools for branch names:") {
+        row("Jira MCP tools:") {
             textField().bindText(MyAirSettings.getInstance().state::jiraTools.toNonNullableProperty("")).columns(COLUMNS_LARGE)
-                .comment("MCP tools Haiku may call to read the Jira issue a task names when it suggests a branch name, separated by spaces.")
+                .comment("MCP tools Haiku may call to read a Jira issue (used by branch naming and Start from Jira Ticket), separated by spaces.")
+        }
+        row("Jira base branch rules:") {
+            textArea()
+                .bindText(MyAirSettings.getInstance().state::jiraBaseBranchRules.toNonNullableProperty(""))
+                .rows(3)
+                .columns(COLUMNS_LARGE)
+                .comment("Hints for Haiku when choosing a base branch from a ticket's Fix Version (e.g. Fix version \"next-release\" -> release/highway).")
         }
         group("Local HTTP API") {
             lateinit var apiEnabled: Cell<JBCheckBox>

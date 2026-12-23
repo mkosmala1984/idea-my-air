@@ -734,4 +734,41 @@ class GitTest {
         assertEquals(latest, git(clone, "rev-parse", "feature"))
         assertEquals(false, Git.fastForwardIfUnused(clone, "feature", "origin/feature"))
     }
+
+    @Test
+    fun `fetchRemote and pullFastForward handle updated, up-to-date, dirty, no-upstream, and diverged worktrees`() {
+        val upstream = init("upstream-pull")
+        git(dir, "clone", upstream.toString(), "clone-pull")
+        val clone = dir.resolve("clone-pull")
+
+        // Already up to date
+        assertEquals(true, Git.fetchRemote(clone))
+        assertEquals(PullOutcome.UP_TO_DATE, Git.pullFastForward(clone).outcome)
+
+        // Upstream advances -> clean fast-forward updates HEAD
+        git(upstream, "commit", "--allow-empty", "-m", "upstream-1")
+        val latest = git(upstream, "rev-parse", "HEAD")
+        val updated = Git.pullFastForward(clone)
+        assertEquals(PullOutcome.UPDATED, updated.outcome)
+        assertEquals(latest, git(clone, "rev-parse", "HEAD"))
+
+        // Dirty worktree -> skipped without modifying files
+        clone.resolve("dirty.txt").writeText("wip")
+        assertEquals(PullOutcome.SKIPPED_DIRTY, Git.pullFastForward(clone).outcome)
+        clone.resolve("dirty.txt").toFile().delete()
+
+        // Branch without upstream -> skipped
+        git(clone, "checkout", "-b", "local-only")
+        assertEquals(PullOutcome.SKIPPED_NO_UPSTREAM, Git.pullFastForward(clone).outcome)
+        git(clone, "checkout", "main")
+
+        // Diverged branch -> failed without merge commit
+        git(upstream, "commit", "--allow-empty", "-m", "upstream-2")
+        git(clone, "commit", "--allow-empty", "-m", "local-diverged")
+        assertEquals(PullOutcome.FAILED_DIVERGED, Git.pullFastForward(clone).outcome)
+
+        // Repo without origin -> fetchRemote returns false
+        val plain = init("plain-no-origin")
+        assertEquals(false, Git.fetchRemote(plain))
+    }
 }

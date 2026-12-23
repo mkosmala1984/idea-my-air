@@ -8,10 +8,11 @@ Settings › Tools › My Air, which also hosts the Claude Profiles group (its e
 ## Interface
 
 - `MyAirSettings` (`@Service`, `@State(name = "MyAirSettings", storages = [Storage("myAir.xml")])`): `worktreesDir`,
-  `briefs`, `fileSessions`, `terminalColumns`, `keepDetached`, `jiraTools`, `MyAirSettings.getInstance()`.
+  `briefs`, `fileSessions`, `terminalColumns`, `keepDetached`, `jiraTools`, `jiraBaseBranchRules`, `MyAirSettings.getInstance()`.
 - `MyAirSettings.Options` (`BaseState`): defaults `worktreesDir = ".claude/worktrees"`, `briefs = true`,
   `fileSessions = true`, `terminalColumns = 0`, `keepDetached = true`,
-  `jiraTools = "mcp__atlassian__getJiraIssue mcp__atlassian__getAccessibleAtlassianResources"`.
+  `jiraTools = "mcp__atlassian__getJiraIssue mcp__atlassian__getAccessibleAtlassianResources"`,
+  `jiraBaseBranchRules = "Fix version \"next-release\" -> release/highway"`.
 - `MyAirConfigurable` (`BoundConfigurable("My Air")`), registered in `plugin.xml` as `applicationConfigurable`
   `dev.myair.settings` under `tools`; it embeds `actions.ProfilesEditor` in the group Claude Profiles (`reload()` on
   reset) and `actions.PresetsEditor` for `~/.my-air/presets.json`.

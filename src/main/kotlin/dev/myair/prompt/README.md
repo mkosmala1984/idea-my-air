@@ -16,6 +16,7 @@ look to name a new worktree branch. The start itself happens in `dev.myair.actio
 - `PromptEmptyState : EditorEmptyStateComponentProvider`, registered in `plugin.xml` as `editorEmptyStateComponentProvider`.
 - `NewSessionWithPromptAction`, registered in `plugin.xml` as `dev.myair.NewSessionWithPrompt`.
 - `showNewBranchPopup(project, dir, base, chosen: (branch, prompt?) -> Unit)`: called by `actions.startInWorktree`'s branch popup.
+- `StartFromJiraPanel.kt`: `JiraStartRequest`, `JiraConfirmedPlan`, `showStartFromJiraPopup(project, dir, clipboard, submitted)` and `showJiraReviewPopup(project, context, request, confirmed)` (composer-styled popups for `actions.StartFromJiraAction`).
 - `profileLabel(name)`: `Default` for `default`, else the name, as the profile chip shows it.
 - `MessageDraft(area, kept, save)` (`MessageDraft.kt`): ties the message to the stored draft; `set(text)` puts in text that is no user edit, `flush()` saves.
 - `suggestInBackground(component, dir, text, done)`: runs `actions.suggestBranchName` on a pooled thread and hands the result to `done` on the EDT, in the component's modality.
