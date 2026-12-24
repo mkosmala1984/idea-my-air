@@ -33,7 +33,8 @@
 - `control_request` / `can_use_tool` asks for a permission (`agent_id` when a subagent asks); `control_cancel_request` withdraws it, as an interrupt does. Any other subtype, and a request that cannot be read, gets an error response and a notice in the thread: nothing is ever allowed without the user. `control_response` answers our requests and also echoes our answers under claude's ids.
 - `system/init` comes at the start of every turn, with the session id, the model, the mode and `terminal_slash_commands` (`doctor`, `color`, `focus`, `reload-plugins`).
 - `system/status` with a `permissionMode` tells a mode changed within a turn, such as by a permission allowed with its suggestion.
-- `set_model` also prints a `user` line with `isReplay` and `local_command_run` (`Set model to ...`). When claude is idle no `result` follows it. The thread takes it for a turn that never ends, so `working` stays true until the next message's turn: to be fixed in `SessionThread`.
+- `set_model` also prints a `user` line with `isReplay` and `local_command_run` (`Set model to ...`), but not before the first message. When claude is idle no `result` follows it, so it starts no turn: see "Changed settings" below.
+- A message with a command claude runs without the model (`/context`, `/effort low`) is a turn like any other: `started`, a `<synthetic>` answer, the echo, a `result`. The echo names the command an alias stands for (`/cost` is `/usage`), and so does the transcript.
 - `command_lifecycle` says of a sent message that it is `queued`, `started`, then `completed` or `cancelled`. `started` is what begins a turn.
 - `stream_event` holds the API's partial events. The whole block follows as an `assistant` line, one per block, before its `content_block_stop`; its uuid is that of the transcript line.
 - `result` ends a turn. Interrupted: subtype `error_during_execution`, `terminal_reason` `aborted_streaming` or `aborted_tools`, after a user line `[Request interrupted by user...]`. An API error is a `result` with subtype `success` and `is_error`, after a `<synthetic>` assistant line with `is_api_error_message`.
@@ -69,6 +70,14 @@ Such a turn starts with an info notice (`Wake.kt`), the same live and from the t
 - **A hook's** wake shows in the stream only as the `origin` of the `result`, so live its notice comes when the turn ends.
 - **Read in the middle of a turn**, any of them is an attachment in the transcript, and a `user` line with an `origin` in the stream; it starts no turn and gives no notice.
 - The continuation after a usage limit was seen in transcripts only, never live.
+
+## Changed settings
+
+Only a message or a wake opens a turn. A changed effort or mode leaves nothing in the thread: claude answers the request, and for a mode adds `system/status`. A model changed by `set_model` is an info notice at the end of the last turn.
+
+The transcript has it as a `/model` command with its output in a `user` line, as when typed in the terminal; a `/model` sent as a message has its output in a `system` / `local_command` line, and stays a turn. claude records a change made while it works only after the turn, so the live notice waits for the `result` too. A change no message followed is recorded nowhere and is gone after reopening.
+
+Any other command output that comes while claude is idle is a turn that is done at once.
 
 ## Rewound conversations
 

@@ -44,6 +44,12 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     /** Messages of other sessions that claude read in the middle of a turn: they start none. */
     private val absorbed = HashSet<String>()
 
+    /** A `/model` of the transcript whose output has not come yet: that tells a changed setting from a message. */
+    private var modelCommand: ModelCommand? = null
+
+    /** Model changes made while claude worked, which it records after the turn. */
+    private val modelNotices = ArrayList<NoticeItem>()
+
     private var current: String? = null
 
     /** How [current] ends if nothing more comes: null while claude owes an answer. */
@@ -54,6 +60,8 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private val dirty = LinkedHashSet<String>()
     private var delta: ThreadChange.Delta? = null
     private var reset = false
+
+    private class ModelCommand(val turnId: String, val prompt: Prompt, val time: Instant)
 
     /** [noted] once claude took note of it without an answer: a later answer without a prompt may still be about it. */
     private class FinishedTask(val wake: Wake.Task, var noted: Boolean = false)
@@ -89,6 +97,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
                 onProblem("cannot read a line of $file: ${line.take(200)}", e)
             }
         }
+        openModelCommand()
         endHistoryTurn()
         finished.clear()
         dirty.clear()
@@ -102,6 +111,15 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         val uuid = line.required("uuid")
         if (!seenLines.add(uuid)) return
         val time = Instant.parse(line.required("timestamp"))
+        if (modelCommand != null) {
+            val output = if (type == "user") line.obj("message")?.get("content")?.let(UserText::ofContent) as? UserText.Output else null
+            if (output != null) {
+                modelCommand = null
+                modelNotice(output, uuid)?.let { addNotice(it.id, it.level, it.text, time) }
+                return
+            }
+            openModelCommand()
+        }
         when (type) {
             "assistant" -> assistant(line, uuid, time)
             "system" -> when (line.string("subtype")) {
@@ -133,13 +151,26 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private fun userText(text: UserText, images: Int, turnId: String, uuid: String, time: Instant, sent: Instant? = null) {
         when (text) {
             is UserText.Typed -> {
+                val prompt = Prompt(text.text, images, sent ?: time)
+                if (MODEL_COMMAND.matches(text.text)) {
+                    modelCommand = ModelCommand(turnId, prompt, time)
+                    return
+                }
                 endHistoryTurn()
-                open(turnId, Prompt(text.text, images, sent ?: time), time)
+                open(turnId, prompt, time)
             }
             is UserText.Output -> output(text, uuid, time)
             UserText.Interrupted -> interrupted(time)
             UserText.Injected -> {}
         }
+    }
+
+    /** The `/model` was a message, or its claude ended before answering it. */
+    private fun openModelCommand() {
+        val command = modelCommand ?: return
+        modelCommand = null
+        endHistoryTurn()
+        open(command.turnId, command.prompt, command.time)
     }
 
     private fun woken(wake: Wake, uuid: String, time: Instant) {
@@ -202,6 +233,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         unstarted.clear()
         if (problem != null) addNotice(id, NoticeLevel.ERROR, problem, now())
         if (current != null) end(if (problem != null) TurnState.FAILED else TurnState.INTERRUPTED)
+        showModelNotices()
     }
 
     private fun lifecycle(line: JsonObject) {
@@ -284,6 +316,8 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         val message = checkNotNull(line.obj("message")) { "assistant line $uuid without a message" }
         val messageId = message.required("id")
         val synthetic = message.string("model") == SYNTHETIC
+        // What claude records instead of an answer it was not asked for, as after resuming an interrupted turn.
+        if (synthetic && message.objects("content").all { it.string("text") == NO_RESPONSE }) return
         val turn = turnFor(messageId, time)
         val stop = message.string("stop_reason")
         for (block in message.objects("content")) {
@@ -295,8 +329,6 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
                         ending = TurnState.FAILED
                         continue
                     }
-                    // What claude records instead of an answer it was not asked for, as after resuming an interrupted turn.
-                    if (synthetic && text == NO_RESPONSE) continue
                     val number = textCounts.merge(messageId, 1, Int::plus)!! - 1
                     val id = streamed ?: if (synthetic) uuid else textId(messageId, number)
                     if (text.isNotBlank()) put(turn, TextItem(id, text, false))
@@ -403,13 +435,19 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         }
         val content = checkNotNull(line.obj("message")?.get("content")) { "no content in user line $uuid" }
         when (val text = UserText.ofContent(content)) {
-            is UserText.Output -> if (seenLines.add(uuid)) output(text, uuid, time)
+            is UserText.Output -> if (seenLines.add(uuid)) {
+                if (line.obj("local_command_run")?.string("command") == "model") modelNotice(text, uuid)?.let { modelNotices += it } else output(text, uuid, time)
+                if (current == null) showModelNotices()
+            }
             UserText.Interrupted -> if (seenLines.add(uuid)) interrupted(time)
             // The echo of a message (--replay-user-messages) tells the text of one this host did not send.
             is UserText.Typed -> if (line.flag("isReplay")) {
                 val prompt = Prompt(text.text, UserText.imageCount(content), time)
                 echo = uuid to prompt
-                if (uuid in byId && byId.getValue(uuid).prompt == null) edit(uuid) { it.copy(prompt = prompt) }
+                val shown = byId[uuid] ?: return
+                if (shown.prompt == null) edit(uuid) { it.copy(prompt = prompt) }
+                // claude records an alias as the command it stands for, /cost as /usage.
+                else if (text.text.startsWith("/") && text.text != shown.prompt.text) edit(uuid) { it.copy(prompt = shown.prompt.copy(text = text.text)) }
             }
             UserText.Injected, null -> {}
         }
@@ -442,8 +480,20 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     }
 
     private fun output(output: UserText.Output, uuid: String, time: Instant) {
+        val outside = current == null
         if (output.text.isNotEmpty()) put(turnFor(uuid, time), TextItem(uuid, output.text, false))
-        if (current != null) ending = TurnState.DONE
+        if (current == null) return
+        ending = TurnState.DONE
+        // Claude was idle and stays so: no result will end this turn.
+        if (outside) end(TurnState.DONE)
+    }
+
+    private fun modelNotice(output: UserText.Output, uuid: String): NoticeItem? =
+        output.text.replace("`", "").ifEmpty { null }?.let { NoticeItem(uuid, NoticeLevel.INFO, it) }
+
+    private fun showModelNotices() {
+        modelNotices.forEach { addNotice(it.id, it.level, it.text, now()) }
+        modelNotices.clear()
     }
 
     private fun interrupted(time: Instant) {
@@ -462,6 +512,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         }
         explainWake(line.obj("origin"))
         if (current != null) end(if (failed) TurnState.FAILED else if (aborted || ending == TurnState.INTERRUPTED) TurnState.INTERRUPTED else TurnState.DONE)
+        showModelNotices()
     }
 
     /** The stream tells of some wakes only here, as of a hook's. */
@@ -488,6 +539,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         merged.clear()
         finished.clear()
         absorbed.clear()
+        modelNotices.clear()
         if (kept != null) byId[kept.id] = kept.copy(items = emptyList())
         reset = true
     }
@@ -548,6 +600,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     companion object {
         private const val SYNTHETIC = "<synthetic>"
         private const val NO_RESPONSE = "No response requested."
+        private val MODEL_COMMAND = Regex("/model( .*)?")
         private val HISTORY_TYPES = listOf("user", "assistant", "system", "attachment").map { "\"type\":\"$it\"" }
 
         /** Stream messages with nothing for the thread; the `control_` ones are the process's. */

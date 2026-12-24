@@ -31,6 +31,7 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 - A permission is granted only by `allow` or `answer`; an unknown or unreadable control request gets an error response.
 - Live events and the transcript give a turn and an item the same id.
 - A turn without a prompt starts with a notice saying what woke claude; a rewound message is not in the thread.
+- `working` is true only between the start of a message or a wake and its `result`; a changed setting opens no turn.
 - The session may be started elsewhere only once `close` completes. The caller checks that no other process runs the
   session before `start`.
 
