@@ -60,6 +60,7 @@ fun Map<String, LiveSession>.ofThread(thread: ThreadRecord): LiveSession? =
 /**
  * Where [thread] stands at [now]: [task] is its plan task's status (null for a task deleted meanwhile), [live] its
  * session's status, [report] its newest report since its last start or wake, [changed] whether its branch differs from its base.
+ * A task that waits for the user does not make its finished thread need them: that question is the coordinator's.
  */
 fun threadView(thread: ThreadRecord, task: PlanStatus?, live: SessionStatus?, report: ThreadReport?, changed: Boolean, now: Instant): ThreadView {
     fun view(state: ThreadState, problem: String? = null) = ThreadView(thread, state, live, problem)
@@ -72,7 +73,6 @@ fun threadView(thread: ThreadRecord, task: PlanStatus?, live: SessionStatus?, re
         silent && Duration.between(thread.started, now) < THREAD_START_LIMIT -> view(ThreadState.STARTING)
         silent -> view(ThreadState.FAILED, if (thread.session == null) DID_NOT_START else ENDED_WITHOUT_REPORT)
         report?.kind == ReportKind.FAILED -> view(ThreadState.FAILED, report.text)
-        task == PlanStatus.WAITING -> view(ThreadState.NEEDS_INPUT)
         changed -> view(ThreadState.READY)
         else -> view(ThreadState.IDLE)
     }
