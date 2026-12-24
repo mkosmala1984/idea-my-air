@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActionsContext } from "./actions";
+import { DarkContext } from "./figures";
 import type { Bridge } from "./bridge";
 import type { Turn } from "./protocol";
 import type { ThreadStore } from "./store";
@@ -35,7 +36,9 @@ export function App({ store, bridge }: { store: ThreadStore; bridge: Bridge }) {
   return (
     <ActionsContext.Provider value={actions}>
       <div className="sr-only" role="status">{news}</div>
-      <ThreadView key={thread.epoch} thread={thread} />
+      <DarkContext.Provider value={thread.dark}>
+        <ThreadView key={thread.epoch} thread={thread} />
+      </DarkContext.Provider>
     </ActionsContext.Provider>
   );
 }

@@ -41,6 +41,10 @@ async function open(hash, viewport = { width: 1200, height: 900 }) {
         { kind: "text", id: "a", markdown, streaming },
       ],
     });
+    // A block on its way to being a diagram is still a code block.
+    window.drawn = async () => { while (document.querySelector('[aria-label="Code, mermaid"]')) await frame(); await frame(); };
+    // A diagram is in a shadow tree of its own.
+    window.drawings = (within = document) => [...within.querySelectorAll(".picture")].map((e) => e.shadowRoot.querySelector("svg"));
     window.send = (message) => mySession.apply(JSON.stringify(message));
   });
   await page.goto(`${PAGE}#${hash}`);
@@ -55,9 +59,10 @@ async function looks() {
     const { page, errors, close } = await open(`t=${theme}&stream=0`, { width, height: 3400 });
     await page.evaluate(() => scroller().scrollTo(0, 0));
     await page.waitForTimeout(100);
+    await page.evaluate(() => drawn());
     await shot(page, `${theme}-${size}-top`);
-    await page.setViewportSize({ width, height: 1500 });
-    await page.evaluate(async () => { scroller().scrollTo(0, 1e9); await frame(); });
+    await page.setViewportSize({ width, height: 3000 });
+    await page.evaluate(async () => { scroller().scrollTo(0, 1e9); await frame(); await drawn(); scroller().scrollTo(0, 1e9); await frame(); });
     await shot(page, `${theme}-${size}-end`);
     await page.evaluate(async () => { scroller().scrollTo(0, 0); await frame(); });
     await page.locator(".work .fold").first().click();
@@ -158,26 +163,177 @@ async function hostile() {
   await close();
 }
 
-async function longThread() {
+async function figures() {
+  const inThread = (page, list) => page.evaluate(async (list) => {
+    const time = new Date().toISOString();
+    send({ type: "reset", dark: document.documentElement.dataset.theme === "dark", fontSize: 14, turns: list.map((markdown, i) => ({ id: `f${i}`, prompt: null, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", streaming: false, markdown }] })) });
+    await frame(); await frame(); await drawn();
+  }, list);
+  const mermaid = (code) => `\`\`\`mermaid\n${code}\n\`\`\``;
+
+  {
+    const { page, errors, requests, close } = await open("t=light&stream=0", { width: 1100, height: 900 });
+    const start = requests.length;
+    // As it is written: the source until the fence closes, then the figure, and an error only of a closed block.
+    const seen = await page.evaluate(async () => {
+      const text = "Look:\n\n```mermaid\nflowchart LR\n  A[One] --> B[Two]\n```\n\nand\n\n```chart\n{\"type\": \"bar\", \"data\": [[\"a\", 1], [\"b\", 2]]}\n```\n\nand\n\n```chart\n{\"type\": \"bar\"}\n```\n\nEnd.";
+      send({ type: "turn", turn: live("") });
+      await frame();
+      let early = 0, away = 0;
+      for (let i = 0; i < text.length; i += 3) {
+        send({ type: "delta", turn: "x", item: "a", text: text.slice(i, i + 3) });
+        await frame();
+        const errors = document.querySelectorAll(".turn:last-child .fig-error").length;
+        if (errors > (text.slice(0, i + 3).includes("bar\"}\n``") ? 1 : 0)) early++;
+        if (left() > 2) away++;
+      }
+      send({ type: "turn", turn: live(text, false) });
+      await frame(); await drawn();
+      const last = document.querySelector(".turn:last-child");
+      return { early, away, diagrams: drawings(last).length, plots: last.querySelectorAll(".plot").length, errors: last.querySelectorAll(".fig-error").length, left: left() };
+    });
+    check("a figure written live shows its source until its fence closes, and the end is followed", seen.early === 0 && seen.away === 0 && seen.diagrams === 1 && seen.plots === 1 && seen.errors === 1 && seen.left <= 2, seen);
+
+    // Hostile diagrams.
+    await inThread(page, [
+      mermaid('flowchart LR\n  A["<img src=https://evil.example/a onerror=window.hacked=1>"] --> B["<script>window.hacked=1</script>"]\n  click A "https://evil.example/x" _blank\n  click B call alert(1)'),
+      mermaid('%%{init: {"securityLevel": "loose", "htmlLabels": true, "themeCSS": "} body { display: none !important } .x {", "fontFamily": "x; } body { display: none"}}%%\nflowchart LR\n  A[<b>x</b>] --> B\n  style A fill:url(https://evil.example/f)'),
+      mermaid('flowchart LR\n  A@{ img: "https://evil.example/i.png", label: "x", w: 60, h: 60 } --> B'),
+      mermaid('sequenceDiagram\n  participant A\n  link A: Go @ https://evil.example/s\n  A->>A: <iframe src="https://evil.example/t"></iframe>'),
+    ]);
+    for (const node of await page.locator(".diagram .node").all()) await node.click();
+    const hostile = await page.evaluate(() => ({
+      hacked: window.hacked, shown: getComputedStyle(document.body).display, figures: document.querySelectorAll(".fig").length,
+      live: drawings().flatMap((svg) => [...svg.querySelectorAll("img, iframe, script, image, foreignObject, a, [onclick]")]).length + document.querySelectorAll("#root img, #root iframe, #root script").length,
+      links: drawings().flatMap((svg) => [svg, ...svg.querySelectorAll("*")]).filter((e) => [...e.attributes].some((a) => /evil/.test(a.value) && a.name !== "aria-label")).length,
+    }));
+    const reached = requests.slice(start).filter((url) => !/^(data|blob):/.test(url));
+    const answered = await page.evaluate(() => performance.getEntriesByType("resource").filter((e) => e.responseStatus > 0).length);
+    check("a hostile diagram runs nothing, links nowhere and leaves the page's style alone", !hostile.hacked && hostile.shown === "block" && hostile.figures === 4 && hostile.live === 0 && hostile.links === 0, hostile);
+    check("no request of a hostile diagram leaves the page", answered === 0 && page.context().pages().length === 1, { blockedByPolicy: reached, answered });
+    check("light: figures, no errors but the policy's", errors.every((e) => /Content Security Policy/.test(e)), errors);
+    await close();
+  }
+
+  for (const [theme, width] of [["light", 1100], ["dark", 500]]) {
+    const { page, errors, close } = await open(`t=${theme}&stream=0`, { width, height: 800 });
+    const words = "Some words to read here. ".repeat(30);
+    const wide = `flowchart LR\n  ${Array.from({ length: 12 }, (_, i) => `N${i}[Step number ${i}]`).join(" --> ")}`;
+    await inThread(page, [mermaid(wide)]);
+    const legible = await page.evaluate(() => {
+      const box = document.querySelector(".diagram");
+      return { textPx: Math.round(drawings()[0].querySelector(".node text").getBoundingClientRect().height), scrolls: box.scrollWidth > box.clientWidth, thread: scroller().scrollWidth - scroller().clientWidth };
+    });
+    check(`${theme} ${width}: a wide diagram scrolls in its own box and stays legible`, legible.textPx >= 10 && legible.scrolls && legible.thread === 0, legible);
+
+    // The enlarged view.
+    const enlarge = page.getByRole("button", { name: "Enlarge" });
+    await inThread(page, [words, words, words, mermaid("flowchart TD\n  A[One] --> B{Two?}\n  B --> C[Three]\n  B --> D[Four]"), words, words, words]);
+    await enlarge.scrollIntoViewIfNeeded();
+    const before = await page.evaluate(() => scroller().scrollTop);
+    await enlarge.focus();
+    await page.keyboard.press("Enter");
+    await page.locator("dialog[open] svg").waitFor();
+    const big = await page.evaluate(() => {
+      const [small, large] = drawings().map((e) => e.getBoundingClientRect());
+      return { times: Math.round((large.width / small.width) * 10) / 10, inside: large.left >= 0 && large.right <= innerWidth && large.bottom <= innerHeight, focusIn: !!document.activeElement.closest("dialog") };
+    });
+    await shot(page, `${theme}-${width}-enlarged`);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("dialog"));
+    const back = await page.evaluate(() => ({ focus: document.activeElement.textContent, top: scroller().scrollTop }));
+    check(`${theme} ${width}: a diagram enlarges, Escape closes it, focus and place come back`, big.times > 1 && big.inside && big.focusIn && back.focus === "Enlarge" && Math.abs(back.top - before) < 1, { ...big, ...back, before });
+
+    // Tooltip by pointer and by keyboard, and the table.
+    await inThread(page, ['```chart\n{"type":"line","title":"Two","unit":"ms","series":["Before","After"],"data":[["Mon",1200,3],["Tue",800,4],["Wed",950,2]]}\n```\n\n```chart\n{"type":"bar","title":"One","data":[["First",12.5],["Second",7]]}\n```']);
+    const field = await page.locator(".lines .field").boundingBox();
+    await page.mouse.move(field.x + field.width * 0.55, field.y + 40);
+    const line = await page.locator(".tip").innerText();
+    await shot(page, `${theme}-${width}-tooltip`);
+    const [end, tip] = await page.evaluate(() => [left(), document.querySelector(".tip").getBoundingClientRect().right <= innerWidth]);
+    await page.mouse.move(field.x + 20, 2);
+    await page.locator(".plot").nth(1).focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    const bar = await page.locator(".tip").innerText();
+    const said = await page.locator("[role=status]").innerText();
+    await page.keyboard.press("Escape");
+    const gone = await page.locator(".tip").count();
+    await page.getByRole("button", { name: "Table" }).first().click();
+    const table = await page.locator(".chart table").innerText();
+    check(`${theme} ${width}: a chart tells its values by pointer, keyboard and table`, /Tue[\s\S]*800 ms[\s\S]*Before[\s\S]*4 ms[\s\S]*After/.test(line) && tip && end >= 0 && /Second\s+7/.test(bar) && said === "Second: 7" && gone === 0 && /Before, ms/.test(table) && /1,200/.test(table),
+      { line, bar, said, gone, table });
+
+    // Scrolling: figures drawn above the reader move nothing, and one that comes back is there in the first frame.
+    const list = Array.from({ length: 60 }, (_, i) => (i % 3 === 1 ? mermaid(`flowchart TD\n  A[Figure ${theme} ${i}] --> B[Next]\n  B --> C[Last]\n  C --> D[Really last]`) : words));
+    await inThread(page, list);
+    const scroll = await page.evaluate(async () => {
+      const el = scroller();
+      const idIn = (turn) => drawings(turn)[0]?.id;
+      let worst = 0, late = 0;
+      const drawnOnce = new Map();
+      for (let i = 0; i < 40 && el.scrollTop > 0; i++) {
+        const mark = [...document.querySelectorAll(".turn")].find((t) => { const r = t.getBoundingClientRect(); return r.bottom > 200 && r.top < 700; });
+        const top = mark.getBoundingClientRect().top;
+        const room = Math.min(200, el.scrollTop);
+        el.scrollTop -= room;
+        // Time for the figures above to be drawn and to change their turns' heights.
+        for (let f = 0; f < 6; f++) await frame();
+        worst = Math.max(worst, Math.abs(mark.getBoundingClientRect().top - top - room));
+        document.querySelectorAll(".turn").forEach((t) => { if (idIn(t)) drawnOnce.set(t.dataset.turn, idIn(t)); });
+      }
+      el.scrollTop = 0;
+      await frame(); await drawn();
+      el.scrollTop = el.scrollHeight;
+      await frame();
+      document.querySelectorAll(".turn").forEach((t) => { if (drawnOnce.has(t.dataset.turn) && idIn(t) !== drawnOnce.get(t.dataset.turn)) late++; });
+      return { worstJumpPx: Math.round(worst * 10) / 10, seen: drawnOnce.size, inPage: drawings().length, drawnAgain: late };
+    });
+    check(`${theme} ${width}: diagrams drawn above the reader move nothing, and are kept`, scroll.worstJumpPx <= 1.5 && scroll.seen > 5 && scroll.inPage > 0 && scroll.drawnAgain === 0, scroll);
+
+    // The other theme: redrawn in place, with no moment as source.
+    const themed = await page.evaluate(async (dark) => {
+      const svg = () => drawings().at(-1);
+      const was = svg().id;
+      send({ type: "theme", dark, fontSize: 14 });
+      let source = 0;
+      for (let i = 0; i < 200 && svg().id === was; i++) { await frame(); if (document.querySelector('[aria-label="Code, mermaid"]')) source++; }
+      return { redrawn: svg().id !== was, source, fill: getComputedStyle(svg().querySelector(".node rect")).fill };
+    }, theme === "light");
+    check(`${theme} ${width}: the other theme redraws a diagram without showing its source`, themed.redrawn && themed.source === 0, themed);
+    check(`${theme} ${width}: figures, no errors`, errors.length === 0, errors);
+    await close();
+  }
+}
+
+const longThread = () => long("500 turns", false);
+const longThreadWithFigures = () => long("500 turns with figures", true);
+
+async function long(name, figures) {
   const { page, errors, close } = await open("t=light&stream=0&turns=500", { width: 1200, height: 900 });
   await page.waitForTimeout(300);
-  const opened = await page.evaluate(async () => {
+  const opened = await page.evaluate(async (figures) => {
+    // Every other turn has a figure, and each diagram is one the page has not drawn before.
+    const figure = (i) => !figures || i % 2 ? "" : i % 4
+      ? `\`\`\`chart\n${JSON.stringify({ type: i % 3 ? "line" : "bar", series: ["Before", "After"], data: Array.from({ length: 12 }, (_, r) => [`Row ${r}`, i + r, i * 2 - r]) })}\n\`\`\`\n\n`
+      : `\`\`\`mermaid\nflowchart ${i % 8 ? "LR" : "TD"}\n  A[Step ${i}] --> B{Is it ${i}?}\n  B -->|yes| C[Write ${i}]\n  B -->|no| D[(Store)]\n  C --> D\n  D --> E[Done]\n\`\`\`\n\n`;
     const text = "word ".repeat(120);
     const time = new Date().toISOString();
     const thread = Array.from({ length: 500 }, (_, i) => ({ id: `m${i}`, prompt: { text: `Prompt ${i + 1}`, images: 0, time }, state: "done", started: time, ended: time,
-      items: [{ kind: "text", id: "a", streaming: false, markdown: `${text}\n\n${"- item\n".repeat(i % 30)}\n\`\`\`kotlin\n${"val a = 1\n".repeat((i * 7) % 40)}\`\`\`\n\n${text}` }] }));
+      items: [{ kind: "text", id: "a", streaming: false, markdown: `${text}\n\n${figure(i)}${"- item\n".repeat(i % 30)}\n\`\`\`kotlin\n${"val a = 1\n".repeat((i * 7) % 40)}\`\`\`\n\n${text}` }] }));
     const json = JSON.stringify({ type: "reset", turns: thread, dark: false, fontSize: 14 });
     const from = performance.now();
     mySession.apply(json);
     await frame(); await frame();
     return { ms: Math.round(performance.now() - from), kB: Math.round(json.length / 1024), left: left(), turnsInPage: document.querySelectorAll(".turn").length, elements: document.querySelectorAll("#root *").length };
-  });
-  check("500 turns open at the end", opened.left <= 2 && opened.turnsInPage < 20 && opened.ms < 500, opened);
+  }, figures);
+  check(name + " open at the end", opened.left <= 2 && opened.turnsInPage < 20 && opened.ms < 500, opened);
 
   // Up through the whole thread, every turn drawn for the first time; what is on screen must move by the scroll alone.
   const run = (step, count) => page.evaluate(async ([step, count]) => {
     const el = scroller();
-    const visible = () => [...document.querySelectorAll(".turn")].find((t) => { const r = t.getBoundingClientRect(); return r.bottom > 200 && r.top < 700; });
+    // The first block that starts in sight: what stands above it, also in its own turn, may still change height.
+    const visible = () => [...document.querySelectorAll(".turn .prompt, .turn p, .turn ul, .turn .fig")].find((e) => { const r = e.getBoundingClientRect(); return r.top > 0 && r.top < 900; }) ?? document.querySelector(".turn");
     const middle = () => document.elementsFromPoint(600, 450).some((e) => e.matches(".turn"));
     const frames = [];
     let worst = 0, blank = 0, most = 0, steps = 0;
@@ -202,11 +358,11 @@ async function longThread() {
   }, [step, count]);
   const smooth = (r) => r.worstJumpPx <= 1.5 && r.blankFrames === 0 && r.mostTurnsInPage < 25 && r.frameMs.p95 < 34;
   const up = await run(-250, 1200);
-  check("500 turns: scrolling up through turns never drawn before", smooth(up), up);
+  check(name + ": scrolling up through turns never drawn before", smooth(up), up);
   const fast = await run(-600, 2000);
-  check("500 turns: on to the top, fast", fast.worstJumpPx <= 1.5 && fast.blankFrames === 0, fast);
+  check(name + ": on to the top, fast", fast.worstJumpPx <= 1.5 && fast.blankFrames === 0, fast);
   const down = await run(600, 3000);
-  check("500 turns: and down again", down.worstJumpPx <= 1.5 && down.blankFrames === 0, down);
+  check(name + ": and down again", down.worstJumpPx <= 1.5 && down.blankFrames === 0, down);
 
   const far = await page.evaluate(async () => {
     const el = scroller();
@@ -218,9 +374,9 @@ async function longThread() {
     }
     return blank;
   });
-  check("500 turns: a jump of the scrollbar lands on drawn turns", far === 0, { blankFrames: far });
+  check(name + ": a jump of the scrollbar lands on drawn turns", far === 0, { blankFrames: far });
   await page.evaluate(async () => { scroller().scrollTop = scroller().scrollHeight * 0.5; await frame(); await frame(); });
-  await shot(page, "500-turns-middle");
+  await shot(page, `500-turns-middle${figures ? "-figures" : ""}`);
 
   const write = (kind) => page.evaluate(async (kind) => {
     scroller().scrollTop = scroller().scrollHeight;
@@ -244,11 +400,11 @@ async function longThread() {
     return { frameMs: { median: at(0.5), p95: at(0.95), max: at(1) }, atEnd: `${ends}/400` };
   }, kind);
   const prose = await write("prose");
-  check("500 turns: an answer of 400 deltas is written at the end", prose.atEnd === "400/400" && prose.frameMs.p95 < 34, prose);
-  await shot(page, "500-turns-streaming");
+  check(name + ": an answer of 400 deltas is written at the end", prose.atEnd === "400/400" && prose.frameMs.p95 < 34, prose);
+  await shot(page, `500-turns-streaming${figures ? "-figures" : ""}`);
   const code = await write("code");
-  check("500 turns: a code block grows to 1600 lines", code.atEnd === "400/400" && code.frameMs.p95 < 100, code);
-  check("500 turns: no errors", errors.length === 0, errors);
+  check(name + ": a code block grows to 1600 lines", code.atEnd === "400/400" && code.frameMs.p95 < 100, code);
+  check(name + ": no errors", errors.length === 0, errors);
   await close();
 }
 
@@ -281,7 +437,7 @@ async function keyboard() {
   await close();
 }
 
-const parts = { looks, streaming, survival, hostile, longThread, keyboard };
+const parts = { looks, streaming, survival, hostile, figures, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

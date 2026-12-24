@@ -3,6 +3,7 @@
   --bg: #fff; --side: #f7f8fa; --line: #dfe1e5; --ink: #1f2024; --mut: #646874; --acc: #2f6ae0; --soft: #edf3ff; --code: #f2f3f5;
   --ok: #1c7a35; --bad: #c0303a; --warn: #8a5a00; --add: #e3f6e6; --del: #fde7e8; --bad-soft: #fdf1f1;
   --kw: #0033b3; --str: #067d17; --num: #1750eb; --cmt: #6b6f78; --type: #7a3e9d; --fn: #00627a;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600; --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
   --mono: "JetBrains Mono", Consolas, monospace;
 }
 [data-theme="dark"] {
@@ -10,6 +11,7 @@
   --bg: #1e1f22; --side: #2b2d30; --line: #43454a; --ink: #dfe1e5; --mut: #a3a6ae; --acc: #7aa5fb; --soft: #25324d; --code: #2b2d30;
   --ok: #7cc087; --bad: #f58a90; --warn: #e0b35c; --add: #20372a; --del: #452a2d; --bad-soft: #332426;
   --kw: #cf8e6d; --str: #6aab73; --num: #4fb8c4; --cmt: #969aa3; --type: #c993d4; --fn: #6cb4ee;
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
@@ -28,8 +30,10 @@ button:hover { border-color: var(--acc); }
 .scroller { height: 100%; overflow: auto; }
 .scroller:focus-visible { outline-offset: -2px; }
 .thread { max-width: 58rem; margin: 0 auto; padding: 1.4rem 1.5rem 0.6rem; }
-/* Padding, not margin: a turn's measured height is all of the room it takes. */
-.turn { padding-bottom: 2.4rem; overflow-wrap: anywhere; }
+.turn { overflow-wrap: anywhere; }
+/* The room after a turn: inside it, so its measured height is all it takes, and an element, not padding. With only the
+   padding of a turn in sight the browser holds on to that turn's top, and a diagram drawn in it above the reader moves the page. */
+.turn::after { content: ""; display: block; height: 2.4rem; }
 
 .prompt { background: var(--soft); border-left: 3px solid var(--acc); border-radius: 0 6px 6px 0; padding: 0.6rem 1rem 0.45rem; margin-bottom: 1.1rem; }
 .prompt-text { white-space: pre-wrap; font-weight: 500; }
@@ -75,6 +79,74 @@ dd { margin: 0; white-space: pre-wrap; max-height: 16rem; overflow: auto; }
 .number::before { content: attr(data-n); }
 .fig > .more { display: block; width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; color: var(--mut); padding: 0.2rem; }
 .fig > .more:focus-visible { outline-offset: -2px; }
+
+.fig-error { padding: 0.4rem 0.9rem; border-bottom: 1px solid var(--line); background: var(--bad-soft); }
+/* Where Mermaid lays a diagram out: in the page, or it could not measure text, but out of its sight and its layout. */
+.diagram-stage { position: fixed; left: -10000px; top: 0; width: 900px; visibility: hidden; contain: layout style; }
+/* The one class of the page with a text size that Mermaid uses too; it would measure its labels by it. */
+.diagram-stage .label { font-size: inherit; }
+/* A drawing cannot reach out of its box. One too wide shrinks a little and then scrolls. */
+.diagram { padding: 0.9rem; overflow: auto; contain: paint; }
+.picture { margin: 0 auto; width: calc(var(--w) * 1rem); min-width: calc(var(--w) * 0.8rem); max-width: 100%; }
+.enlarged { width: calc(100vw - 2rem); height: calc(100vh - 2rem); max-width: none; max-height: none; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.enlarged[open] { display: flex; flex-direction: column; }
+.enlarged::backdrop { background: #0008; }
+.enlarged .diagram { flex: 1; min-height: 0; display: grid; container-type: size; }
+/* As large as fits, up to 2.5 times; never smaller than in the thread's text size. */
+.enlarged .picture { margin: auto; max-width: none; min-width: 0; width: clamp(var(--w) * 1rem, min(100cqw, 100cqh * var(--ratio)), var(--w) * 2.5rem); }
+
+.chart .fig-head b { white-space: normal; }
+.chart .fig-head { flex-wrap: wrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 0.1rem 1.1rem; font-size: 0.86rem; color: var(--mut); }
+.md .legend { list-style: none; margin: 0; padding: 0.6rem 0.9rem 0; }
+.md .legend li { margin: 0; }
+.legend li::before { content: ""; display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.45rem; border-radius: 2px; background: var(--series); forced-color-adjust: none; }
+.legend.strokes li::before { width: 1rem; height: 2px; vertical-align: 0.25em; }
+.plot { padding: 0.6rem 0.9rem 0.8rem; font-size: 0.86rem; }
+.plot:focus-visible { outline-offset: -2px; border-radius: 0 0 8px 8px; }
+.bars { display: grid; grid-template-columns: fit-content(38%) minmax(0, 1fr); }
+.bar-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.bar-row.picked { background: var(--side); }
+.bar-label { padding: 0.3rem 0.8rem 0.3rem 0.3rem; text-align: right; line-height: 1.3; }
+/* The room beside the bars is for the values at their ends. */
+.track { align-self: stretch; padding-right: 4rem; }
+.below .track { padding-left: 4rem; }
+.track .field { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0.3rem 0; }
+.track .field::before { content: ""; position: absolute; top: 0; bottom: 0; left: var(--zero); width: 1px; background: var(--line); }
+.bar-line { position: relative; height: 1.15rem; }
+.bar { position: absolute; top: 0; bottom: 0; min-width: 2px; background: var(--series); border-radius: 0 4px 4px 0; forced-color-adjust: none; }
+.bar.minus { border-radius: 4px 0 0 4px; }
+.picked .bar { filter: brightness(1.08); }
+.bar-value { position: absolute; padding: 0 0.4rem; line-height: 1.15rem; white-space: nowrap; }
+.lines { display: grid; grid-template: 13rem 1.5rem / auto minmax(0, 1fr) auto; padding-top: 0.6rem; }
+.y-axis, .ends { position: relative; min-width: 0.6rem; color: var(--mut); font-variant-numeric: tabular-nums; }
+.y-axis > span, .ends > span { white-space: nowrap; }
+.y-axis > span { padding-right: 0.6rem; }
+.y-axis > :not(.widest) { position: absolute; right: 0; transform: translateY(-50%); }
+.widest { visibility: hidden; }
+.ends { width: 3.6rem; color: var(--ink); }
+.ends > span { position: absolute; left: 0.7rem; transform: translateY(-50%); }
+.lines .field { position: relative; }
+.lines svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lines path { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; forced-color-adjust: none; }
+.grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); opacity: 0.6; }
+.grid.zero { opacity: 1; }
+.crosshair { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--mut); }
+.dot { position: absolute; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: var(--series); box-shadow: 0 0 0 2px var(--bg); forced-color-adjust: none; }
+.x-axis { position: relative; grid-column: 2; color: var(--mut); }
+.x-axis > span { position: absolute; top: 0.3rem; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transform: translateX(-50%); }
+.x-axis > .first { transform: none; }
+.x-axis > .last { transform: translateX(-100%); }
+.tip { position: fixed; z-index: 1; left: 0; top: 0; max-width: min(20rem, 90vw); padding: 0.35rem 0.7rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); box-shadow: 0 2px 10px #0003; font-size: 0.86rem; color: var(--mut); pointer-events: none; }
+.reading { display: flex; gap: 0.5rem; align-items: baseline; }
+.reading i { flex: none; align-self: center; width: 0.8rem; height: 2px; background: var(--series); }
+.reading b { color: var(--ink); font-weight: 600; white-space: nowrap; }
+.tiles { display: flex; flex-wrap: wrap; gap: 0.8rem 2.6rem; padding: 0.8rem 0.9rem; }
+.tiles > div { display: block; }
+.tiles dd { font-size: 1.7rem; font-weight: 600; line-height: 1.25; overflow: visible; }
+.md .chart .table { margin: 0; }
+.chart .table td { text-align: right; font-variant-numeric: tabular-nums; }
+.chart .table th[scope="col"] { text-align: right; }
 
 .notice { margin: 0.9rem 0; padding: 0.4rem 0.9rem; border-left: 3px solid var(--line); color: var(--mut); white-space: pre-wrap; }
 .notice.error { border-color: var(--bad); background: var(--bad-soft); color: var(--ink); }
