@@ -11,7 +11,7 @@ shows it. How it fits together is in `docs/internals/session-view.md`, "The tab"
 - `SessionView.kt`: `SessionView(tab)`, a panel and the `SessionHost.Listener`: `attach(host, session)`, `open()`, `rest()` (the
   session is in the terminal, the page goes), `started(capabilities, flags)`, `failed(problem)`, `problem(text, cause)`, `send(text)`,
   `insert(text)` (into the message field), `askTrust(folder)`, `interrupt()`, `screenLines(max)`, `working`, `asks`,
-  `noPrompt`, `focusTarget`, `settingsKept`; `SessionViewTab`, what it asks of its tab
+  `noPrompt`, `focusTarget`, `settingsKept`, `model`; `SessionViewTab`, what it asks of its tab
   (`project`, `dir`, `startAgain`, `openInTerminal`, `trust`, `sessionChanged`). Below the page is its `sessioninput.SessionInput`.
 - `SessionPage.kt`: the page: `begin(turns)`, `post(changes)`, `restyle()`, `closeEnlarged()`, `close()`, `component`.
 - `PageProtocol.kt`: `PageRequest` and its `parse`, `applyScript`, `connectScript`, `pageLook(looks, dark, fontSize)`, `themeMessage`, `closeEnlargedMessage`, `isWebUrl(url)`,

@@ -70,6 +70,9 @@ internal class SettingChips(private val edt: (() -> Unit) -> Unit, private val f
         }
     }
 
+    /** The model claude said last, null until it did. */
+    val runningModel: String? get() = now.model
+
     // The gap above the first row puts it on the line of the buttons beside it.
     val component: JComponent = clear(WrapLayout(FlowLayout.LEFT, JBUI.scale(2), JBUI.scale(3))).apply { add(model); add(effort); add(mode) }
 

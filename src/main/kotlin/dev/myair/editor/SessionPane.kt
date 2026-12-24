@@ -71,6 +71,7 @@ class SessionPane(
     val file: ClaudeSessionVirtualFile,
     checkFirst: Boolean,
     private val onCwdChanged: (Path) -> Unit = {},
+    private val onModelChanged: () -> Unit = {},
 ) : Disposable {
     private val content = JPanel(BorderLayout())
     private var repliesSide = RepliesSide.current
@@ -344,6 +345,9 @@ class SessionPane(
         val switch = running.host?.let { "Switch to Window" to { SessionHosts.bringToFront(it) } }
         return notice(running.message, listOfNotNull(switch, "Open Anyway" to ::openAnyway))
     }
+
+    /** The session view's session runs with another model ([SessionTerminals.viewModel]). */
+    fun modelChanged() = onModelChanged()
 
     private fun openInAnotherDirectory() {
         val dir = chooseSessionDirectory(project, preferred = file.project, fallback = file.cwd) ?: return

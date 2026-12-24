@@ -405,6 +405,12 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         return runtimes.containsKey(file)
     }
 
+    /** The model the session view runs [file]'s session with; null in the terminal, which does not tell, and until claude said it. */
+    fun viewModel(file: ClaudeSessionVirtualFile): String? {
+        ThreadingAssertions.assertEventDispatchThread()
+        return if (file.look == SessionLook.VIEW) runtimes[file]?.view?.model else null
+    }
+
     /** Sessions whose process runs without a tab, with the project it last showed in. */
     fun detached(): List<Pair<Project, ClaudeSessionVirtualFile>> =
         runtimes.filter { it.value.owner == null && it.value.detachedAt != null }.map { it.value.project to it.key }
@@ -705,6 +711,9 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         override fun startAgain() = startAgain(file)
         override fun trust() = trust(file, runtime)
         override fun openInTerminal() = switch(file, SessionLook.TERMINAL)
+        override fun modelChanged() {
+            runtime.owner?.modelChanged()
+        }
         override fun sessionChanged(id: String) {
             if (runtime.sessionId == id) return
             runtime.sessionId = id

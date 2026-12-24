@@ -9,8 +9,11 @@ import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import dev.myair.claude.CacheLevel
 import dev.myair.claude.ClaudeSession
+import dev.myair.claude.ColdCause
 import dev.myair.claude.ContextLevel
+import dev.myair.claude.cacheState
 import dev.myair.claude.contextMeter
 import dev.myair.claude.formatTokens
 import dev.myair.claude.formatUsd
@@ -25,8 +28,15 @@ import java.awt.Color
 import java.awt.FlowLayout
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.event.HierarchyEvent
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import javax.swing.JPanel
+import javax.swing.Timer
 
 /** Compact context-window meter shown in [SessionHeader]: short label [text], warning [level], and HTML [tooltip]. */
 data class HeaderMeter(val text: String, val level: ContextLevel, val tooltip: String)
@@ -79,9 +89,56 @@ fun headerMeter(session: ClaudeSession): HeaderMeter? {
             ContextLevel.NORMAL -> {}
         }
     }
-    val html = lines.joinToString("<br>", "<html>", "</html>") { StringUtil.escapeXmlEntities(it) }
-    return HeaderMeter(text, meter.level, html)
+    return HeaderMeter(text, meter.level, html(lines))
 }
+
+/** The badge of the prompt cache; [changesIn]: when it says something else by itself, null when it does not. */
+data class HeaderCache(val badge: HeaderMeter, val changesIn: Duration?)
+
+/** What the header says of the prompt cache of [session] at [now], null when nothing is known; the rest as [cacheState] takes it. */
+fun headerCache(session: ClaudeSession, working: Boolean, chosenModel: String?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): HeaderCache? {
+    val state = cacheState(session, working, chosenModel, now) ?: return null
+    val left = state.left
+    val minutes = left?.let { if (it < Duration.ofMinutes(1)) "<1m" else "${it.toMinutes()}m" }
+    val text = when (state.level) {
+        CacheLevel.HOT -> if (minutes == null) "Cache hot" else "Cache $minutes"
+        CacheLevel.EXPIRING -> "⚠ Cache $minutes"
+        CacheLevel.COLD -> "Cache cold"
+    }
+    val today = now.atZone(zone).toLocalDate()
+    fun clock(at: Instant) = at.atZone(zone).let { (if (it.toLocalDate() == today) CLOCK else DAY_AND_CLOCK).format(it) }
+    val whole = "the whole context (${formatTokens(session.usage!!.contextTokens)} tokens)"
+    val usageLimit = "which counts more towards the usage limit"
+    val lifetime = if (state.cache.lifetimeMinutes == 60L) "1 hour" else "${state.cache.lifetimeMinutes} minutes"
+    val lines = buildList {
+        add(
+            when (state.cause) {
+                null -> if (left == null) "Prompt cache: hot, renewed by every request while Claude works" else "Prompt cache: hot, $minutes left"
+                ColdCause.EXPIRED -> "Prompt cache: cold, expired ${clock(state.cache.expires)}"
+                ColdCause.COMPACTED -> "Prompt cache: cold, the conversation was compacted"
+                ColdCause.MODEL_CHANGED -> "Prompt cache: cold, the model was changed and each has a cache of its own"
+            },
+        )
+        add("Last request: ${clock(state.cache.renewed)}")
+        if (left != null) add("Expires: ${clock(state.cache.expires)}")
+        add("Lifetime: $lifetime from the start of the last request")
+        add(
+            when (state.cause) {
+                null -> "Once it is cold, the next message reads $whole anew, $usageLimit."
+                ColdCause.COMPACTED -> "The next message reads the compacted conversation anew, $usageLimit."
+                else -> "The next message reads $whole anew, $usageLimit."
+            },
+        )
+    }
+    val level = if (state.level == CacheLevel.EXPIRING) ContextLevel.HIGH else ContextLevel.NORMAL
+    // Past the full minute, or the badge would say the same once more.
+    return HeaderCache(HeaderMeter(text, level, html(lines)), left?.let { Duration.ofMillis(it.toMillis() % 60_000 + 1) })
+}
+
+private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
+private val DAY_AND_CLOCK = DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.ENGLISH)
+
+private fun html(lines: List<String>) = lines.joinToString("<br>", "<html>", "</html>") { StringUtil.escapeXmlEntities(it) }
 
 /** [about] is the brief's goal, else its task in progress (a Desktop plan has no goal). */
 fun headerText(session: ClaudeSession, branch: String?) = HeaderText(
@@ -94,7 +151,7 @@ private val METER_HIGH_BG = JBColor(0xFEF3C7, 0x3D2E14)
 private val METER_CRITICAL_FG = JBColor(0xB91C1C, 0xF87171)
 private val METER_CRITICAL_BG = JBColor(0xFEE2E2, 0x3F1B1B)
 
-/** Compact context meter label/pill rendered on the right of [SessionHeader] ahead of its action buttons. */
+/** A label or pill for a [HeaderMeter] at the right of [SessionHeader], ahead of its action buttons. */
 private class MeterBadge : JBLabel() {
     private var bgFill: Color? = null
 
@@ -154,6 +211,11 @@ class SessionHeader(actions: List<AnAction>, private val repaintLater: () -> Uni
     private val first = SimpleColoredComponent()
     private val second = SimpleColoredComponent()
     private val meterBadge = MeterBadge()
+    private val cacheBadge = MeterBadge()
+    private var cacheAt: (Instant) -> HeaderCache? = { null }
+
+    /** Moves the minutes of [cacheBadge] on, only while the header is on the screen. */
+    private val cacheTimer = Timer(0) { updateCache() }.apply { isRepeats = false }
     private val actionButtons = actions.map { ActionButton(it, it.templatePresentation.clone(), PLACE, ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE) }
 
     init {
@@ -167,17 +229,52 @@ class SessionHeader(actions: List<AnAction>, private val repaintLater: () -> Uni
             add(first, BorderLayout.NORTH)
             add(second, BorderLayout.CENTER)
         }, BorderLayout.CENTER)
-        val buttons = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
+        val buttons = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(GAP), 0)).apply {
             isOpaque = false
+            add(cacheBadge)
             add(meterBadge)
             actionButtons.forEach { add(it) }
         }
         // Kept at the top, beside the title, when the goal adds a second line.
         add(JPanel(BorderLayout()).apply { isOpaque = false; add(buttons, BorderLayout.NORTH) }, BorderLayout.EAST)
+        addHierarchyListener { e ->
+            if (e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L) updateCache()
+        }
     }
 
     private companion object {
         const val PLACE = "MyAirSessionHeader"
+        const val TITLE_ROOM = 120
+        const val GAP = 4
+    }
+
+    /** Shows the badge [at] gives for the present moment, and again when it says something else. */
+    fun showCache(at: (Instant) -> HeaderCache?) {
+        cacheAt = at
+        updateCache()
+    }
+
+    override fun doLayout() {
+        fitCache()
+        super.doLayout()
+    }
+
+    /** In a narrow tab the title goes before the cache. */
+    private fun fitCache() {
+        val shown = listOf(cacheBadge) + listOf(meterBadge).filter { it.isVisible } + actionButtons
+        val taken = shown.sumOf { it.preferredSize.width + JBUI.scale(GAP) } + insets.left + insets.right
+        cacheBadge.isVisible = cacheBadge.text.isNotEmpty() && width >= taken + JBUI.scale(TITLE_ROOM)
+    }
+
+    private fun updateCache() {
+        cacheTimer.stop()
+        val cache = cacheAt(Instant.now())
+        cacheBadge.show(cache?.badge)
+        fitCache()
+        val delay = cache?.changesIn ?: return
+        if (!isShowing) return
+        cacheTimer.initialDelay = delay.toMillis().toInt()
+        cacheTimer.start()
     }
 
     fun show(text: HeaderText) {

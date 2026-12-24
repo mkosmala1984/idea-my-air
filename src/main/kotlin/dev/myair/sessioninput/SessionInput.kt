@@ -48,11 +48,11 @@ private const val TERMINAL_COMMANDS = "dev.myair.sessioninput.terminalCommands"
  * before the host starts, [started] when it has, and passes on what the host's listener is told. It outlives the host, so
  * what is being written stays when the session goes to the terminal and comes back in another one; [drafts] keeps it past the
  * tab and the IDE, under the id of [session], which [info] and [attach] move on, and [settings] the model, effort and mode chosen. [escaped] takes Escape first and says
- * whether it did. [attach], [insert] and [focusRequest] are for the EDT, the rest for any thread.
+ * whether it did, [modelChanged] is told when [model] is another. [attach], [insert] and [focusRequest] are for the EDT, the rest for any thread.
  */
 class SessionInput(
     private val dir: Path, @Volatile private var session: String, private val drafts: SessionDrafts,
-    private val settings: SessionSettingsStore, parent: Disposable, escaped: () -> Boolean = { false },
+    private val settings: SessionSettingsStore, parent: Disposable, escaped: () -> Boolean = { false }, private val modelChanged: () -> Unit = {},
 ) : JPanel(ColumnLayout()), SessionHost.Listener {
     private var host: SessionHost? = null
     private var running = false
@@ -72,7 +72,18 @@ class SessionInput(
     private val saving = Timer(SAVE_DELAY_MS) { save() }.apply { isRepeats = false }
     private val refreshing = AtomicBoolean()
 
-    private val chips = SettingChips(::edt, { composer.tell(it) }, ::keepSettings)
+    private val chips: SettingChips = SettingChips(::edt, { composer.tell(it) }) { flags ->
+        keepSettings(flags)
+        if (model != toldModel) {
+            toldModel = model
+            modelChanged()
+        }
+    }
+    private var toldModel: String? = null
+
+    /** The model the session runs with, null until claude said it. */
+    val model: String? get() = chips.runningModel
+
     private val composer: SessionComposer = SessionComposer(dir, PromptHistory(::prompts), chips.component, ::send, ::interrupt, escaped, ::edited, parent)
     private val requestPlace = clear(BorderLayout())
 

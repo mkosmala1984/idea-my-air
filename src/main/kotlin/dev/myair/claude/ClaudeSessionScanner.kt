@@ -204,7 +204,7 @@ class ClaudeSessionScanner(
                 shownFrames = shownFrames + answers.mapNotNull { (call, item, line) ->
                     if (call == null || !CANVAS_SHOW_TOOL.matches(call.tool) || item["is_error"]?.asBoolean == true) null else shownFrame(resultText(item, line))
                 },
-                usage = usage.next(line),
+                usage = usage.next(line, messages.last),
             )
         }
 
@@ -319,9 +319,13 @@ class ClaudeSessionScanner(
         val output: Long,
     )
 
+    /** A request to the model, as `claude` notes it when it sends one; the reply names its [id]. */
+    data class Request(val id: String, val time: Instant)
+
     /**
      * Incremental main-conversation usage state: cumulative token totals, latest context-window size, compaction count,
-     * and a bounded window of recent `message.id` snapshots for last-write-wins deduplication across streaming chunks.
+     * a bounded window of recent `message.id` snapshots for last-write-wins deduplication across streaming chunks, the
+     * prompt [cache], the last [request] and the model set since the last reply.
      */
     data class UsageState(
         val inputTokens: Long = 0L,
@@ -335,8 +339,14 @@ class ClaudeSessionScanner(
         val lastCompactionPreTokens: Long? = null,
         val compactedSinceLastReply: Boolean = false,
         val recent: List<MessageUsage> = emptyList(),
+        val cache: PromptCache? = null,
+        val request: Request? = null,
+        val modelSet: String? = null,
     ) {
-        internal fun next(line: Line): UsageState {
+        /** [lastMessage]: the time of the message before [line]. */
+        internal fun next(line: Line, lastMessage: Instant?): UsageState {
+            if (line.text.startsWith(API_REQUEST)) return copy(request = request(line.text))
+            if (MODEL_SET in line) modelSet(line)?.let { return copy(modelSet = it) }
             if (ASSISTANT !in line && COMPACT_BOUNDARY !in line) return this
             return when (val event = parseUsageEvent(line.text)) {
                 null -> this
@@ -345,11 +355,11 @@ class ClaudeSessionScanner(
                     lastCompactionPreTokens = event.preTokens ?: lastCompactionPreTokens,
                     compactedSinceLastReply = true,
                 )
-                is UsageEvent.Reply -> applyReply(event)
+                is UsageEvent.Reply -> applyReply(event, lastMessage)
             }
         }
 
-        private fun applyReply(reply: UsageEvent.Reply): UsageState {
+        private fun applyReply(reply: UsageEvent.Reply, lastMessage: Instant?): UsageState {
             val id = reply.messageId
             val existing = if (id != null) recent.firstOrNull { it.id == id } else null
             val nextInput = inputTokens - (existing?.input ?: 0L) + reply.input
@@ -377,7 +387,22 @@ class ClaudeSessionScanner(
                 lastCompactionPreTokens = lastCompactionPreTokens,
                 compactedSinceLastReply = nextCompacted,
                 recent = nextRecent,
+                cache = nextCache(reply, known = existing != null, lastMessage),
+                request = request,
             )
+        }
+
+        /** The lifetime runs from the start of a request, not from the end of its reply. [known]: an earlier line told of this reply. */
+        private fun nextCache(reply: UsageEvent.Reply, known: Boolean, lastMessage: Instant?): PromptCache? {
+            val lifetime = when {
+                reply.cache5m > 0L -> 5L
+                reply.cache1h > 0L -> 60L
+                reply.cacheRead > 0L -> cache?.lifetimeMinutes
+                else -> null
+            } ?: return cache
+            // A `claude` before 2.1.304 noted no requests: what it answers was there when the request started, so its time is no later.
+            val started = request?.takeIf { it.id == reply.requestId }?.time ?: cache?.renewed?.takeIf { known } ?: lastMessage ?: reply.time
+            return PromptCache(minOf(started, reply.time), lifetime)
         }
 
         fun toSessionUsage(): SessionUsage? = if (apiCalls == 0 && compactions == 0) null else SessionUsage(
@@ -391,6 +416,8 @@ class ClaudeSessionScanner(
             compactions = compactions,
             lastCompactionPreTokens = lastCompactionPreTokens,
             compactedSinceLastReply = compactedSinceLastReply,
+            cache = cache,
+            modelSet = modelSet,
         )
 
         companion object {
@@ -433,6 +460,11 @@ class ClaudeSessionScanner(
         private const val ASSISTANT = "\"type\":\"assistant\""
         private const val COMPACT_BOUNDARY = "\"subtype\":\"compact_boundary\""
         private const val SYNTHETIC = "<synthetic>"
+        private const val API_REQUEST = "{\"type\":\"api-request\","
+
+        /** The output of `/model`, a `user` line or a `local_command` one. */
+        private const val MODEL_SET_OUTPUT = "<local-command-stdout>Set model to "
+        private const val MODEL_SET = "\"content\":\"$MODEL_SET_OUTPUT"
 
         /** Substrings of every line [messageTime] may accept; they only spare parsing the lines that cannot be messages. */
         private val MESSAGE_HINTS = listOf("\"type\":\"user\"", ASSISTANT, "\"subtype\":\"local_command\"")
@@ -629,7 +661,37 @@ class ClaudeSessionScanner(
                 val cache1h: Long,
                 val cacheRead: Long,
                 val output: Long,
+                val time: Instant,
+                val requestId: String?,
             ) : UsageEvent
+        }
+
+        /** Reads no further than the time: what was asked follows, and is long. */
+        private fun request(line: String): Request = JsonReader(StringReader(line)).use { reader ->
+            var id: String? = null
+            var time: String? = null
+            reader.beginObject()
+            while (reader.hasNext() && (id == null || time == null)) when (reader.nextName()) {
+                "id" -> id = reader.nextString()
+                "timestamp" -> time = reader.nextString()
+                else -> reader.skipValue()
+            }
+            Request(
+                checkNotNull(id) { "request without id: ${line.take(200)}" },
+                Instant.parse(checkNotNull(time) { "request without timestamp: ${line.take(200)}" }),
+            )
+        }
+
+        /** What a `/model` of the main conversation says it set; null when [line] only quotes one. */
+        private fun modelSet(line: Line): String? {
+            if (!line.main) return null
+            val content = when (line.json["type"]?.asString) {
+                "user" -> line.json.getAsJsonObject("message")["content"]
+                "system" -> line.json["content"]
+                else -> null
+            }
+            return content?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.startsWith(MODEL_SET_OUTPUT) }
+                ?.removePrefix(MODEL_SET_OUTPUT)?.substringBefore("</local-command-stdout>")
         }
 
         /**
@@ -644,6 +706,8 @@ class ClaudeSessionScanner(
             var preTokens: Long? = null
             var model: String? = null
             var messageId: String? = null
+            var timestamp: String? = null
+            var requestId: String? = null
             var hasUsage = false
             var input = 0L
             var cacheCreateTotal: Long? = null
@@ -658,6 +722,8 @@ class ClaudeSessionScanner(
                     "type" -> type = reader.nextString()
                     "subtype" -> subtype = if (reader.peek() == JsonToken.STRING) reader.nextString() else null.also { reader.skipValue() }
                     "isMeta", "isSidechain" -> aside = reader.nextBoolean() || aside
+                    "timestamp" -> timestamp = reader.nextString()
+                    "requestRef" -> requestId = if (reader.peek() == JsonToken.STRING) reader.nextString() else null.also { reader.skipValue() }
                     "isApiErrorMessage" -> apiError = reader.nextBoolean() || apiError
                     "compactMetadata", "compact_metadata" -> if (reader.peek() != JsonToken.BEGIN_OBJECT) reader.skipValue() else {
                         reader.beginObject()
@@ -706,7 +772,8 @@ class ClaudeSessionScanner(
                 val totalCreate = cacheCreateTotal ?: ((cache5mExplicit ?: 0L) + (cache1hExplicit ?: 0L))
                 val cache1h = cache1hExplicit ?: 0L
                 val cache5m = cache5mExplicit ?: (totalCreate - cache1h).coerceAtLeast(0L)
-                return UsageEvent.Reply(messageId, input, cache5m, cache1h, cacheRead, output)
+                val time = Instant.parse(checkNotNull(timestamp) { "reply without timestamp: ${line.take(200)}" })
+                return UsageEvent.Reply(messageId, input, cache5m, cache1h, cacheRead, output, time, requestId)
             }
             return null
         }

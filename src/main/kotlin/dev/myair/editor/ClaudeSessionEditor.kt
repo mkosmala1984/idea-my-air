@@ -27,6 +27,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import dev.myair.actions.distillAndContinue
 import dev.myair.actions.showContinueMenu
 import dev.myair.claude.ClaudeSession
+import dev.myair.claude.SessionStatus
 import dev.myair.planview.tabFileOf
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.tabs.SessionHosts
@@ -57,6 +58,7 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
         // A tab closed and opened again finds its own process running, which is no reason to ask.
         checkFirst = file.restored && !SessionTerminals.getInstance().runs(file),
         onCwdChanged = { FileEditorManagerEx.getInstanceEx(project).updateFilePresentation(file) },
+        onModelChanged = { updateHeader() },
     ).also { Disposer.register(this, it) }
     private val header = SessionHeader(
         listOf(
@@ -86,6 +88,9 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
         val service = ClaudeSessionsService.getInstance()
         val session = service.listed.firstOrNull { it.id == file.sessionId }
         header.show(if (session == null) HeaderText(file.title, file.project, null, null, null, file.profile.name.takeIf { it != DEFAULT_PROFILE }) else headerText(session, service.branchOf(session)))
+        val working = service.live[file.sessionId]?.status == SessionStatus.WORKING
+        val model = SessionTerminals.getInstance().viewModel(file)
+        header.showCache { now -> session?.let { headerCache(it, working, model, now) } }
     }
 
     override fun getComponent(): JComponent = root
