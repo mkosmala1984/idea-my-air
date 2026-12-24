@@ -47,6 +47,9 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
         get() = synchronized(lock) { field }
         private set
 
+    /** Runs [action] with the turns as they are; no change reaches the listener meanwhile, so a page starts with them and misses none. */
+    fun withTurns(action: (List<Turn>) -> Unit) = synchronized(lock) { action(thread.turns) }
+
     /** Shows the transcript of a session no process runs. Reads the whole file, so never on the EDT. */
     fun load(transcript: Path) = synchronized(lock) { listener.changed(listOf(thread.load(transcript))) }
 

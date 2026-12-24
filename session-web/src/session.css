@@ -27,7 +27,8 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.6 Inter
 button { font: inherit; font-size: 0.86rem; color: var(--ink); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 0.6rem; cursor: pointer; white-space: nowrap; }
 button:hover { border-color: var(--acc); }
 
-.scroller { height: 100%; overflow: auto; }
+/* Positioned, or the hidden texts for screen readers scroll the document as well. */
+.scroller { position: relative; height: 100%; overflow: auto; }
 .scroller:focus-visible { outline-offset: -2px; }
 .thread { max-width: 58rem; margin: 0 auto; padding: 1.4rem 1.5rem 0.6rem; }
 .turn { overflow-wrap: anywhere; }

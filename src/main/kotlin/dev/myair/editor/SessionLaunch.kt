@@ -1,0 +1,69 @@
+package dev.myair.editor
+
+import dev.myair.claude.LiveSession
+import dev.myair.claude.SessionStatus
+import dev.myair.sessionview.SessionStart
+import java.nio.file.Path
+
+/** What a session's tab shows it as: claude's own terminal UI, or its thread drawn by My Air ([dev.myair.sessionpage.SessionView]). */
+enum class SessionLook(val title: String) {
+    TERMINAL("Terminal"), VIEW("Session View");
+
+    val other: SessionLook get() = if (this == TERMINAL) VIEW else TERMINAL
+
+    override fun toString() = title
+}
+
+/** A start of `claude` on a session: [flags] of its configuration, and [prompt], its first message, if any. */
+data class SessionLaunch(val start: SessionStart, val flags: List<String>, val prompt: String?) {
+    /** As claude's command line, where the message follows `--`. */
+    val args: List<String> get() = when (start) {
+        is SessionStart.New -> listOf("--session-id", start.sessionId)
+        is SessionStart.Resume -> listOf("--resume", start.sessionId)
+    } + flags + (if (prompt == null) emptyList() else listOf("--", prompt))
+}
+
+/** Reads [ClaudeSessionVirtualFile.claudeArgs]: `--session-id` or `--resume` with the id, flags, and maybe `--` with one message. */
+fun sessionLaunch(claudeArgs: List<String>): SessionLaunch {
+    require(claudeArgs.size >= 2) { "no session in $claudeArgs" }
+    val start = when (claudeArgs[0]) {
+        "--session-id" -> SessionStart.New(claudeArgs[1])
+        "--resume" -> SessionStart.Resume(claudeArgs[1])
+        else -> throw IllegalArgumentException("neither a new session nor a resumed one: $claudeArgs")
+    }
+    val rest = claudeArgs.drop(2)
+    val end = rest.indexOf("--")
+    if (end < 0) return SessionLaunch(start, rest, null)
+    require(rest.size == end + 2) { "not one message after --: $claudeArgs" }
+    return SessionLaunch(start, rest.take(end), rest.last())
+}
+
+/**
+ * How the tab first started by [first] starts again, its process gone, now that it shows [sessionId]: the conversation goes
+ * on with the same flags. Its first message was read by claude, unless the session never got as far as a transcript.
+ */
+fun relaunch(first: SessionLaunch, sessionId: String, hasTranscript: Boolean): SessionLaunch = when {
+    hasTranscript -> first.copy(start = SessionStart.Resume(sessionId), prompt = null)
+    sessionId == first.start.sessionId -> first
+    // Cleared, and nothing said since.
+    else -> first.copy(start = SessionStart.New(sessionId), prompt = null)
+}
+
+/** The transcript a session goes on in: `--resume` from another folder copies it there, and the copy written last counts. */
+fun transcriptOf(sessionId: String, claudeHome: Path): Path? = transcripts(sessionId, claudeHome).maxByOrNull { it.toFile().lastModified() }
+
+/**
+ * The status that counts for a session My Air hosts itself: the [registry]'s comes a moment late, so what the host knows,
+ * that claude is [working] or [asks] the user, wins over it.
+ */
+fun hostedStatus(registry: SessionStatus?, working: Boolean, asks: Boolean): SessionStatus? = when {
+    asks -> SessionStatus.NEEDS_INPUT
+    working -> SessionStatus.WORKING
+    else -> registry
+}
+
+/**
+ * The process that already runs the session about to start, so that no second one writes to its transcript: null when none
+ * does, when it is a background job's, which a tab attaches to, or when the user chose to start beside it ([allowed]).
+ */
+fun startBlocker(live: LiveSession?, allowed: Boolean): LiveSession? = live?.takeIf { it.job == null && !allowed }

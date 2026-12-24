@@ -316,7 +316,7 @@ class RemoteService : Disposable, RemoteBackend {
                 available = false,
                 lines = emptyList(),
                 status = status,
-                reason = "Terminal view is still starting…",
+                reason = "The session is still starting…",
             )
         ScreenSnapshotResponse(available = true, lines = lines, status = status)
     }
@@ -368,7 +368,7 @@ class RemoteService : Disposable, RemoteBackend {
             pane.send(text)
         }
         if (!sent) {
-            throw RemoteApiException(504, "session_not_ready", "Terminal view is not ready to accept input yet.")
+            throw RemoteApiException(504, "session_not_ready", "The session does not take input: its Claude is still starting or has ended.")
         }
         broadcastStateChanged()
         return RemoteActionResponse(ok = true, sessionId = sessionId, message = "Reply sent")
@@ -378,6 +378,7 @@ class RemoteService : Disposable, RemoteBackend {
         val pane = findOpenPane(sessionId)
             ?: throw RemoteApiException(409, "session_not_open", "Session is not open in this IDE. Tap IDE first.")
         if (!pane.sendKeys(sequence)) {
+            if (pane.showsThread) throw RemoteApiException(409, "session_view", "This session shows in the session view, which takes messages, and Esc or Ctrl+C while Claude works. Open it in the terminal to press other keys.")
             throw RemoteApiException(504, "session_not_ready", "Terminal view is not ready.")
         }
         RemoteActionResponse(ok = true, sessionId = sessionId, message = "Key sent")
@@ -657,7 +658,9 @@ class RemoteService : Disposable, RemoteBackend {
     private fun findOpenPane(sessionId: String): SessionPane? {
         val tab = SessionHosts.findTab(sessionId) ?: return null
         val editors = FileEditorManager.getInstance(tab.project).getEditors(tab.file)
-        return editors.filterIsInstance<SessionPaneHost>().firstNotNullOfOrNull { it.pane }
+        val panes = editors.filterIsInstance<SessionPaneHost>().mapNotNull { it.pane }
+        // Of a split tab only one pane shows the session.
+        return panes.firstOrNull { it.isReady } ?: panes.firstOrNull()
     }
 
     private fun <T> runOnEdt(block: () -> T): T {

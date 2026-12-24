@@ -1,0 +1,92 @@
+package dev.myair.sessionpage
+
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.net.URI
+import java.net.URISyntaxException
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
+import kotlin.io.path.isRegularFile
+
+// The plugin's side of `session-web/src/protocol.json` (SessionPageProtocolTest); `sessionview/Turn.kt` writes the thread's messages.
+
+/** A message the session page posts through `window.mySessionPost`. */
+sealed interface PageRequest {
+    /** The page is up and shows what it is given from now on. */
+    data object Ready : PageRequest
+    data class OpenUrl(val url: String) : PageRequest
+
+    /** [path] as a tool or an answer names it: absolute, or relative to the session's directory. [line] counts from 1. */
+    data class OpenFile(val path: String, val line: Int?) : PageRequest
+
+    /** The edit made by tool [item] of [turn]. */
+    data class OpenDiff(val turn: String, val item: String) : PageRequest
+    data class Copy(val text: String) : PageRequest
+    data class ScriptError(val message: String) : PageRequest
+
+    companion object {
+        /** Parses a posted message; an unknown type, and a field missing, of another type or not in the contract, throws. */
+        fun parse(json: String): PageRequest {
+            val o = JsonParser.parseString(json).asJsonObject
+            fun string(name: String): String = o[name]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+                ?: throw IllegalArgumentException("session page message without $name: $json")
+            fun fields(vararg names: String) = require(o.keySet() == names.toSet() + "type") { "session page message with other fields than ${names.toList()}: $json" }
+            return when (val type = string("type")) {
+                "ready" -> Ready.also { fields() }
+                "openUrl" -> fields("url").let { OpenUrl(string("url")) }
+                "openFile" -> {
+                    fields("path", "line")
+                    val line = o["line"].takeUnless { it.isJsonNull }
+                    require(line == null || line.isJsonPrimitive && line.asJsonPrimitive.isNumber) { "session page message with a bad line: $json" }
+                    OpenFile(string("path"), line?.asInt)
+                }
+                "openDiff" -> fields("turn", "item").let { OpenDiff(string("turn"), string("item")) }
+                "copy" -> fields("text").let { Copy(string("text")) }
+                "scriptError" -> fields("message").let { ScriptError(string("message")) }
+                else -> throw IllegalArgumentException("unknown session page message type $type: $json")
+            }
+        }
+    }
+}
+
+/** The script that gives the page [messages] in order; each goes in as a string literal. */
+fun applyScript(messages: List<JsonObject>): String {
+    val gson = Gson()
+    // Gson escapes the line separators and `<` that would end a literal or a script.
+    return messages.joinToString("\n") { "window.mySession.apply(${gson.toJson(it.toString())});" }
+}
+
+fun themeMessage(dark: Boolean, fontSize: Int) = JsonObject().apply {
+    addProperty("type", "theme")
+    addProperty("dark", dark)
+    addProperty("fontSize", fontSize)
+}
+
+/** The script run once the page has loaded; [postBody] is the JBCefJSQuery's injection for the argument `json`. */
+fun connectScript(postBody: String): String = "window.mySessionPost = function(json) { $postBody };"
+
+/** Whether [url], which Claude may have written, goes to the browser: http and https with a host only. */
+fun isWebUrl(url: String): Boolean {
+    val uri = try {
+        URI(url)
+    } catch (_: URISyntaxException) {
+        return false
+    }
+    return uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrEmpty()
+}
+
+/**
+ * The file [path] names, seen from the session's directory [dir]; null when there is none. A path on another machine than
+ * [dir]'s is not even looked at: asking for it would sign the user in to a server Claude's answer names.
+ */
+fun sessionFile(path: String, dir: Path): Path? {
+    val target = try {
+        dir.resolve(path).normalize()
+    } catch (_: InvalidPathException) {
+        return null
+    }
+    val remote = target.root?.toString()?.startsWith("\\\\") == true
+    if (remote && target.root != dir.root) return null
+    return target.takeIf { it.isRegularFile() }
+}

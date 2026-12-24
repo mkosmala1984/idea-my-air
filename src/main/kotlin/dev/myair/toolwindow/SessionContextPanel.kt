@@ -783,7 +783,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
         val tab = checkNotNull(active.tab) { "skills shown without a session tab" }
         val host = FileEditorManager.getInstance(project).openFile(tabFileOf(tab), true).filterIsInstance<SessionPaneHost>().single()
         val pane = checkNotNull(host.pane) { "the tab of session ${tab.sessionId} shows no terminal" }
-        if (!pane.type(command)) Messages.showInfoMessage(project, "The session's tab does not run claude.", "Paste Skill Command")
+        if (!pane.type(command)) Messages.showInfoMessage(project, pane.typeRefusal, "Paste Skill Command")
     }
 
     /** A row of a changed file: its kind, name, folder and line counts; a click on the name runs [open]. */

@@ -35,6 +35,7 @@ Settings › Tools › My Air, which also hosts the Claude Profiles group (its e
   - [schedule](./schedule/README.md): scheduled tasks (store, slots, run records, `ScheduledRuns`, the registry tab).
   - [search](./search/README.md): the conversation index `SessionIndex` (`~/.my-air/search.db`).
   - [service](./service/README.md): `ClaudeSessionsService`, `ActiveSession`, tab re-targeting, the taskbar board.
+  - [sessionpage](./sessionpage/README.md): the thread of a hosted session in a tab: its JCEF page and the bar above it.
   - [sessionview](./sessionview/README.md): a session run over stream-json: its process and its thread of turns.
   - [store](./store/README.md): files under `~/.my-air` and `writeAtomically`.
   - [tabs](./tabs/README.md): finding tabs and windows, cross-IDE sync (`SessionHosts`, `TabsSync`).

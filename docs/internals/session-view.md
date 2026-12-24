@@ -1,6 +1,6 @@
 # Session view: the stream-json process and its thread
 
-`sessionview/` hosts a `claude -p` that speaks stream-json and turns what it says into the thread the session view draws. The design and the contract with the page are in `docs/superpowers/specs/2026-12-24-session-view-design.md`; no tab uses the package yet. The bottom of the view, the message field and the requests, is `sessioninput/`, described at the end. Everything below was observed with claude 2.1.358 on Windows. The format is that of claude's Agent SDK, undocumented, and may change with a release.
+`sessionview/` hosts a `claude -p` that speaks stream-json and turns what it says into the thread the session view draws. The design and the contract with the page are in `docs/superpowers/specs/2026-12-24-session-view-design.md`; the tab that shows it is described under [The tab](#the-tab). The bottom of the view, the message field and the requests, is `sessioninput/`. Everything below was observed with claude 2.1.358 on Windows. The format is that of claude's Agent SDK, undocumented, and may change with a release.
 
 ## The process
 
@@ -100,6 +100,30 @@ A rewind followed by nothing, whose claude was then killed, leaves no trace in t
 - Text of claude's never reaches a Swing label or tooltip as HTML (`plainText()`, `wrapped()`).
 
 To try it: `runIde`, then Tools › Try Session Input, which only the sandbox has.
+
+## The tab
+
+A session tab has a look, `SessionLook`: `TERMINAL` (the default) or `VIEW`. Settings › Tools › My Air › "Open sessions in" chooses it for new, resumed and scheduled sessions; the tab's URL keeps it (`&look=view`), so a restored tab opens as it was. Plan, review, canvas and bot tabs start in the terminal; a session that becomes a manager while in the view keeps it until its process ends or the user takes it to the terminal.
+
+`SessionTerminals` runs both kinds of process under the same rules (detaching, retiring, close and exit confirmations, statuses, re-targeting by pid). What differs for a hosted one:
+
+- **The view belongs to the process, not to the tab.** `SessionView` (package `sessionpage`) is the `SessionHost.Listener`; a pane borrows it. It outlives a tab's move, a restart and a spell in the terminal, where its page is given up (`rest`) and made anew.
+- **Status:** the registry's, but `working` while the host works and `needs input` while a request is open, as the registry lags.
+- **Exit code** says nothing, so any end claude was not told to make shows a bar with Start Again and Open in Terminal. So do a missing `claude`, a failed start and no answer to `initialize` within 60 s; the thread read from the transcript stays below.
+- **The trust question:** `claude -p` does not ask whether to trust a folder, as the terminal does on the first start there.
+- **Input:** `send` gives the text to the host as it is, never through a message file. Esc and Ctrl+C interrupt; other keys and text put into the prompt unsent are refused with a reason (`SessionPane.typeRefusal`).
+
+### Never two processes of one session
+
+- Every start, of either kind, first waits for the end of the process this IDE told to end (`SessionTerminals.ending`, up to 20 s, then an error in the tab), then reads the live registry; a session another process runs shows "Running elsewhere" with Open Anyway, which counts for one start.
+- **Switching** (`SessionTerminals.switch`: header button, tab menu, Tools) reads the registry anew, asks when the session works, ends the process and starts the other kind with `--resume` and the tab's own flags. The first message is not sent again. A session without a transcript yet starts with `--session-id`. A background job stays in the terminal.
+- **Exit:** a hosted claude would finish its turn after the IDE is gone, so `dispose` waits up to 3 s for the interrupted ones.
+
+### The page
+
+`SessionPage` holds `session/index.html` in JCEF. After the page's `ready` it gets the whole thread, taken under the host's lock (`SessionHost.withTurns`), so no change is lost or doubled; later changes are gathered for 30 ms (`PageQueue`). The page reaches nothing by itself: navigation and popups are refused, links go through the plugin, `openUrl` takes http(s) only and `openFile` only an existing file of this machine. `openDiff` takes the edit back in the current file, or shows the edited parts alone when the file has changed there since.
+
+`ui.sh say session=<id> text='...'` sends a message to a session shown this way too.
 
 ## Checking against the real claude
 

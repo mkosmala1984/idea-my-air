@@ -265,8 +265,14 @@ public class SandboxUi {
     /** The component a real click there reaches: the nearest one up that listens to the mouse. */
     private static Target listening(Target t) {
         Component c = t.component;
-        while (c.getMouseListeners().length == 0 && c.getParent() != null && !(c.getParent() instanceof Window)) c = c.getParent();
+        while (c.getMouseListeners().length == 0 && !handlesMouseItself(c) && c.getParent() != null && !(c.getParent() instanceof Window)) c = c.getParent();
         return new Target(c, SwingUtilities.convertPoint(t.component, t.at, c), t.text);
+    }
+
+    /** The platform's link takes the mouse without a listener. */
+    private static boolean handlesMouseItself(Component c) {
+        for (Class<?> type = c.getClass(); type != null; type = type.getSuperclass()) if (type.getName().equals("com.intellij.ui.HyperlinkLabel")) return true;
+        return false;
     }
 
     private static MouseEvent event(Target t, Point screen, int type, int modifiers, int count, int button, boolean popup) {

@@ -2,6 +2,7 @@ package dev.myair.editor
 
 import com.intellij.execution.configurations.PathEnvironmentVariableUtil
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
@@ -13,6 +14,7 @@ import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.terminal.frontend.session.TransferableTerminalSession
 import com.intellij.terminal.frontend.session.TransferableTerminalSessionFactory
 import com.intellij.terminal.frontend.view.TerminalViewSessionState
+import com.intellij.ui.jcef.JBCefApp
 import com.intellij.util.concurrency.ThreadingAssertions
 import dev.myair.MyAirSettings
 import dev.myair.claude.ClaudeSession
@@ -29,6 +31,11 @@ import dev.myair.bots.BotService
 import dev.myair.botview.BotTabs
 import dev.myair.reviewview.ReviewTabs
 import dev.myair.canvasview.CanvasTabs
+import dev.myair.sessionpage.SessionView
+import dev.myair.sessionpage.SessionViewTab
+import dev.myair.sessionview.SessionHost
+import dev.myair.sessionview.streamArgs
+import dev.myair.sessionview.streamEnv
 import dev.myair.store.Homes
 import dev.myair.store.ProfileStore
 import dev.myair.store.addedProfileEnv
@@ -40,22 +47,37 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.future.asDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.plugins.terminal.ShellStartupOptions
 import org.jetbrains.plugins.terminal.TerminalEmulatorType
 import org.jetbrains.plugins.terminal.startup.TerminalProcessType
 import java.io.File
 import java.nio.file.Path
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.io.path.deleteIfExists
 import kotlin.jvm.optionals.getOrNull
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toKotlinDuration
 
+/** How long a process may take to go after it was told to end, before its session starts again. */
+private const val END_LIMIT_SECONDS = 20L
+
+/** How long a hosted process may take to answer its first request. */
+private const val ANSWER_LIMIT_SECONDS = 60L
+
+/** Exiting waits this long, all sessions together, for the hosted ones to end; they would otherwise finish their turn first. */
+private const val EXIT_LIMIT_SECONDS = 3L
+
 /**
- * The `claude` process of every session tab, apart from the tab, as Air 263 keeps them: a tab binds a view of the process
- * ([attach]) and lets go of it when it closes ([release]). With [MyAirSettings.keepDetached] the process then runs on,
+ * The `claude` process of every session tab, apart from the tab, as Air 263 keeps them: a terminal, or a stream-json process
+ * whose thread My Air draws ([ClaudeSessionVirtualFile.look]). A tab binds a view of the process ([attach]) and lets go of it when it closes ([release]). With [MyAirSettings.keepDetached] the process then runs on,
  * detached, until [retireIdle] finds it idle ([retires]); reopening the session binds the same process again. Touched on
  * the EDT only.
  */
@@ -66,13 +88,36 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         ApplicationManager.getApplication().addApplicationListener(ExitConfirmation(), this)
     }
 
+    /** A running `claude`. [end] completes once it is gone; its session may start elsewhere only then. */
+    private sealed interface TabProcess {
+        fun end(): CompletableFuture<*>
+    }
+
+    private class InTerminal(val session: TransferableTerminalSession, val pid: () -> Long?) : TabProcess {
+        override fun end(): CompletableFuture<*> {
+            val process = pid()?.let { ProcessHandle.of(it).orElse(null) }
+            session.close()
+            return process?.onExit() ?: CompletableFuture.completedFuture(null)
+        }
+    }
+
+    private class Hosted(val host: SessionHost) : TabProcess {
+        override fun end(): CompletableFuture<*> =
+            if (ApplicationManager.getApplication().isExitInProgress) host.close(java.time.Duration.ofSeconds(1)) else host.close()
+    }
+
     /**
-     * [session] is null while the process starts; [owner] the pane showing it, null while detached since [detachedAt].
-     * [ended]: the process exited by itself while a tab showed it, which keeps showing the ended terminal until it closes.
+     * [process] is null while it starts; [owner] the pane showing it, null while detached since [detachedAt].
+     * [ended]: the process exited by itself while a tab showed it, which keeps showing the ended terminal until it closes, or
+     * the thread with an offer to start again. [view] is there once the session showed as one, and stays while it is in the terminal.
+     * [sessionId]: the session the process is known to have gone on to, before [ClaudeSessionsService] re-targets the file.
      */
     private class Runtime(@Volatile var project: Project, @Volatile var owner: SessionPane?) {
         var promptFile: Path? = null
-        var session: TransferableTerminalSession? = null
+        var process: TabProcess? = null
+        var view: SessionView? = null
+        @Volatile
+        var sessionId: String? = null
         @Volatile
         var detachedAt: Instant? = null
         var watch: Job? = null
@@ -81,7 +126,12 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
 
     // ConcurrentHashMap so [detached] can be read safely from the refresh thread while mutations happen on the EDT.
     private val runtimes = ConcurrentHashMap<ClaudeSessionVirtualFile, Runtime>()
+    // In a coroutine thisLogger() would be that of its scope.
+    private val log = thisLogger()
     private val listeners = ArrayList<() -> Unit>()
+
+    /** By session id, the ends of processes told to end: the session starts again only after them. */
+    private val ending = ConcurrentHashMap<String, CompletableFuture<*>>()
 
     /** Whether this run already said that a closed tab leaves its session working. */
     private var hinted = false
@@ -110,14 +160,21 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         if (previous != null && previous != pane) previous.showElsewhere()
         if (wasDetached) changed()
         // Still starting: the view goes to the owner once the process is there.
-        val session = runtime.session ?: return
-        pane.show(session.bind(project))
+        when (val process = runtime.process) {
+            is InTerminal -> pane.show(process.session.bind(project))
+            is Hosted -> pane.show(checkNotNull(runtime.view))
+            null -> if (file.look == SessionLook.VIEW) runtime.view?.let(pane::show)
+        }
     }
 
     /** [pane] closes: its process ends, runs on detached or is left to the pane now showing it ([releaseOf]). */
     fun release(file: ClaudeSessionVirtualFile, pane: SessionPane) {
         val runtime = runtimes[file] ?: return
-        val started = runtime.session.let { it != null && it.sessionState.value != TerminalViewSessionState.NotStarted }
+        val started = when (val process = runtime.process) {
+            is InTerminal -> process.session.sessionState.value != TerminalViewSessionState.NotStarted
+            is Hosted -> true
+            null -> false
+        }
         val reopening = file.getUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN) == true
         val job = jobOf(file) != null
         when (releaseOf(runtime.owner == pane, started, runtime.ended, MyAirSettings.getInstance().keepDetached, reopening, job)) {
@@ -127,7 +184,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         }
         runtime.owner = null
         runtime.detachedAt = Instant.now()
-        thisLogger().info("claude for session ${file.sessionId} (pid ${file.pid}) runs on without a tab")
+        log.info("claude for session ${file.sessionId} (pid ${file.pid}) runs on without a tab")
         changed()
         if (file.status == SessionStatus.WORKING && !hinted) {
             hinted = true
@@ -146,7 +203,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         val runtime = runtimes[file] ?: return
         runtime.owner = null
         runtime.detachedAt = Instant.now()
-        thisLogger().info("claude for session ${file.sessionId} (pid ${file.pid}) detached by a manager replacement")
+        log.info("claude for session ${file.sessionId} (pid ${file.pid}) detached by a manager replacement")
         // Other IDEs open a detached session here.
         TabsSync.getInstance().publish()
         changed()
@@ -155,16 +212,93 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     /** [file]'s process is still starting: no view of it exists yet. */
     fun starting(file: ClaudeSessionVirtualFile): Boolean {
         ThreadingAssertions.assertEventDispatchThread()
-        return checkNotNull(runtimes[file]) { "no process of session ${file.sessionId}" }.session == null
+        return checkNotNull(runtimes[file]) { "no process of session ${file.sessionId}" }.let { it.process == null && !it.ended }
     }
 
     /** Ends [file]'s process now; nothing when it has none. */
     fun close(file: ClaudeSessionVirtualFile) {
         val runtime = runtimes.remove(file) ?: return
-        runtime.watch?.cancel()
-        runtime.session?.close()
-        runtime.promptFile?.deleteIfExists()
+        endProcess(file, runtime)
+        runtime.view?.let(Disposer::dispose)
         changed()
+    }
+
+    private fun endProcess(file: ClaudeSessionVirtualFile, runtime: Runtime) {
+        runtime.watch?.cancel()
+        runtime.watch = null
+        runtime.process?.let { end(runtime.sessionId ?: file.sessionId, it) }
+        runtime.process = null
+        runtime.promptFile?.deleteIfExists()
+        runtime.promptFile = null
+    }
+
+    /** Tells [process] of session [sessionId] to end; the next start of that session waits for it ([awaitEnd]). */
+    private fun end(sessionId: String, process: TabProcess) {
+        val end = process.end()
+        if (end.isDone) return
+        ending[sessionId] = end
+        end.whenComplete { _, _ -> ending.remove(sessionId, end) }
+    }
+
+    private suspend fun awaitEnd(sessionId: String) {
+        val end = ending[sessionId] ?: return
+        withTimeoutOrNull(END_LIMIT_SECONDS.seconds) { end.asDeferred().join(); true }
+            ?: error("The process that ran this session before did not end within $END_LIMIT_SECONDS s.")
+    }
+
+    /**
+     * Shows [file]'s session as [look] from now on: its process ends, and only once it is gone another one goes on with the
+     * conversation. Asks first when that interrupts it. Nothing while it starts or when it shows as [look] already.
+     */
+    fun switch(file: ClaudeSessionVirtualFile, look: SessionLook) {
+        ThreadingAssertions.assertEventDispatchThread()
+        val runtime = runtimes[file] ?: return
+        if (file.look == look || starting(file)) return
+        jobOf(file)?.let { return Messages.showInfoMessage(runtime.project, "This tab shows the background job $it, which only the terminal can show.", "Open in Session View") }
+        val process = runtime.process
+        scope.launch(Dispatchers.EDT) {
+            // Read now: the last refresh may be from before the message just sent, or before `/clear`.
+            val live = try {
+                withContext(Dispatchers.IO) { LiveSessionRegistry(file.profile.dir.resolve("sessions")).read() }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                log.error("Cannot tell whether session ${file.sessionId} works", e)
+                return@launch Messages.showErrorDialog(runtime.project, "Cannot tell whether Claude works now: ${e.message}", "Open in ${look.title}")
+            }
+            fun current() = runtimes[file] === runtime && runtime.process === process
+            if (!current()) return@launch
+            val (status, tasks) = activity(file, live, ClaudeSessionsService.getInstance().sessions.associateBy { it.id })
+            if (!runtime.ended && interrupts(status, tasks) && !switchConfirmed(runtime.project, file.title, look)) return@launch
+            // The dialog let other events in.
+            if (!current()) return@launch
+            live.shownBy(file.pid, null)?.let { runtime.sessionId = it.key }
+            log.info("session ${file.sessionId} goes from the ${file.look.title} (pid ${file.pid}) to the ${look.title}")
+            file.look = look
+            restart(file, runtime)
+        }
+    }
+
+    private fun switchConfirmed(project: Project, title: String, look: SessionLook) = Messages.showOkCancelDialog(
+        project, "'$title' works now. Opening it in the ${look.title.lowercase()} interrupts what Claude does; the conversation goes on there.",
+        "Open in ${look.title}", "Interrupt and Open", "Cancel", Messages.getWarningIcon(),
+    ) == Messages.OK
+
+    /** Starts [file]'s session again after its process ended or failed in the session view. */
+    fun startAgain(file: ClaudeSessionVirtualFile) {
+        ThreadingAssertions.assertEventDispatchThread()
+        if (!runs(file) || starting(file)) return
+        restart(file, runtimes.getValue(file))
+    }
+
+    private fun restart(file: ClaudeSessionVirtualFile, runtime: Runtime) {
+        endProcess(file, runtime)
+        runtime.ended = false
+        file.pid = null
+        file.status = null
+        if (file.look == SessionLook.TERMINAL) runtime.view?.rest()
+        runtime.owner?.showStarting()
+        changed()
+        launch(file, runtime)
     }
 
     /** [file] has a process here, running, detached or ended in the tab that shows it. */
@@ -194,7 +328,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
             val detachedAt = checkNotNull(runtimes.getValue(file).detachedAt)
             val (status, tasks) = activity(file, live, sessions)
             if (!retires(java.time.Duration.between(detachedAt, now).toKotlinDuration(), status, tasks, file.sessionId in held)) continue
-            thisLogger().info("claude for session ${file.sessionId} (pid ${file.pid}) ends: idle without a tab since $detachedAt in ${project.name}")
+            log.info("claude for session ${file.sessionId} (pid ${file.pid}) ends: idle without a tab since $detachedAt in ${project.name}")
             close(file)
         }
         // Other IDEs and the taskbar open a detached session here; one gone sends them elsewhere.
@@ -227,7 +361,8 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     private fun activity(file: ClaudeSessionVirtualFile, live: Map<String, LiveSession>, sessions: Map<String, ClaudeSession>): Pair<SessionStatus?, Int> {
         val status = live.shownBy(file.pid, file.job)?.value?.status
         val started = file.pid?.let { ProcessHandle.of(it).flatMap { process -> process.info().startInstant() }.getOrNull() }
-        return status to runningTasks(sessions[file.sessionId]?.background.orEmpty(), started)
+        val view = runtimes[file]?.takeIf { it.process is Hosted }?.view
+        return (if (view == null) status else hostedStatus(status, view.working, view.asks)) to runningTasks(sessions[file.sessionId]?.background.orEmpty(), started)
     }
 
     /** Ends the processes that last showed in [project], detached ones included. */
@@ -247,108 +382,73 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         changed()
     }
 
-    /**
-     * [pane] null: no view yet, so the terminal must not wait for one to start the process. Files are read and written off
-     * the EDT, so the process starts a moment later; a start that fails then shows its message in the pane.
-     */
     private fun start(file: ClaudeSessionVirtualFile, pane: SessionPane?, project: Project) {
         // Checked before anything is written or registered: a profile removed since the tab opened has no directory to run in.
         check(file.profile in ProfileStore.getInstance().all()) { "Profile ${file.profile.name} is gone" }
-        val profileEnv = addedProfileEnv(file.profile)
-        val settings = MyAirSettings.getInstance()
-        val briefs = settings.briefs
-        val fileSessions = settings.fileSessions
         val runtime = Runtime(project, pane)
         if (pane == null) runtime.detachedAt = Instant.now()
         // Seed from the last refresh so Close and Settle sees a known background job even while IO preparation runs.
         if (file.job == null) file.job = ClaudeSessionsService.getInstance().live[file.sessionId]?.job
         runtimes[file] = runtime
+        launch(file, runtime)
+    }
+
+    /** What a start needs besides the session itself. [flags] come before those of the tab file. */
+    private class Prepared(val claude: File, val flags: List<String>, val launch: SessionLaunch?)
+
+    /**
+     * Starts a process for [runtime], which has none. Files are read and written off the EDT, so it starts a moment later;
+     * a start that fails then shows its message in the pane.
+     */
+    private fun launch(file: ClaudeSessionVirtualFile, runtime: Runtime) {
+        val sessionId = runtime.sessionId ?: file.sessionId
         scope.launch(Dispatchers.EDT) {
             var promptFile: Path? = null
-            var createdSession: TransferableTerminalSession? = null
+            var created: TabProcess? = null
+            // Closed while preparing (Close and Settle, its project closed): nobody wants this process any more.
+            fun wanted() = runtimes[file] === runtime
             try {
-                val (claude, job) = withContext(Dispatchers.IO) {
-                    // Read now: a tab restored on startup opens before the service's first refresh.
-                    claudeExecutable() to LiveSessionRegistry(file.profile.dir.resolve("sessions")).read()[file.sessionId]?.job
-                }
-                // claude refuses or forks a `--resume` of a session a job runs; `attach` opens the job itself, with its own prompt.
-                val prompt = if (job != null) null else folderPrompt(file, briefs)
-                val plan = PlanFiles.getInstance().planOf(file)
-                val hook = when {
-                    job != null -> null
-                    plan != null -> ProjectsService.getInstance().coordinatorHook(plan.folderId)
-                    else -> ProjectsService.getInstance().threadHook(file.sessionId)
-                }
-                file.coordinates = plan?.folderId.takeIf { hook != null }
-                val settingsFile = withContext(Dispatchers.IO) {
-                    promptFile = prompt?.let { PromptFiles.write(Homes.myAir.resolve("prompts"), it) }
-                    if (job != null) null else writeSessionSettings(Homes.myAir.resolve("hooks"), briefs, file.disabledMcpServers, hook)
-                }
-                // Closed while preparing (Close and Settle, its project closed): clean up any prompt file we wrote and stop.
-                if (runtimes[file] !== runtime) {
-                    deletePromptFileOffEdt(promptFile)
-                    return@launch
-                }
-                val currentProject = runtime.project
-                if (currentProject.isDisposed) {
-                    runtimes.remove(file, runtime)
+                awaitEnd(sessionId)
+                if (!wanted()) return@launch
+                // Read now: a tab restored on startup opens before the service's first refresh.
+                val live = withContext(Dispatchers.IO) { LiveSessionRegistry(file.profile.dir.resolve("sessions")).read()[sessionId] }
+                if (!wanted()) return@launch
+                startBlocker(live, file.openAnyway)?.let { return@launch runsElsewhere(file, runtime, it) }
+                val job = live?.job
+                // Only the terminal attaches to a job.
+                if (job != null) file.look = SessionLook.TERMINAL
+                val host = if (file.look == SessionLook.VIEW) showThread(file, runtime, sessionId) else null
+                if (!wanted()) return@launch
+                val prepared = prepare(file, sessionId, job) { promptFile = it }
+                if (!wanted()) return@launch deletePromptFileOffEdt(promptFile)
+                if (runtime.project.isDisposed) {
+                    close(file)
                     deletePromptFileOffEdt(promptFile)
                     if (runtime.owner == null) TabsSync.getInstance().publish()
-                    changed()
                     return@launch
                 }
                 runtime.promptFile = promptFile
                 file.job = job
-                val command = if (job != null) listOf(claude.path, "attach", job)
-                else listOf(claude.path, "--append-system-prompt", appendedSystemPrompt(briefs, fileSessions)) +
-                    (if (settingsFile != null) listOf("--settings", settingsFile.toString()) else emptyList()) +
-                    (if (promptFile != null) listOf("--append-system-prompt-file", promptFile.toString()) else emptyList()) + file.claudeArgs
-                if (job != null) thisLogger().info("claude for session ${file.sessionId} attaches to its background job $job")
-                val options = ShellStartupOptions.Builder()
-                    .workingDirectory(file.cwd.toString())
-                    .shellCommand(command)
-                    // Fullscreen renderer: no flicker, mouse support; otherwise claude asks on every start whether to try it.
-                    // Skip auto-install of claude's own JetBrains plugin into this IDE, as Air does.
-                    .envVariables(mapOf("CLAUDE_CODE_NO_FLICKER" to "1", "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL" to "true") + profileEnv)
-                    .processType(TerminalProcessType.NON_SHELL)
-                    .emulatorType(TerminalEmulatorType.Ghostty)
-                    .build()
-                val deferred = runtime.owner != null && !file.startImmediately
-                var session = TransferableTerminalSessionFactory.getInstance().create(currentProject, options, null, deferSessionStartUntilUiShown = deferred)
-                createdSession = session
-                // Closed while starting (Close and Settle, its project closed): nobody wants this process any more.
-                if (runtimes[file] !== runtime) {
-                    closeSafely(session)
-                    deletePromptFileOffEdt(promptFile)
-                    return@launch
-                }
-                // Detached while create() was suspended: a deferred session would never start without a view, hanging processId().
-                if (deferred && runtime.owner == null) {
-                    closeSafely(session)
-                    session = TransferableTerminalSessionFactory.getInstance().create(currentProject, options, null, deferSessionStartUntilUiShown = false)
-                    createdSession = session
-                    if (runtimes[file] !== runtime) {
-                        closeSafely(session)
-                        deletePromptFileOffEdt(promptFile)
-                        return@launch
-                    }
-                }
-                runtime.session = session
-                // A view exists from the start, in the project the process started for; one bound elsewhere meanwhile needs a new one.
-                runtime.owner?.show(if (runtime.project == currentProject) session.view else session.bind(runtime.project))
-                runtime.watch = scope.launch {
-                    session.sessionState.first { it == TerminalViewSessionState.Terminated }
-                    ApplicationManager.getApplication().invokeLater { if (runtimes[file] === runtime) ended(file, runtime) }
-                }
-                file.pid = session.processId()
-                thisLogger().info("claude for session ${file.sessionId} runs as pid ${file.pid}")
+                if (host != null) {
+                    created = Hosted(host)
+                    startHosted(file, runtime, host, prepared)
+                } else startTerminal(file, runtime, prepared, job) { created = it }
+                // It counts for one start: a later one would again put a second process beside whatever runs then.
+                file.openAnyway = false
             } catch (e: Throwable) {
-                val stillCurrent = runtimes.remove(file, runtime)
-                if (stillCurrent) {
+                if (wanted() && e !is CancellationException && file.look == SessionLook.VIEW && runtime.owner != null && runtime.view != null) {
+                    // The thread stays, with what is wrong above it.
+                    log.error("Failed to start claude for session $sessionId", e)
+                    created?.takeIf { runtime.process === it }?.let { endProcess(file, runtime) }
+                    runtime.ended = true
+                    checkNotNull(runtime.view).failed("Failed to start Claude: ${e.message ?: e.javaClass.simpleName}")
+                    changed()
+                } else if (runtimes.remove(file, runtime)) {
                     runtime.watch?.cancel()
-                    closeSafely(createdSession)
+                    endSafely(sessionId, created)
+                    runtime.view?.let(Disposer::dispose)
                     if (e !is CancellationException) {
-                        thisLogger().error("Failed to start claude for session ${file.sessionId}", e)
+                        log.error("Failed to start claude for session $sessionId", e)
                         val owner = runtime.owner
                         owner?.showError("Failed to start Claude:\n${e.message ?: e.javaClass.simpleName}")
                         if (owner == null) TabsSync.getInstance().publish()
@@ -357,11 +457,137 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
                     deletePromptFileOffEdt(promptFile)
                 } else {
                     // Already closed or replaced while suspended: clean up only resources close() could not see yet.
-                    if (runtime.session == null) closeSafely(createdSession)
+                    if (runtime.process == null) endSafely(sessionId, created)
                     if (runtime.promptFile == null) deletePromptFileOffEdt(promptFile)
                 }
                 if (e is CancellationException) throw e
             }
+        }
+    }
+
+    /** Another process has the session, so none starts here unless the user says so. */
+    private fun runsElsewhere(file: ClaudeSessionVirtualFile, runtime: Runtime, live: LiveSession) {
+        log.warn("session ${file.sessionId} is not started: pid ${live.pid} runs it")
+        val owner = runtime.owner
+        close(file)
+        if (owner == null) TabsSync.getInstance().publish() else owner.showRunsElsewhere(live)
+    }
+
+    /** Writes the files a start needs and builds its flags. claude refuses or forks a `--resume` of a session a [job] runs; `attach` opens the job itself, with its own prompt. */
+    private suspend fun prepare(file: ClaudeSessionVirtualFile, sessionId: String, job: String?, wrote: (Path) -> Unit): Prepared {
+        val claude = withContext(Dispatchers.IO) { claudeExecutable() }
+        if (job != null) return Prepared(claude, emptyList(), null)
+        val settings = MyAirSettings.getInstance()
+        val briefs = settings.briefs
+        val fileSessions = settings.fileSessions
+        val prompt = folderPrompt(file, briefs)
+        val plan = PlanFiles.getInstance().planOf(file)
+        val hook = if (plan != null) ProjectsService.getInstance().coordinatorHook(plan.folderId) else ProjectsService.getInstance().threadHook(sessionId)
+        file.coordinates = plan?.folderId.takeIf { hook != null }
+        return withContext(Dispatchers.IO) {
+            val promptFile = prompt?.let { PromptFiles.write(Homes.myAir.resolve("prompts"), it) }?.also(wrote)
+            val settingsFile = writeSessionSettings(Homes.myAir.resolve("hooks"), briefs, file.disabledMcpServers, hook)
+            val flags = listOf("--append-system-prompt", appendedSystemPrompt(briefs, fileSessions)) +
+                (if (settingsFile != null) listOf("--settings", settingsFile.toString()) else emptyList()) +
+                (if (promptFile != null) listOf("--append-system-prompt-file", promptFile.toString()) else emptyList())
+            val first = sessionLaunch(file.claudeArgs)
+            Prepared(claude, flags, if (file.launched) relaunch(first, sessionId, hasTranscript(sessionId, file.profile.dir)) else first)
+        }
+    }
+
+    /** Shows what the transcript holds before the process is there; the host returned has none yet. */
+    private suspend fun showThread(file: ClaudeSessionVirtualFile, runtime: Runtime, sessionId: String): SessionHost? {
+        check(JBCefApp.isSupported()) { "The session view needs the IDE's browser (JCEF), which this IDE runs without." }
+        val view = runtime.view ?: SessionView(ViewTab(file, runtime)).also { runtime.view = it; Disposer.register(this, it) }
+        val host = SessionHost(view, view::problem)
+        val known = ClaudeSessionsService.getInstance().sessions.firstOrNull { it.id == sessionId }?.transcript
+        withContext(Dispatchers.IO) { (known ?: transcriptOf(sessionId, file.profile.dir))?.let(host::load) }
+        if (runtimes[file] !== runtime) return null
+        view.attach(host)
+        runtime.owner?.show(view)
+        return host
+    }
+
+    private suspend fun startHosted(file: ClaudeSessionVirtualFile, runtime: Runtime, host: SessionHost, prepared: Prepared) {
+        val launch = checkNotNull(prepared.launch)
+        val command = listOf(prepared.claude.path) + streamArgs(launch.start, prepared.flags + launch.flags)
+        val env = streamEnv(file.profile) + ("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL" to "true")
+        file.launched = true
+        val answered = withContext(Dispatchers.IO) { host.start(command, file.cwd, env) }
+        val process = Hosted(host)
+        // Closed while it started: close() could not see this process yet.
+        if (runtimes[file] !== runtime) return end(launch.start.sessionId, process)
+        runtime.process = process
+        file.pid = host.process.pid
+        log.info("claude for session ${file.sessionId} runs hosted as pid ${file.pid}")
+        val view = checkNotNull(runtime.view)
+        // Sent at once: claude reads it when it is ready.
+        launch.prompt?.let(host::send)
+        changed()
+        fun later(run: () -> Unit) = ApplicationManager.getApplication().invokeLater { if (runtimes[file] === runtime && runtime.process === process) run() }
+        answered.orTimeout(ANSWER_LIMIT_SECONDS, TimeUnit.SECONDS).whenComplete { _, e ->
+            when {
+                e == null -> view.started()
+                e is TimeoutException -> later { view.failed("Claude (pid ${file.pid}) did not answer within $ANSWER_LIMIT_SECONDS s.") }
+                // One that ended says so itself.
+                else -> later { if (!runtime.ended) view.failed("Claude did not take My Air's first request: ${e.message}") }
+            }
+        }
+        host.process.ended.thenRun { later { ended(file, runtime) } }
+    }
+
+    /** [created] is told of the session at once, so a failure further on can end it. */
+    private suspend fun startTerminal(file: ClaudeSessionVirtualFile, runtime: Runtime, prepared: Prepared, job: String?, created: (TabProcess) -> Unit) {
+        val project = runtime.project
+        val command = if (job != null) listOf(prepared.claude.path, "attach", job) else listOf(prepared.claude.path) + prepared.flags + checkNotNull(prepared.launch).args
+        if (job != null) log.info("claude for session ${file.sessionId} attaches to its background job $job")
+        val options = ShellStartupOptions.Builder()
+            .workingDirectory(file.cwd.toString())
+            .shellCommand(command)
+            // Fullscreen renderer: no flicker, mouse support; otherwise claude asks on every start whether to try it.
+            // Skip auto-install of claude's own JetBrains plugin into this IDE, as Air does.
+            .envVariables(mapOf("CLAUDE_CODE_NO_FLICKER" to "1", "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL" to "true") + addedProfileEnv(file.profile))
+            .processType(TerminalProcessType.NON_SHELL)
+            .emulatorType(TerminalEmulatorType.Ghostty)
+            .build()
+        suspend fun create(deferred: Boolean) = TransferableTerminalSessionFactory.getInstance().create(project, options, null, deferSessionStartUntilUiShown = deferred)
+            .let { InTerminal(it) { file.pid } }.also(created)
+        file.launched = true
+        val deferred = runtime.owner != null && !file.startImmediately
+        var process = create(deferred)
+        // Closed while starting: nobody wants this process any more.
+        if (runtimes[file] !== runtime) return endSafely(file.sessionId, process)
+        // Detached while create() was suspended: a deferred session would never start without a view, hanging processId().
+        if (deferred && runtime.owner == null) {
+            endSafely(file.sessionId, process)
+            process = create(deferred = false)
+            if (runtimes[file] !== runtime) return endSafely(file.sessionId, process)
+        }
+        val session = process.session
+        runtime.process = process
+        // A view exists from the start, in the project the process started for; one bound elsewhere meanwhile needs a new one.
+        runtime.owner?.show(if (runtime.project == project) session.view else session.bind(runtime.project))
+        runtime.watch = scope.launch {
+            session.sessionState.first { it == TerminalViewSessionState.Terminated }
+            ApplicationManager.getApplication().invokeLater { if (runtimes[file] === runtime && runtime.process === process) ended(file, runtime) }
+        }
+        val pid = session.processId()
+        // Switched or closed before the process had an id: the file may have another process by now.
+        if (runtime.process !== process) return
+        file.pid = pid
+        log.info("claude for session ${file.sessionId} runs as pid $pid")
+        changed()
+    }
+
+    private inner class ViewTab(private val file: ClaudeSessionVirtualFile, private val runtime: Runtime) : SessionViewTab {
+        override val project get() = runtime.project
+        override val dir get() = file.cwd
+        override fun startAgain() = startAgain(file)
+        override fun openInTerminal() = switch(file, SessionLook.TERMINAL)
+        override fun sessionChanged(id: String) {
+            if (runtime.sessionId == id) return
+            runtime.sessionId = id
+            if (file.sessionId != id) ClaudeSessionsService.getInstance().refresh()
         }
     }
 
@@ -382,19 +608,20 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
                 ?.let { (folder, task) -> planPrompt(folders, folder, task, briefs, manager = managed != null) + managed?.let(ProjectsService.getInstance()::coordinatorPrompt).orEmpty() }
     }
 
-    private fun closeSafely(session: TransferableTerminalSession?) {
-        if (session != null) runCatching { session.close() }.onFailure { thisLogger().warn("Failed to close terminal session", it) }
+    private fun endSafely(sessionId: String, process: TabProcess?) {
+        // A host that never started has no process to end.
+        if (process != null) runCatching { end(sessionId, process) }.onFailure { log.warn("Failed to end the process of session $sessionId", it) }
     }
 
     private suspend fun deletePromptFileOffEdt(promptFile: Path?) {
         if (promptFile != null) withContext(NonCancellable + Dispatchers.IO) {
-            runCatching { promptFile.deleteIfExists() }.onFailure { thisLogger().warn("Failed to delete prompt file $promptFile", it) }
+            runCatching { promptFile.deleteIfExists() }.onFailure { log.warn("Failed to delete prompt file $promptFile", it) }
         }
     }
 
-    /** The process ended by itself (`/exit`, a crash): a tab showing it keeps the ended terminal, as before; a detached one goes. */
+    /** The process ended by itself (`/exit`, a crash): a tab showing it keeps the ended terminal or the thread; a detached one goes. */
     private fun ended(file: ClaudeSessionVirtualFile, runtime: Runtime) {
-        thisLogger().info("claude for session ${file.sessionId} (pid ${file.pid}) ended by itself")
+        log.info("claude for session ${file.sessionId} (pid ${file.pid}) ended by itself")
         if (runtime.owner == null) return close(file)
         runtime.ended = true
         runtime.promptFile?.deleteIfExists()
@@ -406,7 +633,13 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         override fun projectClosed(project: Project) = getInstance().closeAll(project)
     }
 
-    override fun dispose() {}
+    /** The IDE exits: a hosted `claude` still working is waited for a moment, so that it is interrupted or killed rather than left to finish. */
+    override fun dispose() {
+        val left = ending.values.toList()
+        if (left.isEmpty()) return
+        runCatching { CompletableFuture.allOf(*left.toTypedArray()).get(EXIT_LIMIT_SECONDS, TimeUnit.SECONDS) }
+            .onFailure { log.warn("Not every claude ended before the IDE: $it") }
+    }
 
     companion object {
         fun getInstance(): SessionTerminals = ApplicationManager.getApplication().getService(SessionTerminals::class.java)

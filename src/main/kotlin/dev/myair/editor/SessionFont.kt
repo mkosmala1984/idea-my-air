@@ -413,11 +413,13 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null) {
 }
 
 /** Header button in a session tab to change terminal font, size and spacing with live preview. */
-internal class SessionFontHeaderAction :
+internal class SessionFontHeaderAction(private val pane: SessionPane) :
     DumbAwareAction("Terminal Font", "Change terminal font family, size and spacing with live preview", AllIcons.Actions.MatchCase) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
+        // The thread has no terminal font.
+        e.presentation.isEnabled = !pane.showsThread
         val current = currentTerminalFont()
         e.presentation.description = "Terminal font: ${current.family} ${formatFontSize(current.size)} (click to change)"
     }
@@ -433,7 +435,7 @@ class SessionFontPopupAction :
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
-        e.presentation.isEnabledAndVisible = sessionPaneOf(e) != null
+        e.presentation.isEnabledAndVisible = sessionPaneOf(e)?.showsThread == false
     }
 
     override fun actionPerformed(e: AnActionEvent) {
