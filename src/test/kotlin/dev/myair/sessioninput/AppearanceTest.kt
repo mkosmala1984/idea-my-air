@@ -10,11 +10,21 @@ class AppearanceTest {
     private val all = SessionAppearance(
         "Segoe UI", 18, ThemeColor(Rgb(0x112233), Rgb(0xDDEEFF)), PromptStyle.PLAIN, ThemeColor(Rgb(0xFFEECC), Rgb(0x000102)),
         promptBold = true, promptMarkdown = true, width = SessionWidth.CUSTOM, widthPx = 1234,
+        codeFamily = "Cascadia Mono", code = ThemeColor(Rgb(0x223344), Rgb(0xCCDDEE)),
     )
 
     @Test fun `every setting comes back as it was stored`() {
         assertEquals(all, SessionAppearance.parse(all.stored()))
         assertEquals(SessionAppearance(width = SessionWidth.NARROW), SessionAppearance.parse("""{"width":"narrow"}"""))
+    }
+
+    @Test fun `settings stored before code had a font and a colour are read, with the defaults for both`() {
+        val stored = """{"fontFamily":"Google Sans","fontSize":15,"textLight":"#112233","promptStyle":"bubble","promptDark":"#24476b","promptBold":true,"width":"custom","widthPx":700}"""
+        val looks = SessionAppearance(
+            "Google Sans", 15, ThemeColor(light = Rgb(0x112233)), PromptStyle.BUBBLE, ThemeColor(dark = Rgb(0x24476B)), promptBold = true, width = SessionWidth.CUSTOM, widthPx = 700,
+        )
+        assertEquals(looks, SessionAppearance.parse(stored))
+        assertNull(looks.codeFamily)
     }
 
     @Test fun `the defaults store nothing, and nothing stored is the defaults`() {
@@ -27,6 +37,7 @@ class AppearanceTest {
             "{" to "not JSON", "[]" to "not a JSON object", """{"zoom":2}""" to "unknown zoom", """{"fontSize":"14"}""" to "fontSize cannot be", """{"fontSize":14.5}""" to "fontSize cannot be",
             """{"fontSize":99}""" to "font size 99", """{"textDark":"red"}""" to "\"red\" is not a colour", """{"promptStyle":"card"}""" to "unknown promptStyle",
             """{"width":"huge"}""" to "unknown width", """{"widthPx":1}""" to "width 1 ", """{"promptBold":"yes"}""" to "promptBold cannot be", """{"fontFamily":"x\"; } body {"}""" to "no name of a font",
+            """{"codeFamily":"x\", y"}""" to "no name of a font", """{"codeDark":"blue"}""" to "\"blue\" is not a colour",
         )
         for ((stored, words) in bad) assertContains(assertThrows<IllegalArgumentException>(stored) { SessionAppearance.parse(stored) }.message!!, words)
     }
@@ -57,6 +68,10 @@ class AppearanceTest {
         assertEquals(emptyList(), contrastWarnings(SessionAppearance(text = ThemeColor(light = Rgb(0x767676)), promptStyle = PromptStyle.PLAIN)))
         val gray = contrastWarnings(SessionAppearance(text = ThemeColor(light = Rgb(0x777777)), promptStyle = PromptStyle.PLAIN))
         assertEquals(listOf("Text in the light theme is hard to read: contrast 4.4:1, below 4.5:1"), gray)
+    }
+
+    @Test fun `a colour of code is judged on the ground of code`() {
+        assertEquals(listOf("Code in the dark theme is hard to read: contrast 1.0:1, below 4.5:1"), contrastWarnings(SessionAppearance(code = ThemeColor(dark = Rgb(0x2B2D30)))))
     }
 
     @Test fun `a background of the user's messages is judged with their text, unless they have none`() {

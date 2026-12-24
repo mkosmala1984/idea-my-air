@@ -25,6 +25,8 @@ export interface Look {
   /** In CSS pixels, as [width] is: that of the column with its margins. */
   fontSize: number;
   textColor: string | null;
+  /** Null is the font built into the page. The colour is that of code within the text; blocks have those of their syntax. */
+  codeFamily: string | null; codeColor: string | null;
   promptStyle: "block" | "bubble" | "plain"; promptColor: string | null; promptBold: boolean; promptMarkdown: boolean;
   width: number | null;
 }
@@ -156,9 +158,9 @@ function matching(pattern: RegExp, value: unknown, where: string) {
 
 function checkLook(value: unknown) {
   const look = record(value, "look", contract.look);
-  if (look.fontFamily !== null) matching(FAMILY, look.fontFamily, "look.fontFamily");
+  for (const name of ["fontFamily", "codeFamily"]) if (look[name] !== null) matching(FAMILY, look[name], `look.${name}`);
   within(1, 200, look.fontSize, "look.fontSize");
-  for (const name of ["textColor", "promptColor"]) if (look[name] !== null) matching(COLOR, look[name], `look.${name}`);
+  for (const name of ["textColor", "codeColor", "promptColor"]) if (look[name] !== null) matching(COLOR, look[name], `look.${name}`);
   oneOf(contract.promptStyles, look.promptStyle, "look.promptStyle");
   for (const name of ["promptBold", "promptMarkdown"]) is("boolean", look[name], `look.${name}`);
   if (look.width !== null) within(1, 20000, look.width, "look.width");

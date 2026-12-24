@@ -76,6 +76,8 @@ fun pageLook(looks: SessionAppearance, dark: Boolean, fontSize: Int) = JsonObjec
     addProperty("fontFamily", looks.fontFamily)
     addProperty("fontSize", fontSize)
     addProperty("textColor", looks.text.of(dark)?.hex)
+    addProperty("codeFamily", looks.codeFamily)
+    addProperty("codeColor", looks.code.of(dark)?.hex)
     addProperty("promptStyle", looks.promptStyle.wire)
     addProperty("promptColor", looks.promptBackground.of(dark)?.hex)
     addProperty("promptBold", looks.promptBold)

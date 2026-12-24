@@ -45,7 +45,7 @@ async function open(hash, viewport = { width: 1200, height: 900 }) {
     window.drawn = async () => { while (document.querySelector('[aria-label="Code, mermaid"]')) await frame(); await frame(); };
     // A diagram is in a shadow tree of its own.
     window.drawings = (within = document) => [...within.querySelectorAll(".picture")].map((e) => e.shadowRoot.querySelector("svg"));
-    window.look = (changes) => ({ fontFamily: null, fontSize: 14, textColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812, ...changes });
+    window.look = (changes) => ({ fontFamily: null, fontSize: 14, textColor: null, codeFamily: null, codeColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812, ...changes });
     window.send = (message) => mySession.apply(JSON.stringify(message));
   });
   await page.goto(`${PAGE}#${hash}`);
@@ -458,12 +458,7 @@ async function appearance() {
 /** Steps of the work line and the user's message, where a long text beside them or a small room could break them. */
 async function lines() {
   const { page, errors, close } = await open("t=light&stream=0", { width: 1200, height: 900 });
-  // The user's font here comes from the IDE, so a browser may lack it; Consolas is as wide and in every Windows.
-  const mono = await page.evaluate(() => {
-    const wide = (family) => { const c = document.createElement("canvas").getContext("2d"); c.font = `40px ${family}`; return c.measureText("iiii").width; };
-    return Math.abs(wide('"JetBrains Mono", serif') - wide("serif")) > 1 ? "JetBrains Mono" : "Consolas";
-  });
-  const fonts = [["default", {}], ["mono", { fontFamily: mono, fontSize: 16, width: 928 }], ["large", { fontSize: 36, width: 2088 }]];
+  const fonts = [["default", {}], ["mono", { fontFamily: "JetBrains Mono", fontSize: 16, width: 928 }], ["large", { fontSize: 36, width: 2088 }]];
   for (const width of [1200, 500]) for (const [font, change] of fonts) {
     await page.setViewportSize({ width, height: 900 });
     const steps = await page.evaluate(async (change) => {
@@ -542,16 +537,135 @@ async function lines() {
 
   await page.setViewportSize({ width: 1000, height: 620 });
   for (const [theme, dark] of [["light", false], ["dark", true]]) for (const promptStyle of ["block", "bubble", "plain"]) {
-    await page.evaluate(async ([dark, promptStyle, mono]) => {
+    await page.evaluate(async ([dark, promptStyle]) => {
       const time = new Date().toISOString();
       const turn = (id, text, images, markdown) => ({ id, prompt: { text, images, time }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", markdown, streaming: false }] });
-      send({ type: "reset", dark, look: look({ promptStyle, fontFamily: mono, fontSize: 16, width: 928 }), turns: [turn("a", "Why is the list slow?", 2, "It reads every transcript first, which takes four seconds on a cold cache, and only then shows what it kept from the last run, right up to the end of the line."), turn("b", "tak", 0, "Done:\n\n```kotlin\nval cached = readCache()\n```"), turn("c", "push", 0, "Pushed.")] });
+      send({ type: "reset", dark, look: look({ promptStyle, fontFamily: "JetBrains Mono", fontSize: 16, width: 928 }), turns: [turn("a", "Why is the list slow?", 2, "It reads every transcript first, which takes four seconds on a cold cache, and only then shows what it kept from the last run, right up to the end of the line."), turn("b", "tak", 0, "Done:\n\n```kotlin\nval cached = readCache()\n```"), turn("c", "push", 0, "Pushed.")] });
       await frame(); await frame(); scroller().scrollTop = 0; await frame();
-    }, [dark, promptStyle, mono]);
+    }, [dark, promptStyle]);
     await shot(page, `lines-prompt-${theme}-${promptStyle}`);
   }
   check("lines: no errors", errors.length === 0, errors);
   await close();
+}
+
+/** Code, links and lists within the text, and the code font the page brings. */
+async function prose() {
+  const answer = `2. **Interaktywna mapa przepływu SVG (\`Impact Flow Map\`)** — [flowGraph.ts](src/flowGraph.ts), [ImpactFlowGraph.tsx](src/ImpactFlowGraph.tsx), [ImpactView.tsx](src/ImpactView.tsx:12), [view.css](src/view.css):
+   - 3-kolumnowy graf skierowany: **\`ENTRY POINTS\` → \`CHANGED IN PR\` → \`EFFECTS & CALLEES\`** z płynnymi krzywymi Béziera i strzałkami (bez żadnych zewnętrznych bibliotek wykresowych, w pełni zgodny z wszystkimi 4 motywami i trybem light/dark).
+   - **Hover focus**: najechanie na dowolny węzeł podświetla całą powiązaną ścieżkę upstream + downstream i przygasza resztę grafu.
+   - **Kliknięcie węzła**: skacze prosto do pliku i linii w \`DiffViewer\` (dla plików w PR) albo otwiera linię w Bitbuckecie (dla plików spoza PR).
+   - **Filtr \`Full flow | Risks & effects\`**: pozwala jednym kliknięciem zawęzić mapę wyłącznie do ryzyk bezpieczeństwa i efektów ubocznych.
+3. **Weryfikacja:**
+   - **Build + Vitest**: \`npm run build\` oraz \`npm test\` — **24 pliki testowe / 183 testy na zielono** (w tym nowy [wasmAuditAndFlow.test.ts](src/wasmAuditAndFlow.test.ts) uruchamiany na prawdziwych gramatykach \`.wasm\`).
+   - **E2E w przeglądarce (\`http://localhost:5173/view.html\`)**: zweryfikowano 3-kolumnową mapę SVG (12 węzłów, 9 krawędzi bez nachodzenia tekstów), podświetlanie ścieżki na hover (\`WorkflowService.canMerge\`), filtrowanie \`Risks & effects\`, oraz kliknięcie węzła przenoszące do \`WorkflowService.java\` w diffie — 0 błędów w konsoli.
+     - trzeci poziom, zażółć gęślą jaźń
+     - i drugi punkt`;
+  const icons = `${["a.ts", "App.tsx", "a.js", "Main.kt", "Main.java", "a.css", "a.html", "package.json", "README.md", "pom.xml", "run.sh", "a.sql", "a.png", "Makefile"].map((f) => `[${f}](${f})`).join(" ")} and [a web link](https://x.dev)\n\n\`\`\`ts\nconst a = b => c !== d; // zażółć ├── │\n\`\`\``;
+  for (const theme of ["light", "dark"]) {
+    const { page, errors, requests, close } = await open(`t=${theme}&stream=0`, { width: 900, height: 860 });
+    const show = (markdown, change) => page.evaluate(async ([markdown, change]) => {
+      const time = new Date().toISOString();
+      send({ type: "reset", dark: document.documentElement.dataset.theme === "dark", look: look(change), turns: [{ id: "a", prompt: null, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", streaming: false, markdown }] }] });
+      const heights = [];
+      for (let i = 0; i < 20; i++) { await frame(); heights.push(document.querySelector(".md").getBoundingClientRect().height); }
+      scroller().scrollTop = 0;
+      await frame();
+      return heights;
+    }, [markdown, change]);
+
+    const heights = await show(answer, {});
+    const font = await page.evaluate(() => {
+      const wide = (weight, family) => { const c = document.createElement("canvas").getContext("2d"); c.font = `${weight} 100px ${family}`; return c.measureText("ąół→│").width; };
+      return { loaded: [...document.fonts].map((f) => `${f.family} ${f.weight} ${f.status}`), widths: [400, 700].map((w) => Math.round(wide(w, '"JetBrains Mono"'))), policy: document.querySelector("meta[http-equiv]").content };
+    });
+    check(`${theme}: code stands in the page's own font from the first frame`, font.loaded.length === 2 && font.loaded.every((f) => f.endsWith(" loaded")) && font.widths.every((w) => w === 300) && heights.every((h) => h === heights.at(-1)) &&
+      requests.every((r) => r.startsWith("file:") || r.startsWith("data:")) && /font-src data:;/.test(font.policy) && !/img-src|connect-src|https?:/.test(font.policy), { ...font, heights: heights.slice(0, 3) });
+
+    await show(`${answer}\n\n${icons}\n\n| [t.ts](t.ts) |\n|---|\n| \`x\` |`, {});
+    const contrasts = await page.evaluate(() => {
+      const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const rgb = (color) => { c.fillStyle = color; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const lum = (color) => rgb(color).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ratio = (a, b) => { const [low, high] = [lum(a), lum(b)].sort((x, y) => x - y); return Math.round((high + 0.05) / (low + 0.05) * 100) / 100; };
+      const root = getComputedStyle(document.documentElement), code = getComputedStyle(document.querySelector(".md li code")), link = getComputedStyle(document.querySelector(".md a")).color;
+      const on = (name) => root.getPropertyValue(name);
+      return { code: ratio(code.color, code.backgroundColor), links: ["--bg", "--side", "--soft", "--code"].map((g) => ratio(link, on(g))), icons: Math.min(...[...document.querySelectorAll(".file-icon")].map((i) => ratio(getComputedStyle(i).stroke, on("--bg")))) };
+    });
+    check(`${theme}: code and links are readable on every ground they stand on`, contrasts.code >= 4.5 && contrasts.links.every((c) => c >= 4.5) && contrasts.icons >= 3, contrasts);
+
+    const file = page.locator(".md a.file").first(), web = page.locator(".md a:not(.file)").first();
+    const line = (link) => link.evaluate((e) => getComputedStyle(e).textDecorationLine);
+    await page.mouse.move(890, 5);
+    const rest = await line(file), webRest = await line(web);
+    await file.hover();
+    const hover = await line(file);
+    await page.mouse.move(890, 5);
+    await page.keyboard.press("Tab");
+    await file.focus();
+    const focus = await line(file);
+    check(`${theme}: a link to a file is underlined under the pointer and with the focus only, a web link always`, rest === "none" && hover === "underline" && focus === "underline" && webRest === "underline", { rest, hover, focus, webRest });
+
+    // Every width moves the breaks to other places.
+    const parted = [], cut = [];
+    let broken = 0;
+    await show(`${answer}\n\n${"word [aVeryLongNameOfAFile.ts](x.ts) ".repeat(6)}\n\n${icons}`, {});
+    for (let width = 260; width <= 900; width += 16) {
+      await page.setViewportSize({ width, height: 860 });
+      const at = await page.evaluate(async () => {
+        await frame();
+        const apart = [...document.querySelectorAll(".md a.file")].filter((a) => {
+          const icon = a.querySelector("svg").getBoundingClientRect(), r = document.createRange();
+          r.setStart(a.lastChild, 0); r.setEnd(a.lastChild, 1);
+          const first = r.getBoundingClientRect();
+          return !(first.left - icon.right >= 0 && first.left - icon.right < icon.width && icon.top >= first.top - 1 && icon.bottom <= first.bottom + 1);
+        }).map((a) => a.textContent);
+        // Text to the edge of a part's ground, for code on more than one line.
+        const bare = [], split = [...document.querySelectorAll(".md li code")].filter((c) => c.getClientRects().length > 1);
+        for (const c of split) {
+          const r = document.createRange(); r.selectNodeContents(c);
+          const texts = [...r.getClientRects()], pad = parseFloat(getComputedStyle(c).paddingLeft);
+          [...c.getClientRects()].forEach((part, i) => { if (texts[i].left - part.left < pad - 0.5 || part.right - texts[i].right < pad - 0.5) bare.push(c.textContent); });
+        }
+        return { apart, bare, split: split.length, sideways: scroller().scrollWidth - scroller().clientWidth };
+      });
+      if (at.apart.length || at.sideways) parted.push([width, at.apart, at.sideways]);
+      if (at.bare.length) cut.push([width, at.bare]);
+      broken += at.split;
+    }
+    check(`${theme}: an icon stays with the first letter at every break, and each part of broken code has its ground`, parted.length === 0 && cut.length === 0 && broken > 20, { parted, cut, broken });
+
+    for (const width of [900, 280]) {
+      await page.setViewportSize({ width, height: 860 });
+      const lists = await page.evaluate(async () => {
+        await frame();
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        const at = (selector) => { const r = document.createRange(); r.selectNodeContents(document.querySelector(selector)); return r.getClientRects()[0].left / rem; };
+        const top = (e) => e.getBoundingClientRect();
+        const items = [...document.querySelectorAll(".md > ol > li:first-child > ul > li")];
+        return {
+          steps: [at(".md > ol > li") - top(document.querySelector(".md")).left / rem, at(".md ol > li > ul > li") - at(".md > ol > li"), at(".md li li li") - at(".md ol > li > ul > li")],
+          between: (top(items[1]).top - top(items[0]).bottom) / rem, room: top(document.querySelector(".md li li li")).width / rem,
+        };
+      });
+      const wanted = width === 900 ? 2.75 : 1.5;
+      check(`${theme} ${width}: each level of a list steps in alike, items follow without a gap`, lists.steps.every((s) => Math.abs(s - wanted) < 0.35) && lists.between === 0 && lists.room > 8, lists);
+      await shot(page, `prose-${theme}-${width}`);
+    }
+
+    await page.setViewportSize({ width: 960, height: 860 });
+    await show(`${answer}\n\n${icons}`, { fontFamily: "Google Sans", fontSize: 15, width: 870 });
+    await shot(page, `prose-${theme}-google-sans`);
+    const own = await page.evaluate(async () => {
+      send({ type: "theme", dark: document.documentElement.dataset.theme === "dark", look: look({ codeFamily: "Courier New", codeColor: "#123456" }) });
+      await frame(); await frame();
+      const of = (selector) => { const s = getComputedStyle(document.querySelector(selector)); return [s.fontFamily.split(",")[0], s.color]; };
+      return { inline: of(".md li code"), block: of(".code code"), keyword: of(".hljs-keyword") };
+    });
+    check(`${theme}: the code font set is that of all code, the colour that of code within the text`, own.inline[0] === '"Courier New"' && own.block[0] === '"Courier New"' && own.inline[1] === "rgb(18, 52, 86)" && own.block[1] !== own.inline[1] && own.keyword[1] !== own.inline[1], own);
+    check(`${theme}: prose, no errors`, errors.length === 0, errors);
+    await close();
+  }
 }
 
 /** The scrollbars, seen as what is painted in their strip: the page cannot be asked how they look. */
@@ -817,7 +931,7 @@ async function keyboard() {
   await close();
 }
 
-const parts = { looks, appearance, lines, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+const parts = { looks, appearance, lines, prose, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

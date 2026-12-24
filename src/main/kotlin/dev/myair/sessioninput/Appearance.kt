@@ -64,15 +64,16 @@ enum class SessionWidth(val wire: String, val em: Float?, private val label: Str
 
 /**
  * How every session view looks. The defaults follow the IDE and its theme. [fontFamily] and [fontSize] are null for the
- * IDE's; [widthPx] counts with [SessionWidth.CUSTOM] only. No value that breaks a rule can be made.
+ * IDE's, [codeFamily] for the one built into the page; [code] is the colour of code within the text; [widthPx] counts with [SessionWidth.CUSTOM] only. No value that breaks a rule can be made.
  */
 data class SessionAppearance(
     val fontFamily: String? = null, val fontSize: Int? = null, val text: ThemeColor = ThemeColor(),
     val promptStyle: PromptStyle = PromptStyle.BLOCK, val promptBackground: ThemeColor = ThemeColor(), val promptBold: Boolean = false, val promptMarkdown: Boolean = false,
     val width: SessionWidth = SessionWidth.MEDIUM, val widthPx: Int = 900,
+    val codeFamily: String? = null, val code: ThemeColor = ThemeColor(),
 ) {
     init {
-        require(fontFamily == null || isFontFamily(fontFamily)) { "\"$fontFamily\" is no name of a font" }
+        for (family in listOfNotNull(fontFamily, codeFamily)) require(isFontFamily(family)) { "\"$family\" is no name of a font" }
         require(fontSize == null || fontSize in FONT_SIZES) { "font size $fontSize is not in $FONT_SIZES" }
         require(widthPx in WIDTHS_PX) { "width $widthPx is not in $WIDTHS_PX" }
     }
@@ -91,6 +92,9 @@ data class SessionAppearance(
         if (fontSize != null) o.addProperty("fontSize", fontSize)
         text.light?.let { o.addProperty("textLight", it.hex) }
         text.dark?.let { o.addProperty("textDark", it.hex) }
+        if (codeFamily != null) o.addProperty("codeFamily", codeFamily)
+        code.light?.let { o.addProperty("codeLight", it.hex) }
+        code.dark?.let { o.addProperty("codeDark", it.hex) }
         if (promptStyle != default.promptStyle) o.addProperty("promptStyle", promptStyle.wire)
         promptBackground.light?.let { o.addProperty("promptLight", it.hex) }
         promptBackground.dark?.let { o.addProperty("promptDark", it.hex) }
@@ -127,6 +131,7 @@ data class SessionAppearance(
                 ThemeColor(color("promptLight"), color("promptDark")), flag("promptBold"), flag("promptMarkdown"),
                 string("width")?.let { wire -> requireNotNull(SessionWidth.entries.find { it.wire == wire }) { "unknown width \"$wire\"" } } ?: default.width,
                 int("widthPx") ?: default.widthPx,
+                string("codeFamily"), ThemeColor(color("codeLight"), color("codeDark")),
             )
             require(left.isEmpty()) { "unknown ${left.joinToString()}" }
             return read
@@ -135,10 +140,11 @@ data class SessionAppearance(
 }
 
 /** The page's own colours (`session.css`), by which a contrast is judged where the user set none. */
-private class Ground(val name: String, val dark: Boolean, val text: Rgb, val page: Rgb, val prompt: Rgb)
+private class Ground(val name: String, val dark: Boolean, val text: Rgb, val page: Rgb, val prompt: Rgb, val code: Rgb, val codeGround: Rgb)
 
 private val GROUNDS = listOf(
-    Ground("light", false, Rgb(0x1F2024), Rgb(0xFFFFFF), Rgb(0xEDF3FF)), Ground("dark", true, Rgb(0xDFE1E5), Rgb(0x1E1F22), Rgb(0x25324D)),
+    Ground("light", false, Rgb(0x1F2024), Rgb(0xFFFFFF), Rgb(0xEDF3FF), Rgb(0x3E5270), Rgb(0xF2F3F5)),
+    Ground("dark", true, Rgb(0xDFE1E5), Rgb(0x1E1F22), Rgb(0x25324D), Rgb(0xB3C5E0), Rgb(0x2B2D30)),
 )
 
 /** What WCAG asks of text of an ordinary size. */
@@ -161,9 +167,9 @@ fun contrast(a: Rgb, b: Rgb): Double {
 fun contrastWarnings(looks: SessionAppearance): List<String> = GROUNDS.flatMap { ground ->
     val text = looks.text.of(ground.dark) ?: ground.text
     val prompt = if (looks.promptStyle == PromptStyle.PLAIN) null else looks.promptBackground.of(ground.dark) ?: ground.prompt
-    fun warning(what: String, on: Rgb) = contrast(text, on).takeIf { it < ENOUGH_CONTRAST }?.let {
+    fun warning(what: String, on: Rgb, color: Rgb = text) = contrast(color, on).takeIf { it < ENOUGH_CONTRAST }?.let {
         // Rounded down: 4.46 is not enough and must not read as 4.5.
         "$what in the ${ground.name} theme is hard to read: contrast ${String.format(Locale.ROOT, "%.1f", kotlin.math.floor(it * 10) / 10)}:1, below $ENOUGH_CONTRAST:1"
     }
-    listOfNotNull(warning("Text", ground.page), prompt?.let { warning("Your messages' text", it) })
+    listOfNotNull(warning("Text", ground.page), warning("Code", ground.codeGround, looks.code.of(ground.dark) ?: ground.code), prompt?.let { warning("Your messages' text", it) })
 }

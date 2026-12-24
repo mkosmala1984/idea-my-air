@@ -23,6 +23,7 @@ import java.awt.Color
 import java.awt.Component
 import java.awt.Font
 import java.awt.GraphicsEnvironment
+import java.awt.font.FontRenderContext
 import java.nio.file.Path
 import java.util.Locale
 import javax.swing.DefaultComboBoxModel
@@ -33,8 +34,8 @@ import javax.swing.SpinnerNumberModel
 import javax.swing.event.DocumentEvent
 import kotlin.io.path.listDirectoryEntries
 
-/** Stands for the IDE's own font in the list. */
-private const val IDE_FONT = ""
+/** Stands for the font a session has when none is chosen, in both lists. */
+private const val DEFAULT_FONT = ""
 
 /** The controls for a [SessionAppearance]. [changed] gets every choice of the user's at once, and nothing [show] puts there. */
 internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit) {
@@ -43,19 +44,20 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
     private var syncing = false
 
     /** Null until they are read. */
-    private var installed: List<String>? = null
-    private val family = ComboBox(DefaultComboBoxModel(arrayOf(IDE_FONT))).apply {
-        renderer = SimpleListCellRenderer.create("") { name -> if (name == IDE_FONT) "The IDE's font" else if (installed?.contains(name) == false) "$name (not installed)" else name }
-        accessibleContext.accessibleName = "Font"
-    }
+    private var installed: PageFonts? = null
+    private val family = fontList("Font", "The IDE's font")
+    private val codeFamily = fontList("Code font", "JetBrains Mono (built in)")
     private val size = JSpinner(SpinnerNumberModel(FONT_SIZES.first, FONT_SIZES.first, FONT_SIZES.last, 1))
     private val textLight = ColorField("Text color in the light theme")
     private val textDark = ColorField("Text color in the dark theme")
+    private val codeLight = ColorField("Code color in the light theme")
+    private val codeDark = ColorField("Code color in the dark theme")
     private val style = ComboBox(PromptStyle.entries.toTypedArray())
     private val bold = JBCheckBox("Bold")
     private val markdown = JBCheckBox("Formatted as Markdown")
     private val promptLight = ColorField("Background of your messages in the light theme")
     private val promptDark = ColorField("Background of your messages in the dark theme")
+    private val colors = listOf(textLight, textDark, codeLight, codeDark, promptLight, promptDark)
     private val width = ComboBox(SessionWidth.entries.toTypedArray())
     private val pixels = JSpinner(SpinnerNumberModel(WIDTHS_PX.first, WIDTHS_PX.first, WIDTHS_PX.last, 10))
     private val told = wrapped("", { JBUI.Fonts.label() }, UIUtil.getErrorForeground())
@@ -79,7 +81,14 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
             cell(textLight)
             label("Dark theme")
             cell(textDark)
-        }.rowComment("Empty for the theme's own. Code keeps its font and follows the size.")
+        }.rowComment("Empty for the theme's own.")
+        row("Code font:") { cell(codeFamily) }.rowComment("Its size follows the text's.")
+        row("Code color:") {
+            label("Light theme")
+            cell(codeLight)
+            label("Dark theme")
+            cell(codeDark)
+        }.rowComment("Of code within the text; blocks and diffs keep the colors of their syntax.")
         row("Your messages:") {
             cell(style)
             cell(bold)
@@ -100,8 +109,8 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
     }
 
     init {
-        ComboboxSpeedSearch.installOn(family)
-        family.addActionListener { choose { copy(fontFamily = family.item.takeIf { it != IDE_FONT }) } }
+        family.addActionListener { choose { copy(fontFamily = family.item.takeIf { it != DEFAULT_FONT }) } }
+        codeFamily.addActionListener { choose { copy(codeFamily = this@AppearanceEditor.codeFamily.item.takeIf { it != DEFAULT_FONT }) } }
         size.addChangeListener { choose { copy(fontSize = (size.value as Int).takeIf { it != SessionLooks.ideFont.size }) } }
         style.addActionListener { choose { copy(promptStyle = style.item) } }
         bold.addActionListener { choose { copy(promptBold = bold.isSelected) } }
@@ -109,8 +118,8 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
         width.addActionListener { choose { copy(width = this@AppearanceEditor.width.item) } }
         pixels.addChangeListener { choose { copy(widthPx = pixels.value as Int) } }
         ApplicationManager.getApplication().executeOnPooledThread {
-            val names = pageFonts()
-            ApplicationManager.getApplication().invokeLater({ installed = names; sync() }, ModalityState.any())
+            val fonts = pageFonts()
+            ApplicationManager.getApplication().invokeLater({ installed = fonts; sync() }, ModalityState.any())
         }
         sync()
     }
@@ -119,7 +128,7 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
     fun show(looks: SessionAppearance, problem: String?) {
         value = looks
         this.problem = problem
-        for (field in listOf(textLight, textDark, promptLight, promptDark)) field.forget()
+        for (field in colors) field.forget()
         sync()
     }
 
@@ -134,12 +143,13 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
     private fun sync() {
         syncing = true
         try {
-            val chosen = value.fontFamily
-            family.model = DefaultComboBoxModel((listOf(IDE_FONT) + (listOfNotNull(chosen) + installed.orEmpty()).distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)).toTypedArray())
-            family.selectedItem = chosen ?: IDE_FONT
+            family.offer(value.fontFamily, installed?.all.orEmpty())
+            codeFamily.offer(value.codeFamily, installed?.monospaced.orEmpty())
             size.value = (value.fontSize ?: SessionLooks.ideFont.size).coerceIn(FONT_SIZES)
             textLight.show(value.text.light)
             textDark.show(value.text.dark)
+            codeLight.show(value.code.light)
+            codeDark.show(value.code.dark)
             style.selectedItem = value.promptStyle
             bold.isSelected = value.promptBold
             markdown.isSelected = value.promptMarkdown
@@ -157,9 +167,21 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
         tell()
     }
 
+    /** A list of fonts whose first entry, [default], is that of a session where none is chosen. */
+    private fun fontList(name: String, default: String) = ComboBox(DefaultComboBoxModel(arrayOf(DEFAULT_FONT))).apply {
+        renderer = SimpleListCellRenderer.create("") { font -> if (font == DEFAULT_FONT) default else if (installed?.all?.contains(font) == false) "$font (not installed)" else font }
+        accessibleContext.accessibleName = name
+        ComboboxSpeedSearch.installOn(this)
+    }
+
+    private fun ComboBox<String>.offer(chosen: String?, fonts: List<String>) {
+        model = DefaultComboBoxModel((listOf(DEFAULT_FONT) + (listOfNotNull(chosen) + fonts).distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)).toTypedArray())
+        selectedItem = chosen ?: DEFAULT_FONT
+    }
+
     private fun tell() {
         val text = (listOfNotNull(problem?.let { "The saved look cannot be read, so the defaults are shown: $it" }) +
-            listOf(textLight, textDark, promptLight, promptDark).mapNotNull { it.mistake } + contrastWarnings(value)).joinToString("\n")
+            colors.mapNotNull { it.mistake } + contrastWarnings(value)).joinToString("\n")
         if (told.text == text) return
         told.text = text
         told.parent?.revalidate()
@@ -211,6 +233,8 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
             when (this@ColorField) {
                 textLight -> copy(text = text.copy(light = color))
                 textDark -> copy(text = text.copy(dark = color))
+                codeLight -> copy(code = code.copy(light = color))
+                codeDark -> copy(code = code.copy(dark = color))
                 promptLight -> copy(promptBackground = promptBackground.copy(light = color))
                 else -> copy(promptBackground = promptBackground.copy(dark = color))
             }
@@ -242,18 +266,26 @@ private val CHOOSING = object : ColorPickerListener {
 /** Fonts of Java's own that no other program knows. */
 private val LOGICAL = setOf(Font.DIALOG, Font.DIALOG_INPUT, Font.SANS_SERIF, Font.SERIF, Font.MONOSPACED)
 
+private class PageFonts(val all: List<String>, val monospaced: List<String>)
+
 /**
  * The fonts both Swing and the page can show. Java also lists those the IDE's runtime brings along, which a browser does
  * not find unless they are installed in Windows as well. Not for the EDT.
  */
-private fun pageFonts(): List<String> {
+private fun pageFonts(): PageFonts {
     val brought = Path.of(System.getProperty("java.home"), "lib", "fonts").listDirectoryEntries("*.{ttf,otf}")
         .flatMap { file -> Font.createFonts(file.toFile()).map { it.getFamily(Locale.ROOT) } }.toSet()
     val key = """SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"""
     val inWindows = listOf(WinReg.HKEY_LOCAL_MACHINE, WinReg.HKEY_CURRENT_USER)
         .flatMap { root -> if (Advapi32Util.registryKeyExists(root, key)) Advapi32Util.registryGetValues(root, key).keys else emptySet() }
-    return GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames(Locale.ROOT)
+    val all = GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames(Locale.ROOT)
         .filter { name -> isFontFamily(name) && name !in LOGICAL && (name !in brought || inWindows.any { it.startsWith(name) }) }
+    val context = FontRenderContext(null, true, true)
+    val monospaced = all.filter { name ->
+        val font = Font(name, Font.PLAIN, 100)
+        font.canDisplayUpTo("iWm0") < 0 && "iWm0".map { font.getStringBounds(it.toString(), context).width }.distinct().size == 1
+    }
+    return PageFonts(all, monospaced)
 }
 
 /** Opens the look of the session views under the button [anchor], or in the middle of any larger one; every choice shows in all of them at once and is kept. */

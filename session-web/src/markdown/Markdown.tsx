@@ -5,6 +5,7 @@ import { useActions } from "../actions";
 import { Guard } from "../thread/Guard";
 import { BlockParser, type Block } from "./blocks";
 import { FenceView } from "./fences";
+import { FileIcon } from "./FileIcon";
 import { linkMessage } from "./links";
 
 export function Markdown({ text, streaming }: { text: string; streaming: boolean }) {
@@ -138,7 +139,8 @@ export function Link({ url, children }: { url: string; children: ReactNode }) {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Enter") open();
   };
-  return <a role="link" tabIndex={0} title={url} onClick={open} onKeyDown={onKeyDown}><InLink.Provider value={true}>{children}</InLink.Provider></a>;
+  const file = message.type === "openFile" ? message.path : null;
+  return <a role="link" className={file === null ? undefined : "file"} tabIndex={0} title={url} onClick={open} onKeyDown={onKeyDown}>{file !== null && <FileIcon path={file} />}<InLink.Provider value={true}>{children}</InLink.Provider></a>;
 }
 
 function Image({ alt, url }: { alt?: string | null; url: string }) {

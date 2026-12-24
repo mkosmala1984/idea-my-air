@@ -52,7 +52,8 @@ object SessionLooks {
     /** The width of the column in a tab [available] pixels wide. */
     fun columnWidth(available: Int): Int = minOf(available, appearance.columnWidth(fontSize) ?: available)
 
-    val monoFont: Font get() = Font(EditorColorsManager.getInstance().globalScheme.editorFontName, Font.PLAIN, fontSize - 1)
+    /** For code in the requests: the user's code font, else the editor's. */
+    val monoFont: Font get() = Font(appearance.codeFamily ?: EditorColorsManager.getInstance().globalScheme.editorFontName, Font.PLAIN, fontSize - 1)
 }
 
 /** Hears on the EDT that [MyAirSettings.appearance] changed. */

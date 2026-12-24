@@ -83,6 +83,7 @@ How the thread looks, set by the user and resolved by the plugin for the one the
 
 ```
 Look   { fontFamily: string | null, fontSize, textColor: "#rrggbb" | null,
+         codeFamily: string | null, codeColor: "#rrggbb" | null,
          promptStyle: "block" | "bubble" | "plain", promptColor: "#rrggbb" | null, promptBold, promptMarkdown,
          width: number | null }
 ```

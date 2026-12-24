@@ -18,7 +18,7 @@
     "interrupt": [],
     "scriptError": ["message"]
   },
-  "look": ["fontFamily", "fontSize", "textColor", "promptStyle", "promptColor", "promptBold", "promptMarkdown", "width"],
+  "look": ["fontFamily", "fontSize", "textColor", "codeFamily", "codeColor", "promptStyle", "promptColor", "promptBold", "promptMarkdown", "width"],
   "promptStyles": ["block", "bubble", "plain"],
   "turn": ["id", "prompt", "state", "started", "ended", "items"],
   "prompt": ["text", "images", "time"],
