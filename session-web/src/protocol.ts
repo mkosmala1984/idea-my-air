@@ -23,7 +23,9 @@ export type PluginMessage =
   | { type: "reset"; turns: Turn[]; dark: boolean; fontSize: number }
   | { type: "turn"; turn: Turn }
   | { type: "delta"; turn: string; item: string; text: string }
-  | { type: "theme"; dark: boolean; fontSize: number };
+  | { type: "theme"; dark: boolean; fontSize: number }
+  /** Escape was pressed beside the page while it shows an enlarged diagram. */
+  | { type: "closeEnlarged" };
 
 export type PageMessage =
   | { type: "ready" }
@@ -31,6 +33,10 @@ export type PageMessage =
   | { type: "openFile"; path: string; line: number | null }
   | { type: "openDiff"; turn: string; item: string }
   | { type: "copy"; text: string }
+  /** An enlarged diagram covers the page, or no longer does: Escape is its key meanwhile. */
+  | { type: "enlarged"; open: boolean }
+  /** Escape was pressed in the page and nothing there took it. */
+  | { type: "interrupt" }
   | { type: "scriptError"; message: string };
 
 type Fields = Record<string, unknown>;

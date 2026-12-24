@@ -48,7 +48,8 @@ fun retargetOpenTabs(
         val open = shownSessionFiles(editors)
         for (file in open + SessionTerminals.getInstance().detached().filter { it.first == project }.map { it.second }) {
             // By pid or job rather than session id: another process may run the same session ("Open Anyway").
-            val (sessionId, title, status) = retarget(file.sessionId, file.title, file.pid, file.job, live, titles)
+            val (sessionId, title, registered) = retarget(file.sessionId, file.title, file.pid, file.job, live, titles)
+            val status = registered ?: if (SessionTerminals.getInstance().waitsForTrust(file)) SessionStatus.NEEDS_INPUT else null
             val isUnread = sessionId in unread
             val mark = tabMark(file.project, heads[workDirs[sessionId] ?: file.cwd], heads[file.project], base, heads[base])
             if (sessionId == file.sessionId && title == file.title && status == file.status && isUnread == file.unread && mark == file.mark) continue

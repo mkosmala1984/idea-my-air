@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useActions } from "../actions";
 import { CodeBlock, type Fence } from "../markdown/fences";
 import { CopyButton } from "../thread/CopyButton";
 import { useFold } from "../thread/folds";
@@ -63,14 +64,26 @@ function Picture({ drawing }: { drawing: Drawn }) {
   );
 }
 
+const enlarged = () => document.querySelector<HTMLDialogElement>("dialog.enlarged[open]");
+
+/** Whether a diagram covers the page. */
+export const isEnlarged = () => enlarged() !== null;
+
+export const closeEnlarged = () => enlarged()?.close();
+
 /** The diagram over the whole page. The browser's own dialog keeps the keyboard in it and gives the focus back. */
 function Enlarged({ drawing, onClose }: { drawing: Drawn; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const { post } = useActions();
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
-    return () => dialog.close();
-  }, []);
+    post({ type: "enlarged", open: true });
+    return () => {
+      dialog.close();
+      post({ type: "enlarged", open: false });
+    };
+  }, [post]);
   return (
     <dialog ref={ref} className="enlarged" aria-label="Enlarged diagram" onClose={onClose}>
       <div className="fig-head"><span>diagram</span><span className="gap" /><button type="button" onClick={() => ref.current!.close()}>Close</button></div>

@@ -7,10 +7,12 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.myair.sessionview.PermissionRequest
@@ -26,6 +28,8 @@ import java.awt.event.KeyEvent
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -39,10 +43,13 @@ private const val TERMINAL_COMMANDS = "dev.myair.sessioninput.terminalCommands"
  * The bottom of the session view: the message field and, docked above it, the permission or question claude waits for.
  * [dir] is the session's directory. It knows nothing of the thread's page or the tab: whoever holds it calls [attach]
  * before the host starts, [started] when it has, and passes on what the host's listener is told. It outlives the host, so
- * what is being written stays when the session goes to the terminal and comes back in another one. [attach] and [focusRequest]
- * are for the EDT, the rest for any thread.
+ * what is being written stays when the session goes to the terminal and comes back in another one; [drafts] keeps it past the
+ * tab and the IDE, under the id of [session], which [info] and [attach] move on. [escaped] takes Escape first and says
+ * whether it did. [attach], [insert] and [focusRequest] are for the EDT, the rest for any thread.
  */
-class SessionInput(private val dir: Path, parent: Disposable) : JPanel(ColumnLayout()), SessionHost.Listener {
+class SessionInput(
+    private val dir: Path, @Volatile private var session: String, private val drafts: SessionDrafts, parent: Disposable, escaped: () -> Boolean = { false },
+) : JPanel(ColumnLayout()), SessionHost.Listener {
     private var host: SessionHost? = null
     private var running = false
     private var status: String? = "Starting Claude..."
@@ -51,14 +58,25 @@ class SessionInput(private val dir: Path, parent: Disposable) : JPanel(ColumnLay
     private var card: RequestCard? = null
     private var shownRequest: String? = null
     @Volatile private var disposed = false
+
+    /** Drafts are read and written in order here. */
+    private val draftIo = AppExecutorUtil.createBoundedApplicationPoolExecutor("My Air session draft", 1)
+
+    /** The draft of before is in the field; until then what is typed must not take its place on the disk. */
+    private var draftRead = false
+    private var unsaved = false
+    private val saving = Timer(SAVE_DELAY_MS) { save() }.apply { isRepeats = false }
     private val refreshing = AtomicBoolean()
 
     private val chips = SettingChips(::edt) { composer.tell(it) }
-    private val composer: SessionComposer = SessionComposer(dir, PromptHistory(::prompts), chips.component, ::send, ::interrupt, parent)
+    private val composer: SessionComposer = SessionComposer(dir, PromptHistory(::prompts), chips.component, ::send, ::interrupt, escaped, ::edited, parent)
     private val requestPlace = clear(BorderLayout())
 
     /** A message goes from the queue to the thread at once when claude is idle: shown for that moment it would only flicker. */
     private val queueDelay = Timer(QUEUE_DELAY_MS) { refresh(showQueue = true) }.apply { isRepeats = false }
+
+    /** The model, effort and permission mode the user changed in this session, as flags for its next process. */
+    val settingFlags: List<String> get() = chips.flags
 
     /** Where the focus goes when the session is shown. */
     val focusTarget: JComponent get() = composer.field
@@ -69,17 +87,76 @@ class SessionInput(private val dir: Path, parent: Disposable) : JPanel(ColumnLay
         add(clear(VerticalLayout(JBUI.scale(8))).apply { add(requestPlace); add(composer) })
         shortcut(KeyEvent.VK_UP) { focusRequest() }
         shortcut(KeyEvent.VK_DOWN) { focusTarget.requestFocusInWindow() }
-        Disposer.register(parent) { disposed = true; queueDelay.stop() }
+        Disposer.register(parent) {
+            // Waited for: the tab may open again at once, and the IDE may be exiting.
+            save()?.get(SAVE_LIMIT_SECONDS, TimeUnit.SECONDS)
+            disposed = true
+            queueDelay.stop()
+            saving.stop()
+        }
         show(working = false, queued = emptyList())
+        readDraft()
     }
 
     private fun shortcut(key: Int, run: () -> Unit) = object : DumbAwareAction() {
         override fun actionPerformed(e: AnActionEvent) = run()
     }.registerCustomShortcutSet(CustomShortcutSet(KeyStroke.getKeyStroke(key, InputEvent.ALT_DOWN_MASK)), this)
 
-    /** Takes [host], not started yet, in place of the one before, which has ended. */
-    fun attach(host: SessionHost) {
+    private fun readDraft() {
+        val from = session
+        draftIo.execute {
+            val draft = runCatching { drafts.read(from) }
+            edt {
+                draft.onSuccess { if (it != null) composer.putBack(it) }.onFailure {
+                    logger<SessionInput>().error("Cannot read the draft of session $from", it)
+                    composer.tell("The message you were writing cannot be read: ${it.message}")
+                }
+                draftRead = true
+                if (unsaved) saving.restart()
+            }
+        }
+    }
+
+    private fun edited() {
+        unsaved = true
+        if (draftRead) saving.restart()
+    }
+
+    /** Null when there is nothing to save, or not yet. */
+    private fun save(): Future<*>? {
+        if (!unsaved || !draftRead) return null
+        val draft = composer.draft() ?: return null
+        val to = session
+        unsaved = false
+        return draftIo.submit { keeping { drafts.write(to, draft) } }
+    }
+
+    private fun keeping(write: () -> Unit) = try {
+        write()
+    } catch (e: Exception) {
+        logger<SessionInput>().error("Cannot save a draft", e)
+        edt { composer.tell("The message you are writing is not saved: ${e.message}") }
+    }
+
+    /** `/clear` goes on in another session, and what is being written goes with it. */
+    private fun moveTo(next: String) {
+        if (next == session) return
+        val before = session
+        session = next
+        draftIo.execute { keeping { drafts.write(before, Draft("", emptyList())) } }
+        edited()
+    }
+
+    /** Writes [text] into the message where the caret is, for the user to finish and send. */
+    fun insert(text: String) {
+        composer.insert(text)
+        focusTarget.requestFocusInWindow()
+    }
+
+    /** Takes [host] of [session], not started yet, in place of the one before, which has ended. */
+    fun attach(host: SessionHost, session: String) {
         check(!running) { "the session before still runs" }
+        moveTo(session)
         this.host = host
         status = "Starting Claude..."
         requests.clear()
@@ -120,6 +197,7 @@ class SessionInput(private val dir: Path, parent: Disposable) : JPanel(ColumnLay
     override fun requestWithdrawn(id: String) = edt { requests.remove(id); showRequest() }
 
     override fun info(info: SessionInfo) = edt {
+        moveTo(info.sessionId)
         composer.terminalOnly = info.terminalCommands.toSet()
         PropertiesComponent.getInstance().setList(TERMINAL_COMMANDS, info.terminalCommands)
         chips.modelIs(info.model)
@@ -130,13 +208,18 @@ class SessionInput(private val dir: Path, parent: Disposable) : JPanel(ColumnLay
 
     override fun ended(end: ProcessEnd) {
         val unread = attached().unread
+        // The tab is gone, so they go straight to its draft; this thread, as the IDE may be exiting.
+        if (disposed) {
+            if (unread.isNotEmpty()) keeping { drafts.write(session, returned(unread, drafts.read(session))) }
+            return
+        }
         edt {
             running = false
             status = if (end.requested) "Claude is not running." else "Claude ended (exit code ${end.exitCode}). Your message is kept."
             requests.clear()
             showRequest()
             chips.ended()
-            if (unread.isNotEmpty()) composer.putBack(unread)
+            if (unread.isNotEmpty()) composer.putBack(returned(unread, null))
             show(working = false, queued = emptyList())
         }
     }
@@ -173,10 +256,12 @@ class SessionInput(private val dir: Path, parent: Disposable) : JPanel(ColumnLay
         val request = requests.current
         if (request?.id != shownRequest) {
             val focused = UIUtil.isFocusAncestor(requestPlace)
+            // Before the card goes, or Swing gives the focus to whatever comes next, which is the page.
+            if (focused) focusTarget.requestFocusInWindow()
             shownRequest = request?.id
             requestPlace.removeAll()
             card = request?.let(::cardOf)?.also { requestPlace.add(it, BorderLayout.CENTER) }
-            if (focused) card?.takeFocus() ?: focusTarget.requestFocusInWindow()
+            if (focused) card?.takeFocus()
         }
         card?.waiting(requests.size - 1)
         requestPlace.isVisible = card != null
@@ -226,6 +311,8 @@ class SessionInput(private val dir: Path, parent: Disposable) : JPanel(ColumnLay
 
     private companion object {
         const val QUEUE_DELAY_MS = 400
+        const val SAVE_DELAY_MS = 500
+        const val SAVE_LIMIT_SECONDS = 3L
         const val MAX_COMPARED = 5_000_000L
     }
 }

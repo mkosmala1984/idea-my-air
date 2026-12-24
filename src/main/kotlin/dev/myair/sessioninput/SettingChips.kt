@@ -31,6 +31,15 @@ data class RunningSettings(val models: List<ModelChoice>, val model: String?, va
     }
 }
 
+/** The flags of `claude`, with values, for what [now] has another way than the session started with ([first]). */
+fun changedFlags(first: RunningSettings, now: RunningSettings): Map<String, String> = buildMap {
+    fun flag(name: String, was: String?, value: String?) { if (was != null && value != null && was != value) put(name, value) }
+    flag("--model", first.model, now.model)
+    flag("--effort", first.effort, now.effort)
+    // The stream calls the mode the flag calls `manual` by its older name.
+    flag("--permission-mode", first.mode, now.mode?.let { if (it == "default") "manual" else it })
+}
+
 /**
  * The chips for the model, effort and permission mode of the running [process]. A chip shows a change once claude took it;
  * [failed] tells what it answered otherwise. [edt] runs what a reply brings.
@@ -38,6 +47,13 @@ data class RunningSettings(val models: List<ModelChoice>, val model: String?, va
 internal class SettingChips(private val edt: (() -> Unit) -> Unit, private val failed: (String) -> Unit) {
     private var process: SessionProcess? = null
     private var now = RunningSettings(emptyList(), null, null, null)
+
+    /** What this process started with, as far as it has told. */
+    private var first = now
+    private val kept = LinkedHashMap<String, String>()
+
+    /** The flags that give the session's next process what was changed in this one and those before; each is lost with its process otherwise. */
+    val flags: List<String> get() = (kept + changedFlags(first, now)).flatMap { (flag, value) -> listOf(flag, value) }
     private val model = Chip(CLAUDE_ICON) { chip ->
         choose(chip, now.models, now.choice, { it.displayName }, { it.description }, above = true) { picked ->
             change(chip, process!!.setModel(picked.value)) { model -> update(now.copy(model = model)); refresh() }
@@ -63,7 +79,9 @@ internal class SettingChips(private val edt: (() -> Unit) -> Unit, private val f
 
     fun started(process: SessionProcess, models: List<ModelChoice>, mode: String?) {
         this.process = process
-        update(RunningSettings(models, null, null, mode))
+        kept += changedFlags(first, now)
+        first = RunningSettings(models, null, null, mode)
+        update(first)
         refresh()
     }
 
@@ -82,7 +100,10 @@ internal class SettingChips(private val edt: (() -> Unit) -> Unit, private val f
         asked.settings().whenComplete { settings, e ->
             edt {
                 if (process !== asked) return@edt
-                if (e == null) update(now.copy(model = settings.model, effort = settings.effort)) else if (!isEnd(e)) failed("Cannot read the session's settings: ${words(e)}")
+                if (e == null) {
+                    update(now.copy(model = settings.model, effort = settings.effort))
+                    first = first.copy(model = first.model ?: settings.model, effort = first.effort ?: settings.effort)
+                } else if (!isEnd(e)) failed("Cannot read the session's settings: ${words(e)}")
             }
         }
     }

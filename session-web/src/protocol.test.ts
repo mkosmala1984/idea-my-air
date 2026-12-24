@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { installBridge } from "./bridge";
 import { parseMessage, type PageMessage, type PluginMessage } from "./protocol";
 import { sampleTurns, streamTurn } from "./sample";
-import { reduce, type Thread } from "./store";
+import { reduce, type Thread, type ThreadMessage } from "./store";
 import { text, tool, turn } from "./testing";
 
 const EMPTY: Thread = { epoch: 0, turns: [], dark: false, fontSize: 14 };
@@ -48,7 +48,7 @@ describe("the thread", () => {
 
   it("follows the sample's stream to its end", async () => {
     let thread = EMPTY;
-    const send = (message: PluginMessage) => void (thread = reduce(thread, parse(message)));
+    const send = (message: PluginMessage) => void (thread = reduce(thread, parse(message) as ThreadMessage));
     await streamTurn(send, "live", 0);
     expect(thread.turns[0]).toMatchObject({ state: "done" });
     expect(thread.turns[0].items.map((i) => i.id)).toEqual(["s1", "s2", "s3", "s4"]);

@@ -222,7 +222,9 @@ class ClaudeSessionsService : Disposable {
         val byProfile = readers.scanners.mapValues { (profile, scanner) -> if (profile.isDefault) scanner.scan(desktop.read()) else scanner.scan() }
         val sessions = mergeSessions(byProfile).map { if (briefs) it else it.copy(brief = null) }
         indexConversations(sessions.mapNotNull { it.transcript })
-        val live = mergeLive(readers.registries.mapValues { it.value.read() })
+        // A process that has the session after all counts more than the question whether to start one.
+        val live = ApplicationManager.getApplication().getServiceIfCreated(SessionTerminals::class.java)?.waitingForTrust().orEmpty() +
+            mergeLive(readers.registries.mapValues { it.value.read() })
         val ids = sessions.mapTo(HashSet()) { it.id }
         // Together, so a new session in a worktree finds its project among the directories the others ran in.
         val (scanned, unscanned) = inProjects(sessions + unscannedSessions(sessions, live), ::report).partition { it.id in ids }

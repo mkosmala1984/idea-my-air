@@ -24,4 +24,13 @@ class RunningSettingsTest {
         assertContains(RunningSettings(models, "someone-elses", null, null).noEffort!!, "someone-elses")
         assertEquals("Not known yet", RunningSettings(emptyList(), null, null, null).noEffort)
     }
+
+    @Test fun `what the user changed in a session goes to its next process, and nothing else`() {
+        val first = RunningSettings(models, "claude-opus-5-6", "high", "auto")
+        assertEquals(emptyMap(), changedFlags(first, first))
+        assertEquals(mapOf("--permission-mode" to "manual"), changedFlags(first, first.copy(mode = "default")))
+        assertEquals(mapOf("--model" to "claude-haiku-4-5", "--effort" to "low"), changedFlags(first, first.copy(model = "claude-haiku-4-5", effort = "low")))
+        // Not told yet is no change.
+        assertEquals(emptyMap(), changedFlags(first.copy(model = null, effort = null), first))
+    }
 }

@@ -59,7 +59,10 @@ class SessionProcess(command: List<String>, dir: Path, env: Map<String, String?>
 
     private val process: Process = processBuilder(command.map(::windowsArgument), dir, env).start()
     private val replies = ConcurrentHashMap<String, CompletableFuture<JsonObject>>()
-    private val open = ConcurrentHashMap<String, PermissionRequest>()
+    private val open = LinkedHashMap<String, PermissionRequest>().let { java.util.Collections.synchronizedMap(it) }
+
+    /** What claude waits for, neither answered nor withdrawn, oldest first. */
+    val requests: List<PermissionRequest> get() = synchronized(open) { open.values.toList() }
     private val closing = AtomicBoolean()
     private val stderr = ArrayDeque<String>()
     private val end = CompletableFuture<ProcessEnd>()
@@ -236,7 +239,7 @@ class SessionProcess(command: List<String>, dir: Path, env: Map<String, String?>
         stderrReader.join(PIPE_GRACE_MS)
         val result = ProcessEnd(code, closing.get(), synchronized(stderr) { stderr.joinToString("\n") })
         stdin.shutdown()
-        open.keys.toList().forEach { if (open.remove(it) != null) listener.requestWithdrawn(it) }
+        requests.forEach { if (open.remove(it.id) != null) listener.requestWithdrawn(it.id) }
         try {
             listener.ended(result)
         } finally {

@@ -21,7 +21,10 @@ import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.claude.LiveSessionRegistry
 import dev.myair.claude.SessionStatus
+import dev.myair.claude.TrustScope
 import dev.myair.claude.shownBy
+import dev.myair.claude.trustScope
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import dev.myair.service.ClaudeSessionsService
@@ -40,6 +43,8 @@ import dev.myair.store.Homes
 import dev.myair.store.ProfileStore
 import dev.myair.store.addedProfileEnv
 import dev.myair.store.PromptFiles
+import dev.myair.store.TrustedFolders
+import dev.myair.tabs.SessionHosts
 import dev.myair.tabs.TabsSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -122,7 +127,16 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         var detachedAt: Instant? = null
         var watch: Job? = null
         var ended = false
+
+        /** Set while no process starts because the user has not said yet whether to trust the folder. */
+        @Volatile
+        var trustAsked: TrustAsked? = null
+
+        /** The user's yes, which also covers the later starts of this session when it cannot be recorded. */
+        var trusted: Path? = null
     }
+
+    private class TrustAsked(val scope: TrustScope, val since: Instant)
 
     // ConcurrentHashMap so [detached] can be read safely from the refresh thread while mutations happen on the EDT.
     private val runtimes = ConcurrentHashMap<ClaudeSessionVirtualFile, Runtime>()
@@ -215,11 +229,65 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         return checkNotNull(runtimes[file]) { "no process of session ${file.sessionId}" }.let { it.process == null && !it.ended }
     }
 
+    /** [file]'s session does not start before the user says whether to trust its folder; [starting] is true meanwhile. */
+    fun waitsForTrust(file: ClaudeSessionVirtualFile): Boolean = runtimes[file]?.trustAsked != null
+
+    /**
+     * The sessions waiting for trust, by id, as the live registry would tell of them: they have no process that could write
+     * there, and must be seen all the same. Any thread.
+     */
+    fun waitingForTrust(): Map<String, LiveSession> = runtimes.entries.mapNotNull { (file, runtime) ->
+        val asked = runtime.trustAsked ?: return@mapNotNull null
+        (runtime.sessionId ?: file.sessionId) to LiveSession(
+            ProcessHandle.current().pid(), "My Air", SessionStatus.NEEDS_INPUT, "trust in its folder", asked.since, file.cwd, asked.since, profile = file.profile.name,
+        )
+    }.toMap()
+
+    /** The user trusts the folder [file]'s session waits for: it starts. */
+    private fun trust(file: ClaudeSessionVirtualFile, runtime: Runtime) {
+        val asked = runtime.trustAsked ?: return
+        scope.launch(Dispatchers.EDT) {
+            try {
+                withContext(Dispatchers.IO) { TrustedFolders.getInstance().trust(file.profile, asked.scope) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                log.error("Cannot record the trust in ${asked.scope.folder}", e)
+                return@launch Messages.showErrorDialog(runtime.project, "The answer cannot be saved, so Claude was not started: ${e.message}", "Trust Folder")
+            }
+            if (runtimes[file] !== runtime || runtime.trustAsked !== asked) return@launch
+            log.info("the user trusts ${asked.scope.folder} (profile ${file.profile.name}); session ${file.sessionId} starts")
+            runtime.trusted = asked.scope.folder
+            restart(file, runtime)
+        }
+    }
+
+    /** What to ask before [file]'s session starts hosted, null when its folder is trusted. The terminal's claude asks itself. */
+    private suspend fun untrusted(file: ClaudeSessionVirtualFile, runtime: Runtime): TrustScope? = withContext(Dispatchers.IO) {
+        trustScope(file.cwd).takeUnless { it.folder == runtime.trusted || TrustedFolders.getInstance().isTrusted(file.profile, it) }
+    }
+
+    private fun askTrust(file: ClaudeSessionVirtualFile, runtime: Runtime, scope: TrustScope) {
+        log.info("session ${file.sessionId} waits for the user to trust ${scope.folder} (profile ${file.profile.name})")
+        runtime.trustAsked = TrustAsked(scope, Instant.now())
+        file.status = SessionStatus.NEEDS_INPUT
+        checkNotNull(runtime.view).askTrust(scope.folder)
+        changed()
+        ClaudeSessionsService.getInstance().refresh()
+        if (runtime.owner != null) return
+        TabsSync.getInstance().publish()
+        NotificationGroupManager.getInstance().getNotificationGroup("My Air")
+            .createNotification("\"${file.title}\" has not started: it waits for you to trust ${scope.folder}", NotificationType.WARNING)
+            .addAction(NotificationAction.createSimpleExpiring("Open Session") { SessionHosts.findTab(file.sessionId)?.let(SessionHosts::focus) })
+            .notify(runtime.project)
+    }
+
     /** Ends [file]'s process now; nothing when it has none. */
     fun close(file: ClaudeSessionVirtualFile) {
         val runtime = runtimes.remove(file) ?: return
         endProcess(file, runtime)
         runtime.view?.let(Disposer::dispose)
+        // It has no process whose end the watcher would see.
+        if (runtime.trustAsked != null) ClaudeSessionsService.getInstance().refresh()
         changed()
     }
 
@@ -253,7 +321,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     fun switch(file: ClaudeSessionVirtualFile, look: SessionLook) {
         ThreadingAssertions.assertEventDispatchThread()
         val runtime = runtimes[file] ?: return
-        if (file.look == look || starting(file)) return
+        if (file.look == look || starting(file) && !waitsForTrust(file)) return
         jobOf(file)?.let { return Messages.showInfoMessage(runtime.project, "This tab shows the background job $it, which only the terminal can show.", "Open in Session View") }
         val process = runtime.process
         scope.launch(Dispatchers.EDT) {
@@ -293,6 +361,10 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     private fun restart(file: ClaudeSessionVirtualFile, runtime: Runtime) {
         endProcess(file, runtime)
         runtime.ended = false
+        if (runtime.trustAsked != null) {
+            runtime.trustAsked = null
+            ClaudeSessionsService.getInstance().refresh()
+        }
         file.pid = null
         file.status = null
         if (file.look == SessionLook.TERMINAL) runtime.view?.rest()
@@ -419,7 +491,12 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
                 if (job != null) file.look = SessionLook.TERMINAL
                 val host = if (file.look == SessionLook.VIEW) showThread(file, runtime, sessionId) else null
                 if (!wanted()) return@launch
-                val prepared = prepare(file, sessionId, job) { promptFile = it }
+                if (host != null) {
+                    val scope = untrusted(file, runtime)
+                    if (!wanted()) return@launch
+                    if (scope != null) return@launch askTrust(file, runtime, scope)
+                }
+                val prepared = prepare(file, sessionId, job, runtime.view?.settingFlags.orEmpty()) { promptFile = it }
                 if (!wanted()) return@launch deletePromptFileOffEdt(promptFile)
                 if (runtime.project.isDisposed) {
                     close(file)
@@ -473,8 +550,8 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         if (owner == null) TabsSync.getInstance().publish() else owner.showRunsElsewhere(live)
     }
 
-    /** Writes the files a start needs and builds its flags. claude refuses or forks a `--resume` of a session a [job] runs; `attach` opens the job itself, with its own prompt. */
-    private suspend fun prepare(file: ClaudeSessionVirtualFile, sessionId: String, job: String?, wrote: (Path) -> Unit): Prepared {
+    /** Writes the files a start needs and builds its flags; [changed] are the settings the user changed in the view, which win over the tab's. claude refuses or forks a `--resume` of a session a [job] runs; `attach` opens the job itself, with its own prompt. */
+    private suspend fun prepare(file: ClaudeSessionVirtualFile, sessionId: String, job: String?, changed: List<String>, wrote: (Path) -> Unit): Prepared {
         val claude = withContext(Dispatchers.IO) { claudeExecutable() }
         if (job != null) return Prepared(claude, emptyList(), null)
         val settings = MyAirSettings.getInstance()
@@ -485,12 +562,13 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         val hook = if (plan != null) ProjectsService.getInstance().coordinatorHook(plan.folderId) else ProjectsService.getInstance().threadHook(sessionId)
         file.coordinates = plan?.folderId.takeIf { hook != null }
         return withContext(Dispatchers.IO) {
-            val promptFile = prompt?.let { PromptFiles.write(Homes.myAir.resolve("prompts"), it) }?.also(wrote)
+            val texts = listOfNotNull(if (file.look == SessionLook.VIEW) figuresPrompt else null, prompt)
+            val promptFile = texts.joinToString("\n\n").ifEmpty { null }?.let { PromptFiles.write(Homes.myAir.resolve("prompts"), it) }?.also(wrote)
             val settingsFile = writeSessionSettings(Homes.myAir.resolve("hooks"), briefs, file.disabledMcpServers, hook)
             val flags = listOf("--append-system-prompt", appendedSystemPrompt(briefs, fileSessions)) +
                 (if (settingsFile != null) listOf("--settings", settingsFile.toString()) else emptyList()) +
                 (if (promptFile != null) listOf("--append-system-prompt-file", promptFile.toString()) else emptyList())
-            val first = sessionLaunch(file.claudeArgs)
+            val first = sessionLaunch(file.claudeArgs).let { it.copy(flags = it.flags + changed) }
             Prepared(claude, flags, if (file.launched) relaunch(first, sessionId, hasTranscript(sessionId, file.profile.dir)) else first)
         }
     }
@@ -498,12 +576,12 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     /** Shows what the transcript holds before the process is there; the host returned has none yet. */
     private suspend fun showThread(file: ClaudeSessionVirtualFile, runtime: Runtime, sessionId: String): SessionHost? {
         check(JBCefApp.isSupported()) { "The session view needs the IDE's browser (JCEF), which this IDE runs without." }
-        val view = runtime.view ?: SessionView(ViewTab(file, runtime)).also { runtime.view = it; Disposer.register(this, it) }
+        val view = runtime.view ?: SessionView(ViewTab(file, runtime), sessionId).also { runtime.view = it; Disposer.register(this, it) }
         val host = SessionHost(view, view::problem)
         val known = ClaudeSessionsService.getInstance().sessions.firstOrNull { it.id == sessionId }?.transcript
         withContext(Dispatchers.IO) { (known ?: transcriptOf(sessionId, file.profile.dir))?.let(host::load) }
         if (runtimes[file] !== runtime) return null
-        view.attach(host)
+        view.attach(host, sessionId)
         runtime.owner?.show(view)
         return host
     }
@@ -525,9 +603,9 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         launch.prompt?.let(host::send)
         changed()
         fun later(run: () -> Unit) = ApplicationManager.getApplication().invokeLater { if (runtimes[file] === runtime && runtime.process === process) run() }
-        answered.orTimeout(ANSWER_LIMIT_SECONDS, TimeUnit.SECONDS).whenComplete { _, e ->
+        answered.orTimeout(ANSWER_LIMIT_SECONDS, TimeUnit.SECONDS).whenComplete { capabilities, e ->
             when {
-                e == null -> view.started()
+                e == null -> view.started(capabilities)
                 e is TimeoutException -> later { view.failed("Claude (pid ${file.pid}) did not answer within $ANSWER_LIMIT_SECONDS s.") }
                 // One that ended says so itself.
                 else -> later { if (!runtime.ended) view.failed("Claude did not take My Air's first request: ${e.message}") }
@@ -583,6 +661,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         override val project get() = runtime.project
         override val dir get() = file.cwd
         override fun startAgain() = startAgain(file)
+        override fun trust() = trust(file, runtime)
         override fun openInTerminal() = switch(file, SessionLook.TERMINAL)
         override fun sessionChanged(id: String) {
             if (runtime.sessionId == id) return

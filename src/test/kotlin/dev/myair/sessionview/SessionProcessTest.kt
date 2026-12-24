@@ -54,7 +54,9 @@ class SessionProcessTest {
         val request = next<PermissionRequest>()
         assertEquals("ls", request.input.string("command"))
         assertEquals(null, heard.poll(300, TimeUnit.MILLISECONDS))
+        assertEquals(listOf(request), process.requests)
         assertTrue(process.allow(request))
+        assertEquals(emptyList(), process.requests, "an answered request still waits")
         assertEquals("""{"behavior":"allow","updatedInput":{"command":"ls"}}""", next<JsonObject>().obj("response")!!.obj("response").toString())
         assertFalse(process.deny(request, "late"))
     }

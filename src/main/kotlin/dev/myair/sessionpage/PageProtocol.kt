@@ -23,6 +23,12 @@ sealed interface PageRequest {
     /** The edit made by tool [item] of [turn]. */
     data class OpenDiff(val turn: String, val item: String) : PageRequest
     data class Copy(val text: String) : PageRequest
+
+    /** An enlarged diagram covers the page, or no longer does. */
+    data class Enlarged(val open: Boolean) : PageRequest
+
+    /** Escape was pressed in the page and nothing there took it. */
+    data object Interrupt : PageRequest
     data class ScriptError(val message: String) : PageRequest
 
     companion object {
@@ -43,6 +49,13 @@ sealed interface PageRequest {
                 }
                 "openDiff" -> fields("turn", "item").let { OpenDiff(string("turn"), string("item")) }
                 "copy" -> fields("text").let { Copy(string("text")) }
+                "enlarged" -> {
+                    fields("open")
+                    val open = o["open"]
+                    require(open.isJsonPrimitive && open.asJsonPrimitive.isBoolean) { "session page message with a bad open: $json" }
+                    Enlarged(open.asBoolean)
+                }
+                "interrupt" -> Interrupt.also { fields() }
                 "scriptError" -> fields("message").let { ScriptError(string("message")) }
                 else -> throw IllegalArgumentException("unknown session page message type $type: $json")
             }
@@ -62,6 +75,8 @@ fun themeMessage(dark: Boolean, fontSize: Int) = JsonObject().apply {
     addProperty("dark", dark)
     addProperty("fontSize", fontSize)
 }
+
+fun closeEnlargedMessage() = JsonObject().apply { addProperty("type", "closeEnlarged") }
 
 /** The script run once the page has loaded; [postBody] is the JBCefJSQuery's injection for the argument `json`. */
 fun connectScript(postBody: String): String = "window.mySessionPost = function(json) { $postBody };"

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { App } from "./App";
 import { installBridge } from "./bridge";
 import type { Item, PageMessage, PluginMessage, ToolItem, Turn } from "./protocol";
+import { receive } from "./receive";
 import { ThreadStore } from "./store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -23,7 +24,7 @@ export interface Page {
 export function openPage(): Page {
   const element = document.body.appendChild(document.createElement("div"));
   const store = new ThreadStore((fn) => fn());
-  const bridge = installBridge(window, (message) => store.apply(message));
+  const bridge = installBridge(window, (message) => receive(store, message));
   const posted: PageMessage[] = [];
   window.mySessionPost = (json) => posted.push(JSON.parse(json));
   let root!: Root;

@@ -51,6 +51,7 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
 - `Reviewer`, `ReviewProfile`, `parseReviewProfiles(text, source)` (`ReviewProfiles.kt`). `ReviewProfileStore(file)`:
   `read(): Result`, `ReviewProfileStore.INSTANCE` (`~/.my-air/review-profiles.json`).
 - `FanOutKind`, `FanOutEntry`, `FanOutRun`, `fanOutsJson`, `parseFanOuts`, `FanOutStore(file)` (`FanOuts.kt`, `FanOutStore.INSTANCE` at `~/.my-air/fanouts.json`, written via `writeAtomically`).
+- `TrustedFolders` (`TrustedFolders.kt`): `isTrusted(profile, scope)` and `trust(profile, scope)`: claude's own record, which is only read, and `~/.my-air/trusted-folders.json`. `TrustedFolders.shared` is the one of the real home.
 
 ## Invariants
 

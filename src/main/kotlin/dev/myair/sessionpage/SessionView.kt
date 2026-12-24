@@ -21,15 +21,18 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.EditorNotificationPanel
-import com.intellij.ui.JBColor
-import com.intellij.ui.components.JBLabel
-import com.intellij.util.ui.JBUI
+import dev.myair.sessioninput.SessionDrafts
+import dev.myair.sessioninput.SessionInput
+import dev.myair.sessioninput.TrustCard
+import dev.myair.sessioninput.trustQuestion
 import dev.myair.sessionview.PermissionRequest
 import dev.myair.sessionview.ProcessEnd
+import dev.myair.sessionview.SessionCapabilities
 import dev.myair.sessionview.SessionHost
 import dev.myair.sessionview.SessionInfo
 import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.ToolItem
+import dev.myair.store.Homes
 import java.awt.BorderLayout
 import java.awt.datatransfer.StringSelection
 import java.nio.charset.CharacterCodingException
@@ -46,6 +49,9 @@ interface SessionViewTab {
     /** The session's directory, which the paths in its answers are relative to. */
     val dir: Path
     fun startAgain()
+
+    /** The user trusts the folder [SessionView.askTrust] named. */
+    fun trust()
     fun openInTerminal()
 
     /** `/clear` went on in session [id]. Called from the host's thread. */
@@ -53,11 +59,11 @@ interface SessionViewTab {
 }
 
 /**
- * A session shown as its thread: the page, below it the place of the prompt field, above it what went wrong. It outlives
+ * A session shown as its thread: the page, below it the message field, above it what went wrong. It outlives
  * the process ([attach] gives it the next one) and the tab, so what a session shows and what is being written move with it.
  * The page exists between [open] and [rest]. [SessionHost.Listener]'s calls come from any thread, the others from the EDT.
  */
-class SessionView(private val tab: SessionViewTab) : JPanel(BorderLayout()), SessionHost.Listener, Disposable {
+class SessionView(private val tab: SessionViewTab, session: String) : JPanel(BorderLayout()), SessionHost.Listener, Disposable {
     @Volatile
     private var page: SessionPage? = null
     @Volatile
@@ -65,37 +71,63 @@ class SessionView(private val tab: SessionViewTab) : JPanel(BorderLayout()), Ses
     @Volatile
     private var disposed = false
 
-    private val requests = LinkedHashMap<String, PermissionRequest>()
     private val top = JPanel(BorderLayout())
     private val middle = JPanel(BorderLayout())
 
-    /** The place of the prompt field, which is a component of its own; until it is here it says only what claude does. */
-    private val prompt = JBLabel().apply { border = JBUI.Borders.compound(JBUI.Borders.customLineTop(JBColor.border()), JBUI.Borders.empty(8, 12)) }
+    private val input = SessionInput(tab.dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), this, ::closeEnlarged)
+
+    /** Holds [input], or in its place the question whether to trust the folder. */
+    private val bottom = JPanel(BorderLayout())
+
+    /** The folder the session waits to be trusted. */
+    @Volatile
+    private var untrusted: Path? = null
+
+    /** A diagram covers the page, and Escape closes it. */
+    private var enlarged = false
 
     init {
         add(top, BorderLayout.NORTH)
         add(middle, BorderLayout.CENTER)
-        add(prompt, BorderLayout.SOUTH)
+        add(bottom, BorderLayout.SOUTH)
+        bottom.add(input)
     }
 
-    val focusTarget: JComponent get() = page?.component ?: this
+    val focusTarget: JComponent get() = input.focusTarget
 
-    /** Why text cannot be put into the prompt for the user to finish. */
-    val noPrompt = "The session view has no prompt field yet. Open the session in the terminal to write there."
+    /** As [SessionInput.settingFlags]. */
+    val settingFlags: List<String> get() = input.settingFlags
+
+    /** Puts [text] into the message field, for the user to finish and send. */
+    fun insert(text: String) = input.insert(text)
 
     val working: Boolean get() = host?.working == true
 
     /** Claude waits for a permission or an answer. */
-    val asks: Boolean get() = synchronized(requests) { requests.isNotEmpty() }
+    val asks: Boolean get() = host?.requests?.isNotEmpty() == true
 
-    /** Takes [next], whose process has not started, in place of the host before, which has ended. */
-    fun attach(next: SessionHost) {
+    /** Takes [next] of [session], whose process has not started, in place of the host before, which has ended. */
+    fun attach(next: SessionHost, session: String) {
         host = next
-        synchronized(requests) { requests.clear() }
         top.removeAll()
-        say("Starting Claude...")
+        input.attach(next, session)
+        untrusted = null
+        putBelow(input)
         begin()
         revalidate()
+    }
+
+    /** Asks whether to trust [folder] in place of the message field; the process starts only after [SessionViewTab.trust]. */
+    fun askTrust(folder: Path) {
+        untrusted = folder
+        putBelow(TrustCard(folder, tab.dir, tab::trust, tab::openInTerminal))
+    }
+
+    private fun putBelow(component: JComponent) {
+        bottom.removeAll()
+        bottom.add(component)
+        revalidate()
+        repaint()
     }
 
     /** Shows the thread, once a tab has this view. */
@@ -109,16 +141,17 @@ class SessionView(private val tab: SessionViewTab) : JPanel(BorderLayout()), Ses
     fun rest() {
         val shown = page ?: return
         page = null
+        enlarged = false
         middle.removeAll()
         shown.close()
     }
 
     /** The process answers and takes messages. */
-    fun started() = edt { tell() }
+    fun started(capabilities: SessionCapabilities) = input.started(capabilities)
 
     /** No process runs because of [problem]. */
     fun failed(problem: String) = edt {
-        say("Claude is not running.")
+        input.failed("Claude is not running.")
         warn(problem, "Start Again" to tab::startAgain, "Open in Terminal" to tab::openInTerminal)
     }
 
@@ -147,37 +180,34 @@ class SessionView(private val tab: SessionViewTab) : JPanel(BorderLayout()), Ses
         return true
     }
 
-    fun screenLines(max: Int): List<String> =
-        host?.let { screenText(it.turns, it.queued, synchronized(requests) { requests.values.toList() }, max) }.orEmpty()
+    fun screenLines(max: Int): List<String> = untrusted?.let { listOf(trustQuestion(it, tab.dir), "Answer it in the session's tab in the IDE.") } ?: host?.let { screenText(it.turns, it.queued, it.requests, max) }.orEmpty()
 
     override fun changed(changes: List<ThreadChange>) {
         page?.post(changes)
+        input.changed(changes)
     }
 
-    override fun requested(request: PermissionRequest) {
-        synchronized(requests) { requests[request.id] = request }
-        edt(::tell)
+    override fun requested(request: PermissionRequest) = input.requested(request)
+
+    override fun requestWithdrawn(id: String) = input.requestWithdrawn(id)
+
+    override fun info(info: SessionInfo) {
+        input.info(info)
+        tab.sessionChanged(info.sessionId)
     }
 
-    override fun requestWithdrawn(id: String) {
-        synchronized(requests) { requests.remove(id) }
-        edt(::tell)
-    }
-
-    override fun info(info: SessionInfo) = tab.sessionChanged(info.sessionId)
+    override fun modeChanged(mode: String) = input.modeChanged(mode)
 
     override fun ended(end: ProcessEnd) {
-        synchronized(requests) { requests.clear() }
-        if (end.requested) edt { say("Claude is not running.") } else failed("Claude ended (exit code ${end.exitCode}). ${end.stderr.takeLast(MAX_STDERR)}".trim())
+        input.ended(end)
+        if (!end.requested) warnEnded("Claude ended (exit code ${end.exitCode}). ${end.stderr.takeLast(MAX_STDERR)}".trim())
     }
 
-    private fun tell() {
-        val request = synchronized(requests) { requests.values.firstOrNull() }
-        say(if (request == null) noPrompt else "${requestText(request)} - open the session in the terminal, where it asks again.")
-    }
+    private fun warnEnded(problem: String) = edt { warn(problem, "Start Again" to tab::startAgain, "Open in Terminal" to tab::openInTerminal) }
 
-    private fun say(text: String) {
-        prompt.text = StringUtil.escapeXmlEntities(text).replace("\n", " ").let { "<html>$it</html>" }
+    private fun closeEnlarged(): Boolean {
+        if (enlarged) page?.closeEnlarged()
+        return enlarged
     }
 
     private fun warn(text: String, vararg actions: Pair<String, () -> Unit>) {
@@ -215,6 +245,11 @@ class SessionView(private val tab: SessionViewTab) : JPanel(BorderLayout()), Ses
             is PageRequest.OpenFile -> openFile(request)
             is PageRequest.OpenDiff -> openDiff(request)
             is PageRequest.Copy -> CopyPasteManager.getInstance().setContents(StringSelection(request.text))
+            is PageRequest.Enlarged -> {
+                enlarged = request.open
+                if (request.open) page?.component?.requestFocusInWindow()
+            }
+            PageRequest.Interrupt -> interrupt()
             is PageRequest.ScriptError -> thisLogger().error("Error in the page of a session: ${request.message}")
         }
     }

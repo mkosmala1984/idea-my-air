@@ -39,6 +39,9 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
     val turns: List<Turn> get() = synchronized(lock) { thread.turns }
     val working: Boolean get() = synchronized(lock) { thread.working }
 
+    /** What claude waits for the user to answer, oldest first. */
+    val requests: List<PermissionRequest> get() = synchronized(lock) { started }?.requests.orEmpty()
+
     /** The texts of messages sent and not taken up by claude yet, oldest first. */
     val queued: List<String> get() = synchronized(lock) { thread.queued.values.map { it.text } }
 

@@ -1,6 +1,9 @@
 // The thread the page shows, as the plugin's messages leave it. No React here, so tests drive it directly.
 import type { PluginMessage, Turn } from "./protocol";
 
+/** What changes the thread. */
+export type ThreadMessage = Exclude<PluginMessage, { type: "closeEnlarged" }>;
+
 export interface Thread {
   /** Changes with every reset: folds, heights and the reading place of one thread mean nothing in another. */
   epoch: number;
@@ -9,7 +12,7 @@ export interface Thread {
   fontSize: number;
 }
 
-export function reduce(thread: Thread, message: PluginMessage): Thread {
+export function reduce(thread: Thread, message: ThreadMessage): Thread {
   switch (message.type) {
     case "reset":
       return { epoch: thread.epoch + 1, turns: message.turns, dark: message.dark, fontSize: message.fontSize };
@@ -52,7 +55,7 @@ export class ThreadStore {
 
   constructor(private readonly schedule: (fn: () => void) => void = (fn) => void requestAnimationFrame(fn)) {}
 
-  apply(message: PluginMessage) {
+  apply(message: ThreadMessage) {
     this.thread = reduce(this.thread, message);
     if (this.scheduled) return;
     this.scheduled = true;

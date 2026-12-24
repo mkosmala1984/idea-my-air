@@ -5,7 +5,8 @@
     "reset": ["turns", "dark", "fontSize"],
     "turn": ["turn"],
     "delta": ["turn", "item", "text"],
-    "theme": ["dark", "fontSize"]
+    "theme": ["dark", "fontSize"],
+    "closeEnlarged": []
   },
   "toPlugin": {
     "ready": [],
@@ -13,6 +14,8 @@
     "openFile": ["path", "line"],
     "openDiff": ["turn", "item"],
     "copy": ["text"],
+    "enlarged": ["open"],
+    "interrupt": [],
     "scriptError": ["message"]
   },
   "turn": ["id", "prompt", "state", "started", "ended", "items"],

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActionsContext } from "./actions";
-import { DarkContext } from "./figures";
+import { DarkContext, isEnlarged } from "./figures";
 import type { Bridge } from "./bridge";
 import type { Turn } from "./protocol";
 import type { ThreadStore } from "./store";
@@ -32,6 +32,15 @@ export function App({ store, bridge }: { store: ThreadStore; bridge: Bridge }) {
   }, [thread.epoch, last]);
 
   useEffect(() => bridge.post({ type: "ready" }), [bridge]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      // An enlarged diagram closes by itself, and a chart lets go of its point.
+      if (event.key === "Escape" && !event.defaultPrevented && !isEnlarged()) bridge.post({ type: "interrupt" });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [bridge]);
 
   return (
     <ActionsContext.Provider value={actions}>

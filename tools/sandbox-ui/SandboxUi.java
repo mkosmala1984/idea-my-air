@@ -307,11 +307,33 @@ public class SandboxUi {
             default -> throw new IllegalArgumentException("no modifier " + mod);
         };
         int modifiers = held;
+        // Past the IDE's shortcuts Swing pastes by itself, and that reads the clipboard of the machine, whatever stands in for it.
+        if (held == InputEvent.CTRL_DOWN_MASK && name.equals("V") && !(window.getMostRecentFocusOwner() instanceof Component c && c.isFocusOwner()))
+            throw new IllegalStateException("the window is not active, so Ctrl+V would paste the clipboard of the machine");
         int code = KeyEvent.class.getField("VK_" + name).getInt(null);
         char typed = code == KeyEvent.VK_ENTER || code == KeyEvent.VK_ESCAPE || code == KeyEvent.VK_DELETE ? (char) code : KeyEvent.CHAR_UNDEFINED;
         return keys(window, to -> List.of(
-            new KeyEvent(to, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers, code, typed),
-            new KeyEvent(to, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), modifiers, code, typed)));
+            scanned(new KeyEvent(to, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers, code, typed)),
+            scanned(new KeyEvent(to, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), modifiers, code, typed))));
+    }
+
+    /** A page in JCEF knows a key by the codes Windows gave it, which only events of the keyboard carry. */
+    private static KeyEvent scanned(KeyEvent event) {
+        int[] codes = Map.of(KeyEvent.VK_ESCAPE, new int[]{27, 1}, KeyEvent.VK_TAB, new int[]{9, 15}, KeyEvent.VK_ENTER, new int[]{13, 28}).get(event.getKeyCode());
+        if (codes == null) return event;
+        set(event, "rawCode", codes[0]);
+        set(event, "scancode", codes[1]);
+        return event;
+    }
+
+    private static void set(KeyEvent event, String name, long value) {
+        try {
+            var field = KeyEvent.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.setLong(event, value);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** file=<path> dropped on the text field nth, as from a file manager: the drop's data only, no mouse and no clipboard. */

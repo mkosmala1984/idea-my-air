@@ -54,6 +54,9 @@ import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
 
+/** What Ctrl+V pastes. The sandbox puts a stand-in here ([SandboxStartup]), to leave the clipboard of the machine alone. */
+internal var clipboard: () -> Transferable? = { CopyPasteManager.getInstance().contents }
+
 /** What the composer shows of the session. [status] is a line of its own under the field; [ready]: a message can be sent. */
 internal data class ComposerState(val ready: Boolean, val working: Boolean, val queued: List<String>, val status: String?)
 
@@ -62,7 +65,10 @@ internal data class ComposerState(val ready: Boolean, val working: Boolean, val 
  * go away only when [send] took them; whatever else happens keeps them.
  */
 internal class SessionComposer(
-    private val dir: Path, private val history: PromptHistory, settings: JComponent, private val send: (UserMessage) -> Unit, private val stop: () -> Unit, parent: Disposable,
+    private val dir: Path, private val history: PromptHistory, settings: JComponent, private val send: (UserMessage) -> Unit, private val stop: () -> Unit,
+    /** Escape belongs to something else, which took it. */
+    private val escaped: () -> Boolean,
+    private val edited: () -> Unit, parent: Disposable,
 ) : JPanel(VerticalLayout(JBUI.scale(4))) {
     val field = JBTextArea().apply {
         font = SessionLooks.font
@@ -138,7 +144,7 @@ internal class SessionComposer(
         })
         field.addCaretListener { if (!setting) complete() }
         field.document.addDocumentListener(object : com.intellij.ui.DocumentAdapter() {
-            override fun textChanged(e: javax.swing.event.DocumentEvent) { problem = null; update() }
+            override fun textChanged(e: javax.swing.event.DocumentEvent) { problem = null; update(); edited() }
         })
         field.addFocusListener(object : FocusAdapter() {
             override fun focusGained(e: FocusEvent) { card.line = FOCUS_LINE }
@@ -147,7 +153,7 @@ internal class SessionComposer(
         // On the field itself, ahead of the IDE's paste, which takes only text from the clipboard.
         object : DumbAwareAction() {
             override fun actionPerformed(e: AnActionEvent) {
-                if (!take(CopyPasteManager.getInstance().contents ?: return)) field.paste()
+                if (!take(clipboard() ?: return)) field.paste()
             }
         }.registerCustomShortcutSet(ActionManager.getInstance().getAction(IdeActions.ACTION_PASTE).shortcutSet, field)
         field.transferHandler = AttachingHandler(field.transferHandler)
@@ -173,10 +179,24 @@ internal class SessionComposer(
         update()
     }
 
-    /** Puts [messages] nobody read back in front of what is being written. */
-    fun putBack(messages: List<UserMessage>) {
-        set((messages.map { it.text } + field.text).filter { it.isNotBlank() }.joinToString("\n"))
-        messages.flatMap { it.images }.forEach { load { attached("Image", it) } }
+    /** What is being written; null while an image of it is still read. */
+    fun draft(): Draft? = if (loading > 0) null else Draft(field.text, images.map { DraftImage(it.name, it.image) })
+
+    /** Puts [draft], written before, in front of what is being written. */
+    fun putBack(draft: Draft) {
+        set(listOf(draft.text, field.text).filter { it.isNotBlank() }.joinToString("\n"))
+        draft.images.forEach { load { attached(it.name, it.image) } }
+    }
+
+    /** Writes [text] where the caret is, for the user to finish. */
+    fun insert(text: String) {
+        setting = true
+        try {
+            field.replaceSelection(text)
+        } finally {
+            setting = false
+        }
+        popup.hide()
     }
 
     private fun set(text: String) {
@@ -225,6 +245,7 @@ internal class SessionComposer(
         thumbnails.removeAll()
         set("")
         update()
+        edited()
     }
 
     private fun pressed(e: KeyEvent): Boolean {
@@ -246,6 +267,7 @@ internal class SessionComposer(
             }
             KeyEvent.VK_ESCAPE -> when {
                 popup.isShown -> { dismissed = token()?.start; popup.hide() }
+                escaped() -> {}
                 state.working -> stop()
                 else -> return false
             }
@@ -323,6 +345,7 @@ internal class SessionComposer(
                 loading--
                 image.onSuccess(::attach).onFailure { tell("Not attached: ${it.message}") }
                 update()
+                edited()
             }, modality)
         }
     }
@@ -364,6 +387,7 @@ internal class SessionComposer(
                     thumbnails.remove(this@Thumbnail)
                     field.requestFocusInWindow()
                     this@SessionComposer.update()
+                    edited()
                 }
             })
         }
