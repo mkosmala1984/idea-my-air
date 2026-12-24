@@ -60,7 +60,7 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
     private val colors = listOf(textLight, textDark, codeLight, codeDark, promptLight, promptDark)
     private val width = ComboBox(SessionWidth.entries.toTypedArray())
     private val pixels = JSpinner(SpinnerNumberModel(WIDTHS_PX.first, WIDTHS_PX.first, WIDTHS_PX.last, 10))
-    private val told = wrapped("", { JBUI.Fonts.label() }, UIUtil.getErrorForeground())
+    private val told = note("", color = UIUtil.getErrorForeground())
     private var problem: String? = null
 
     /** A colour dialog is open over the editor. */

@@ -1,8 +1,6 @@
 package dev.myair.sessioninput
 
 import com.intellij.ui.DocumentAdapter
-import com.intellij.ui.components.JBCheckBox
-import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBUI
@@ -87,7 +85,7 @@ internal class QuestionCard(
 
     private inner class Block(private val index: Int, private val question: Question) : JPanel(VerticalLayout(JBUI.scale(3))) {
         private val options: List<JToggleButton> = question.options.indices.map { i ->
-            (if (question.multiSelect) JBCheckBox() else JBRadioButton()).plainText().apply {
+            (if (question.multiSelect) SessionCheckBox() else SessionRadioButton()).plainText().apply {
                 isOpaque = false
                 inFont(SessionLooks::font)
                 addActionListener { pick(index, i); update() }
@@ -115,7 +113,7 @@ internal class QuestionCard(
             add(wrapped(question.text + several, SessionLooks::boldFont))
             question.options.forEachIndexed { i, option ->
                 add(options[i])
-                if (option.description.isNotBlank()) add(wrapped(option.description, { JBUI.Fonts.label() }, MUTED).apply {
+                if (option.description.isNotBlank()) add(note(option.description).apply {
                     border = JBUI.Borders.emptyLeft(26)
                     isFocusable = false
                     onButtonClick { pick(index, i) }

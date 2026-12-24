@@ -154,7 +154,12 @@ internal class ColumnLayout : LayoutManager {
 }
 
 /** Text of claude's shown as it is: it wraps, may be selected and is never read as HTML, as a label's would be. */
-internal fun wrapped(text: String, font: () -> Font = SessionLooks::font, color: Color = UIUtil.getLabelForeground()) = JBTextArea(text).inFont(font).apply {
+internal fun wrapped(text: String, font: () -> Font = SessionLooks::font, color: Color = UIUtil.getLabelForeground()): JBTextArea = wrapping(SessionTextArea(text), font, color)
+
+/** As [wrapped], beside the IDE's labels: in a [font] of theirs and with lines as high as theirs. */
+internal fun note(text: String, font: () -> Font = { JBUI.Fonts.label() }, color: Color = MUTED): JBTextArea = wrapping(JBTextArea(text), font, color)
+
+private fun wrapping(area: JBTextArea, font: () -> Font, color: Color) = area.inFont(font).apply {
     foreground = color
     isEditable = false
     isOpaque = false

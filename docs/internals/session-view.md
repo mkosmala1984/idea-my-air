@@ -157,6 +157,7 @@ One `SessionAppearance` (`sessioninput/Appearance.kt`) for all session views: fo
 - **Traps:** the platform's small colour picker is drawn inside the IDE's frame, under the popup, hence the colour dialog, which needs a listener or it copies the colour to the clipboard; and Swing replaces a font that is a `UIResource` when the theme changes, so `inFont` never sets one.
 - **Code** has JetBrains Mono built into the page (`session-web/src/fonts`, its licence beside the page), as Windows lacks it; the page's CSP lets fonts come from `data:` for it. A code font set replaces it, in the requests above the message field too, which otherwise have the editor's. The colour set for code is that of inline code only.
 - **Links** to a file have an icon of its type (`FileIcon.tsx`, drawn for the page) and no underline until pointed at; web links keep theirs. The icon stands in the link's left padding, which no line break parts from the name.
+- **Lines in Swing** are as high as the page's, 1.6 font sizes (`EvenLines`). Swing goes by the height a font claims, which for Google Sans is 2.7 sizes, so the message field and the cards replace the font's metrics and put its letters in the middle.
 - **Fonts offered** are those the browser finds too: the ones only the IDE's runtime brings (Inter, JetBrains Mono) are left out unless installed in Windows. The list for code has the monospaced ones among them. Diagrams keep theirs too and scale with it.
 - A size or width in pixels does not follow the IDE's zoom; the defaults do.
 
