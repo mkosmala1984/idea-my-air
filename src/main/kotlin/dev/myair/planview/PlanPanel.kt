@@ -49,6 +49,8 @@ import dev.myair.folders.PlanTask
 import dev.myair.folders.SessionFolders
 import dev.myair.folders.progress
 import dev.myair.projects.ProjectsService
+import dev.myair.projects.projectSessions
+import dev.myair.projects.usageOf
 import dev.myair.prompt.Rounded
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.service.LatestRead
@@ -102,6 +104,8 @@ class PlanPanel(
         private set
     /** The open edit's component takes the focus on the next build: it was just opened, or saved and left open empty. */
     private var focusOpen = false
+    /** What the project's sessions used; its text is set on every refresh without a rebuild, as it grows all the time while they work. */
+    private val usageLabel = commentLabel("")
     /** What the panel was last built from. */
     private var rendered: Any? = null
     internal var folding = Folding()
@@ -172,6 +176,7 @@ class PlanPanel(
         open = open?.takeIf { it.edit.current(view.plan) != null }
         val openQuestionIds = view.plan.questions.filter { !it.resolved }.map { it.id }.toSet()
         questionDrafts.keys.retainAll(openQuestionIds)
+        showUsage(view)
         val sessions = taskSessions(view)
         val now = Instant.now()
         val filter = currentFilter
@@ -245,8 +250,18 @@ class PlanPanel(
             openWork(counts).takeIf { it.isNotEmpty() }?.let { cell(commentLabel(it)) }
             requirementsSummary(view.plan.requirements)?.let { cell(commentLabel(it)) }
         }
+        if (view.project != null) row { cell(usageLabel) }
         activityLine(managerState(), taskSessions(view).map { sessionState(service.live[it.id]?.status, it.id in service.unread) })
             ?.let { row { cell(commentLabel(it)) } }
+    }
+
+    private fun showUsage(view: PlanView) {
+        val project = view.project?.getOrNull()
+        val ids = project?.let { projectSessions(managerId(), it.threads, view.folder.items.map { item -> item.id }, taskSessions(view)) }.orEmpty()
+        val usage = usageOf(service.sessions.filter { it.id in ids })
+        usageLabel.text = usage?.summary.orEmpty()
+        usageLabel.toolTipText = usage?.details?.joinToString("<br>", "<html>", "</html>")
+        usageLabel.isVisible = usage != null
     }
 
     private fun taskSessions(view: PlanView) = view.milestones.flatMap { m -> m.tasks.flatMap { it.sessions } }

@@ -71,8 +71,9 @@ class ThreadsTest {
     }
 
     @Test
-    fun `a finished turn needs the user when its task waits for them, else it is ready when its branch has changes`() {
-        assertEquals(ThreadState.NEEDS_INPUT to null, state(task = PlanStatus.WAITING, report = report(), changed = true))
+    fun `a finished turn does not need the user, even when its task waits for them, and is ready when its branch has changes`() {
+        assertEquals(ThreadState.READY to null, state(task = PlanStatus.WAITING, report = report(), changed = true))
+        assertEquals(ThreadState.IDLE to null, state(task = PlanStatus.WAITING, report = report()))
         assertEquals(ThreadState.READY to null, state(report = report(), changed = true))
         assertEquals(ThreadState.READY to null, state(live = SessionStatus.IDLE, report = report(), changed = true))
         assertEquals(ThreadState.IDLE to null, state(report = report()))

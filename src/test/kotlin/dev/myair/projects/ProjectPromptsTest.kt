@@ -47,6 +47,13 @@ class ProjectPromptsTest {
     }
 
     @Test
+    fun `a coordinator closes finished work itself and lets a task wait only for something the user must decide or do`() {
+        val prompt = coordinatorPrompt("my/app", ClaudeProject(), notes, memory)
+        assertTrue("Set a task done yourself when its result is complete and checked" in prompt)
+        assertTrue("Set a task waiting only when work cannot go on without a decision or an act of the user" in prompt)
+    }
+
+    @Test
     fun `a thread knows its branch, or that it shares the directory`() {
         assertTrue("on branch T8-fix, made off main" in threadPrompt("my/app", thread, notes, memory))
         val shared = threadPrompt("my/app", ThreadRecord("T8", "T8 Fix", Path.of("E:/p"), Instant.EPOCH), notes, memory)

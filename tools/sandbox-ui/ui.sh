@@ -23,12 +23,14 @@ port=${SANDBOX_UI_PORT:-$((64000 + $(echo "$worktree" | cksum | cut -d' ' -f1) %
 command=$1; shift
 
 load() {
-  local jbr out pid jar
+  local jbr out pid jar config
+  # Properties are printed with escaped backslashes and colons: compare the letters only.
+  config="$(cd "$here/../.." && pwd -W | tr -d '/\\:').intellijPlatformsandbox"
   jbr=$(sed -n 's/^org.gradle.java.installations.paths=//p' "$here/../../gradle.properties" | tr -d '\r')
   pid=$("$jbr/bin/jcmd.exe" -l | tr -d '\r' | grep 'com.intellij.idea.Main' | while read -r id _; do
-    "$jbr/bin/jcmd.exe" "$id" VM.system_properties | grep -q "^idea.config.path=.*:$worktree/.*config_runIde" && echo "$id" || true
+    "$jbr/bin/jcmd.exe" "$id" VM.system_properties | tr -d '/\\:' | grep '^idea.config.path=.*config_runIde' | grep -qF "=$config" && echo "$id" || true
   done)
-  [ "$(echo "$pid" | grep -c .)" = 1 ] || { echo "expected one sandbox IDE of this worktree, found: ${pid:-none}" >&2; exit 1; }
+  [ "$(echo "$pid" | grep -c .)" = 1 ] || { echo "expected one sandbox IDE of this checkout, found: ${pid:-none}" >&2; exit 1; }
   out="$here/../../build/sandbox-ui"
   jar="driver-$(date +%s).jar"
   mkdir -p "$out"

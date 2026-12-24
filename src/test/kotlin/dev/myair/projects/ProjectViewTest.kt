@@ -48,7 +48,7 @@ class ProjectViewTest {
             listOf(ThreadReport("T3", ReportKind.FINISHED, "Two colours fit", now), ThreadReport("T4", ReportKind.FINISHED, "\n## **Done**: `a.txt`\n\nAll green", now), ThreadReport("T5", ReportKind.FAILED, "rate_limit: later", now)),
             mapOf("s-T1" to live(SessionStatus.WORKING), "s-T2" to live(SessionStatus.NEEDS_INPUT, "permission to use Bash")), listOf(session),
         )
-        assertEquals(listOf("Read the parser", "permission to use Bash", "Pick a colour", "Done: a.txt", "rate_limit: later"), shown.threads.map { it.note })
+        assertEquals(listOf("Read the parser", "permission to use Bash", "Two colours fit", "Done: a.txt", "rate_limit: later"), shown.threads.map { it.note })
         assertEquals(listOf("A", "B", "C", "D", "E"), shown.threads.map { it.title })
     }
 
