@@ -22,11 +22,13 @@ Sandbox log: `.intellijPlatform/sandbox/my-air/IU-2026.3/log_runIde/idea.log` (a
 
 The sandbox reads and writes your real `~/.my-air` and lists the sessions of `~/.claude`. `-PsandboxHome=<dir>` gives it a home of its own, to be filled with the `structure.json`, `plans/` and so on that a check needs (`<dir>/.claude/sessions` and `/projects` must exist); an entry in `<dir>/.claude/sessions/<n>.json` with the pid and `procStart` of any running process shows a session in any status. The `claude` started in its tabs still uses the real home.
 
-Drive the sandbox's UI with `tools/sandbox-ui/ui.sh` (its head lists the commands): it clicks, fills fields, sends prompts to sessions and takes screenshots from inside the sandbox's process, so neither the mouse nor the focus moves, and it loads itself only into a `runIde` IDE.
+Drive the sandbox's UI with `tools/sandbox-ui/ui.sh` (its head lists the commands): it clicks, fills fields, sends prompts to sessions and takes screenshots from inside the sandbox's process, so neither the mouse nor the focus moves, and it loads itself only into the `runIde` IDE of its own worktree, so sandboxes of several worktrees do not get in each other's way.
 
 ```bash
 bash tools/sandbox-ui/ui.sh tree w=0; bash tools/sandbox-ui/ui.sh click w=0 text='Open Plan'; bash tools/sandbox-ui/ui.sh shot w=0 file=C:/tmp/ide.png
 ```
+
+`ui.sh action id=<action id>` runs an action, `drop` gives a file to a text field, `theme` and `size` change the looks. What a check needs and users must not get goes into the plugin only under the system property `myair.sandbox`, which `runIde` alone sets, as Tools › Try Session Input does (`sessioninput/SandboxSessionInput.kt`: the session view's bottom part on a real session of haiku in the project's directory).
 
 Tools › Install My Air Build and Restart (`InstallMyAirBuildAction`, shown only in a project with `build/distributions/my-air-*.zip`) installs that zip over the running My Air (`PluginInstaller.installAfterRestart`: the platform's startup script swaps the folder) and restarts the IDE without the platform's own question; it ends every `claude` running in its tabs, so it asks first when one of them works (`ExitConfirmation`).
 
