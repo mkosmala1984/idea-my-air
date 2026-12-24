@@ -39,6 +39,13 @@ cd session-web && npm ci && npm test && npm run build
 npm run drive -- C:/tmp/shots                                # session-web only: checks the built page in a headless Chrome of its own, with screenshots
 ```
 
+Real, long transcripts find what samples do not. `TranscriptMessages` writes what the page gets for each of them (kept outside the repository, it is private text), and `drive:real` opens, scrolls, resizes and streams into them and prints counts only:
+
+```bash
+MY_AIR_TRANSCRIPTS=C:/tmp/list.txt MY_AIR_MESSAGES=C:/tmp/messages ./gradlew test --tests '*TranscriptMessages' -i   # list.txt: a path per line
+cd session-web && npm run drive:real -- C:/tmp/messages
+```
+
 `session-web`'s page opened in a browser shows a sample thread; `#t=dark`, `#turns=500`, `#stream=0`, `#size=16`, `#prompt=bubble` and `#markdown=1` after the address pick a variant.
 
 Tools › Install My Air Build and Restart (`InstallMyAirBuildAction`, shown only in a project with `build/distributions/my-air-*.zip`) installs that zip over the running My Air (`PluginInstaller.installAfterRestart`: the platform's startup script swaps the folder) and restarts the IDE without the platform's own question; it ends every `claude` running in its tabs, so it asks first when one of them works (`ExitConfirmation`).
