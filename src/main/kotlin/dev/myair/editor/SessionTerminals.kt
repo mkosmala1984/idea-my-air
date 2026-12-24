@@ -40,10 +40,16 @@ import dev.myair.sessionview.SessionHost
 import dev.myair.sessionview.streamArgs
 import dev.myair.sessionview.streamEnv
 import dev.myair.store.Homes
+import dev.myair.store.MODE_FLAG
 import dev.myair.store.ProfileStore
 import dev.myair.store.addedProfileEnv
 import dev.myair.store.PromptFiles
+import dev.myair.store.SessionSettings
+import dev.myair.store.SessionSettingsStore
 import dev.myair.store.TrustedFolders
+import dev.myair.store.lastMode
+import dev.myair.store.nextSettings
+import dev.myair.store.splitSettings
 import dev.myair.tabs.SessionHosts
 import dev.myair.tabs.TabsSync
 import kotlinx.coroutines.CancellationException
@@ -64,6 +70,7 @@ import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.io.path.deleteIfExists
@@ -76,6 +83,7 @@ private const val END_LIMIT_SECONDS = 20L
 
 /** How long a hosted process may take to answer its first request. */
 private const val ANSWER_LIMIT_SECONDS = 60L
+private const val KEPT_LIMIT_SECONDS = 10L
 
 /** Exiting waits this long, all sessions together, for the hosted ones to end; they would otherwise finish their turn first. */
 private const val EXIT_LIMIT_SECONDS = 3L
@@ -196,6 +204,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
             Release.CLOSE -> return close(file)
             Release.DETACH -> {}
         }
+        runCatching { keepTerminalMode(file, runtime) }.onFailure { log.error("Cannot keep the permission mode of session ${file.sessionId}", it) }
         runtime.owner = null
         runtime.detachedAt = Instant.now()
         log.info("claude for session ${file.sessionId} (pid ${file.pid}) runs on without a tab")
@@ -292,12 +301,29 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     }
 
     private fun endProcess(file: ClaudeSessionVirtualFile, runtime: Runtime) {
+        runCatching { keepTerminalMode(file, runtime) }.onFailure { log.error("Cannot keep the permission mode of session ${file.sessionId}", it) }
         runtime.watch?.cancel()
         runtime.watch = null
         runtime.process?.let { end(runtime.sessionId ?: file.sessionId, it) }
         runtime.process = null
         runtime.promptFile?.deleteIfExists()
         runtime.promptFile = null
+    }
+
+    /**
+     * Keeps the permission mode the terminal shows: one changed there without a message after it is told nowhere else, and
+     * the session must not come back in a freer one. Only for a session the view ran or is about to run. The file is a few
+     * bytes, so it is written here, on the EDT, before the screen is gone.
+     */
+    private fun keepTerminalMode(file: ClaudeSessionVirtualFile, runtime: Runtime) {
+        if (runtime.process !is InTerminal || file.job != null) return
+        val sessionId = runtime.sessionId ?: file.sessionId
+        val store = SessionSettingsStore.getInstance()
+        val kept = store.read(sessionId)
+        if (kept == null && file.look == SessionLook.TERMINAL) return
+        val mode = runtime.owner?.screenLines()?.let(::terminalMode) ?: return
+        val flags = kept?.flags ?: splitSettings(sessionLaunch(file.claudeArgs).flags).first
+        store.write(sessionId, SessionSettings(flags + (MODE_FLAG to mode), terminal = true))
     }
 
     /** Tells [process] of session [sessionId] to end; the next start of that session waits for it ([awaitEnd]). */
@@ -466,7 +492,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     }
 
     /** What a start needs besides the session itself. [flags] come before those of the tab file. */
-    private class Prepared(val claude: File, val flags: List<String>, val launch: SessionLaunch?)
+    private class Prepared(val claude: File, val flags: List<String>, val launch: SessionLaunch?, val settings: Map<String, String> = emptyMap())
 
     /**
      * Starts a process for [runtime], which has none. Files are read and written off the EDT, so it starts a moment later;
@@ -496,7 +522,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
                     if (!wanted()) return@launch
                     if (scope != null) return@launch askTrust(file, runtime, scope)
                 }
-                val prepared = prepare(file, sessionId, job, runtime.view?.settingFlags.orEmpty()) { promptFile = it }
+                val prepared = prepare(file, sessionId, job, runtime.view?.settingsKept) { promptFile = it }
                 if (!wanted()) return@launch deletePromptFileOffEdt(promptFile)
                 if (runtime.project.isDisposed) {
                     close(file)
@@ -550,8 +576,8 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         if (owner == null) TabsSync.getInstance().publish() else owner.showRunsElsewhere(live)
     }
 
-    /** Writes the files a start needs and builds its flags; [changed] are the settings the user changed in the view, which win over the tab's. claude refuses or forks a `--resume` of a session a [job] runs; `attach` opens the job itself, with its own prompt. */
-    private suspend fun prepare(file: ClaudeSessionVirtualFile, sessionId: String, job: String?, changed: List<String>, wrote: (Path) -> Unit): Prepared {
+    /** Writes the files a start needs and builds its flags; [kept] is done when the settings chosen in the view are on the disk. claude refuses or forks a `--resume` of a session a [job] runs; `attach` opens the job itself, with its own prompt. */
+    private suspend fun prepare(file: ClaudeSessionVirtualFile, sessionId: String, job: String?, kept: Future<*>?, wrote: (Path) -> Unit): Prepared {
         val claude = withContext(Dispatchers.IO) { claudeExecutable() }
         if (job != null) return Prepared(claude, emptyList(), null)
         val settings = MyAirSettings.getInstance()
@@ -568,9 +594,25 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
             val flags = listOf("--append-system-prompt", appendedSystemPrompt(briefs, fileSessions)) +
                 (if (settingsFile != null) listOf("--settings", settingsFile.toString()) else emptyList()) +
                 (if (promptFile != null) listOf("--append-system-prompt-file", promptFile.toString()) else emptyList())
-            val first = sessionLaunch(file.claudeArgs).let { it.copy(flags = it.flags + changed) }
-            Prepared(claude, flags, if (file.launched) relaunch(first, sessionId, hasTranscript(sessionId, file.profile.dir)) else first)
+            kept?.get(KEPT_LIMIT_SECONDS, TimeUnit.SECONDS)
+            val given = sessionLaunch(file.claudeArgs)
+            val (settings, rest) = settingsFor(file, sessionId, given.flags)
+            val first = given.copy(flags = rest + settings.flatMap { (flag, value) -> listOf(flag, value) })
+            Prepared(claude, flags, if (file.launched) relaunch(first, sessionId, hasTranscript(sessionId, file.profile.dir)) else first, settings)
         }
+    }
+
+    /** The settings the next process gets, kept for the one after it, and the flags of [given] that are none. A session the view never ran is left to claude in the terminal. */
+    private fun settingsFor(file: ClaudeSessionVirtualFile, sessionId: String, given: List<String>): Pair<Map<String, String>, List<String>> {
+        val store = SessionSettingsStore.getInstance()
+        val kept = store.read(sessionId)
+        val terminal = file.look == SessionLook.TERMINAL
+        if (terminal && kept == null) return emptyMap<String, String>() to given
+        val (tab, rest) = splitSettings(given)
+        val mode = if (kept?.terminal == false) null else transcriptOf(sessionId, file.profile.dir)?.let(::lastMode)
+        val settings = nextSettings(tab, file.launched, kept, mode)
+        store.write(sessionId, SessionSettings(settings, terminal))
+        return settings to rest
     }
 
     /** Shows what the transcript holds before the process is there; the host returned has none yet. */
@@ -605,7 +647,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         fun later(run: () -> Unit) = ApplicationManager.getApplication().invokeLater { if (runtimes[file] === runtime && runtime.process === process) run() }
         answered.orTimeout(ANSWER_LIMIT_SECONDS, TimeUnit.SECONDS).whenComplete { capabilities, e ->
             when {
-                e == null -> view.started(capabilities)
+                e == null -> view.started(capabilities, prepared.settings)
                 e is TimeoutException -> later { view.failed("Claude (pid ${file.pid}) did not answer within $ANSWER_LIMIT_SECONDS s.") }
                 // One that ended says so itself.
                 else -> later { if (!runtime.ended) view.failed("Claude did not take My Air's first request: ${e.message}") }

@@ -340,6 +340,51 @@ async function figures() {
   }
 }
 
+/** Switches the theme over and over at several places of a long thread, while the page's size and the text's change too. */
+async function themes() {
+  const { page, errors, close } = await open("t=light&stream=0", { width: 1100, height: 900 });
+  const seen = await page.evaluate(async () => {
+    const words = "Some words to read here. ".repeat(60);
+    const time = new Date().toISOString();
+    const figure = (i) => i % 3 === 0 ? `\n\n\`\`\`mermaid\nflowchart TD\n  A[Figure ${i}] --> B[Next]\n  B --> C[Last]\n\`\`\`` : i % 3 === 1 ? '\n\n```chart\n{"type":"bar","data":[["a",1],["b",2]]}\n```' : "";
+    const turns = Array.from({ length: 90 }, (_, i) => ({ id: `t${i}`, prompt: { text: `Prompt ${i}`, images: 0, time }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", streaming: false, markdown: words.repeat(1 + (i % 7)) + figure(i) }] }));
+    send({ type: "reset", dark: false, fontSize: 14, turns });
+    for (let i = 0; i < 5; i++) await frame();
+    // What of the viewport no turn covers, but for the space between two and at the ends.
+    const uncovered = () => {
+      const { top, bottom } = scroller().getBoundingClientRect();
+      const boxes = [...document.querySelectorAll('.thread > [role="presentation"]')].map((e) => e.getBoundingClientRect());
+      return boxes.reduce((n, r) => n + Math.max(0, Math.min(bottom, r.bottom) - Math.max(top, r.top)), 0);
+    };
+    const wrong = [];
+    let dark = false;
+    let looked = 0;
+    for (const at of [0, 0.2, 0.5, 0.8, 1]) for (const [what, sizes, heights] of [["theme", [14], [100]], ["size", [22, 9, 14], [100]], ["field", [14], [40, 100]], ["both", [9, 22, 14], [100, 40]]]) {
+      scroller().style.height = "";
+      send({ type: "theme", dark, fontSize: 14 });
+      await frame();
+      scroller().scrollTop = (scroller().scrollHeight - scroller().clientHeight) * at;
+      await frame();
+      for (let i = 0; i < 12; i++) {
+        dark = !dark;
+        scroller().style.height = heights[i % heights.length] === 100 ? "" : `${heights[i % heights.length]}%`;
+        send({ type: "theme", dark, fontSize: sizes[i % sizes.length] });
+        for (let f = 0; f < 3; f++) {
+          await frame();
+          looked++;
+          const blank = Math.round(uncovered());
+          if (blank > 0) wrong.push({ at, what, i, f, blank });
+          const paper = getComputedStyle(document.body).backgroundColor;
+          if ((paper === "rgb(255, 255, 255)") === dark) wrong.push({ at, what, i, f, paper });
+        }
+      }
+    }
+    return { looked, wrong: wrong.length, first: wrong.slice(0, 5) };
+  });
+  check("switching the theme, text size and page height leaves nothing blank anywhere in a thread", seen.wrong === 0 && errors.length === 0, { ...seen, errors });
+  await close();
+}
+
 const longThread = () => long("500 turns", false);
 const longThreadWithFigures = () => long("500 turns with figures", true);
 
@@ -471,7 +516,7 @@ async function keyboard() {
   await close();
 }
 
-const parts = { looks, streaming, survival, hostile, figures, longThread, longThreadWithFigures, keyboard };
+const parts = { looks, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

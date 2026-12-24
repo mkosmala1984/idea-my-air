@@ -22,12 +22,15 @@ import dev.myair.sessionview.SessionHost
 import dev.myair.sessionview.SessionInfo
 import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.UserMessage
+import dev.myair.store.SessionSettings
+import dev.myair.store.SessionSettingsStore
 import java.awt.BorderLayout
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,11 +47,12 @@ private const val TERMINAL_COMMANDS = "dev.myair.sessioninput.terminalCommands"
  * [dir] is the session's directory. It knows nothing of the thread's page or the tab: whoever holds it calls [attach]
  * before the host starts, [started] when it has, and passes on what the host's listener is told. It outlives the host, so
  * what is being written stays when the session goes to the terminal and comes back in another one; [drafts] keeps it past the
- * tab and the IDE, under the id of [session], which [info] and [attach] move on. [escaped] takes Escape first and says
+ * tab and the IDE, under the id of [session], which [info] and [attach] move on, and [settings] the model, effort and mode chosen. [escaped] takes Escape first and says
  * whether it did. [attach], [insert] and [focusRequest] are for the EDT, the rest for any thread.
  */
 class SessionInput(
-    private val dir: Path, @Volatile private var session: String, private val drafts: SessionDrafts, parent: Disposable, escaped: () -> Boolean = { false },
+    private val dir: Path, @Volatile private var session: String, private val drafts: SessionDrafts,
+    private val settings: SessionSettingsStore, parent: Disposable, escaped: () -> Boolean = { false },
 ) : JPanel(ColumnLayout()), SessionHost.Listener {
     private var host: SessionHost? = null
     private var running = false
@@ -59,7 +63,7 @@ class SessionInput(
     private var shownRequest: String? = null
     @Volatile private var disposed = false
 
-    /** Drafts are read and written in order here. */
+    /** Drafts and settings are read and written in order here. */
     private val draftIo = AppExecutorUtil.createBoundedApplicationPoolExecutor("My Air session draft", 1)
 
     /** The draft of before is in the field; until then what is typed must not take its place on the disk. */
@@ -68,15 +72,18 @@ class SessionInput(
     private val saving = Timer(SAVE_DELAY_MS) { save() }.apply { isRepeats = false }
     private val refreshing = AtomicBoolean()
 
-    private val chips = SettingChips(::edt) { composer.tell(it) }
+    private val chips = SettingChips(::edt, { composer.tell(it) }, ::keepSettings)
     private val composer: SessionComposer = SessionComposer(dir, PromptHistory(::prompts), chips.component, ::send, ::interrupt, escaped, ::edited, parent)
     private val requestPlace = clear(BorderLayout())
 
     /** A message goes from the queue to the thread at once when claude is idle: shown for that moment it would only flicker. */
     private val queueDelay = Timer(QUEUE_DELAY_MS) { refresh(showQueue = true) }.apply { isRepeats = false }
 
-    /** The model, effort and permission mode the user changed in this session, as flags for its next process. */
-    val settingFlags: List<String> get() = chips.flags
+    private var keptSettings: Pair<String, Map<String, String>>? = null
+    private var keeping: Future<*> = CompletableFuture.completedFuture(null)
+
+    /** Done when what the user chose with the chips is on the disk for the session's next process. */
+    val settingsKept: Future<*> get() = keeping
 
     /** Where the focus goes when the session is shown. */
     val focusTarget: JComponent get() = composer.field
@@ -90,6 +97,7 @@ class SessionInput(
         Disposer.register(parent) {
             // Waited for: the tab may open again at once, and the IDE may be exiting.
             save()?.get(SAVE_LIMIT_SECONDS, TimeUnit.SECONDS)
+            keeping.get(SAVE_LIMIT_SECONDS, TimeUnit.SECONDS)
             disposed = true
             queueDelay.stop()
             saving.stop()
@@ -131,6 +139,20 @@ class SessionInput(
         return draftIo.submit { keeping { drafts.write(to, draft) } }
     }
 
+    private fun keepSettings(flags: Map<String, String>) {
+        val to = session
+        if (keptSettings == to to flags) return
+        keptSettings = to to flags
+        keeping = draftIo.submit {
+            try {
+                settings.write(to, SessionSettings(flags, terminal = false))
+            } catch (e: Exception) {
+                logger<SessionInput>().error("Cannot save the settings of session $to", e)
+                edt { composer.tell("The model, effort and mode are not saved for the next start: ${e.message}") }
+            }
+        }
+    }
+
     private fun keeping(write: () -> Unit) = try {
         write()
     } catch (e: Exception) {
@@ -165,12 +187,12 @@ class SessionInput(
         show(working = false, queued = emptyList())
     }
 
-    /** The attached host's process answered with [capabilities]. */
-    fun started(capabilities: SessionCapabilities) = edt {
+    /** The attached host's process, started with the settings [flags], answered with [capabilities]. */
+    fun started(capabilities: SessionCapabilities, flags: Map<String, String>) = edt {
         running = true
         status = null
         composer.commands = capabilities.commands
-        chips.started(attached().process, capabilities.models, capabilities.permissionMode)
+        chips.started(attached().process, capabilities.models, capabilities.permissionMode, flags)
         refresh()
     }
 

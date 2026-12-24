@@ -8,8 +8,8 @@ in `docs/internals/session-view.md`.
 
 ## Interface
 
-- `SessionInput.kt`: `SessionInput(dir, session, drafts, parent, escaped)`, a panel and a `SessionHost.Listener`: `attach(host, session)` before the host
-  starts, `started(capabilities)` or `failed(problem)` after, `insert(text)`, `settingFlags`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
+- `SessionInput.kt`: `SessionInput(dir, session, drafts, settings, parent, escaped)`, a panel and a `SessionHost.Listener`: `attach(host, session)` before the host
+  starts, `started(capabilities, flags)` or `failed(problem)` after, `insert(text)`, `settingsKept`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
   content, so it goes to the south of a `BorderLayout`.
 - `TrustCard.kt`: `TrustCard`, the question whether to trust a folder, and `trustQuestion(folder, dir)`.
 - `Looks.kt`: `SessionLooks` (`WIDTH_EM`, `MARGIN_EM`, `fontSize`, fonts), shared with the page; colours and small Swing helpers.
@@ -37,6 +37,7 @@ in `docs/internals/session-view.md`.
 
 - Application property `dev.myair.sessioninput.terminalCommands`: the commands the last session called terminal-only.
 - Writes the draft to `~/.my-air/drafts/<session>`, and deletes it with the last of its text and images.
+- Writes the model, effort and mode of the running session to `store.SessionSettingsStore`.
 - Reads the files of `dir` (through git) and the file an edit would change, on pool threads.
 
 ## Verification

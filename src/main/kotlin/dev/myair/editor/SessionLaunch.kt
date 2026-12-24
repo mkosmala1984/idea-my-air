@@ -67,3 +67,14 @@ fun hostedStatus(registry: SessionStatus?, working: Boolean, asks: Boolean): Ses
  * does, when it is a background job's, which a tab attaches to, or when the user chose to start beside it ([allowed]).
  */
 fun startBlocker(live: LiveSession?, allowed: Boolean): LiveSession? = live?.takeIf { it.job == null && !allowed }
+
+/** What claude's terminal writes below its prompt, after a sign, for each permission mode. */
+private val MODE_LINES = mapOf(
+    "manual mode" to "manual", "accept edits" to "acceptEdits", "plan mode" to "plan", "auto mode" to "auto",
+    "don't ask" to "dontAsk", "bypass permissions" to "bypassPermissions",
+)
+private val MODE_LINE = Regex("""^\s*[^\p{L}\p{N}\s❯>]{1,2} +(${MODE_LINES.keys.joinToString("|")}) on\b.*""")
+
+/** The permission mode claude's terminal shows on its last [lines]; null when it shows none, as while it asks for a permission. */
+fun terminalMode(lines: List<String>): String? =
+    lines.takeLast(6).firstNotNullOfOrNull { MODE_LINE.matchEntire(it) }?.let { MODE_LINES.getValue(it.groupValues[1]) }

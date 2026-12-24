@@ -9,6 +9,8 @@ import dev.myair.prompt.choose
 import dev.myair.sessionview.ClaudeEnded
 import dev.myair.sessionview.ModelChoice
 import dev.myair.sessionview.SessionProcess
+import dev.myair.store.MODE_FLAG
+import dev.myair.store.modeFlagValue
 import java.awt.FlowLayout
 import java.util.concurrent.CompletableFuture
 import javax.swing.JComponent
@@ -36,24 +38,22 @@ fun changedFlags(first: RunningSettings, now: RunningSettings): Map<String, Stri
     fun flag(name: String, was: String?, value: String?) { if (was != null && value != null && was != value) put(name, value) }
     flag("--model", first.model, now.model)
     flag("--effort", first.effort, now.effort)
-    // The stream calls the mode the flag calls `manual` by its older name.
-    flag("--permission-mode", first.mode, now.mode?.let { if (it == "default") "manual" else it })
+    flag(MODE_FLAG, first.mode?.let(::modeFlagValue), now.mode?.let(::modeFlagValue))
 }
 
 /**
  * The chips for the model, effort and permission mode of the running [process]. A chip shows a change once claude took it;
- * [failed] tells what it answered otherwise. [edt] runs what a reply brings.
+ * [failed] tells what it answered otherwise. [edt] runs what a reply brings. [chosen] is told the flags that give the
+ * session's next process the same settings, whenever they may have changed.
  */
-internal class SettingChips(private val edt: (() -> Unit) -> Unit, private val failed: (String) -> Unit) {
+internal class SettingChips(private val edt: (() -> Unit) -> Unit, private val failed: (String) -> Unit, private val chosen: (Map<String, String>) -> Unit) {
     private var process: SessionProcess? = null
     private var now = RunningSettings(emptyList(), null, null, null)
 
     /** What this process started with, as far as it has told. */
     private var first = now
-    private val kept = LinkedHashMap<String, String>()
+    private var startedWith = emptyMap<String, String>()
 
-    /** The flags that give the session's next process what was changed in this one and those before; each is lost with its process otherwise. */
-    val flags: List<String> get() = (kept + changedFlags(first, now)).flatMap { (flag, value) -> listOf(flag, value) }
     private val model = Chip(CLAUDE_ICON) { chip ->
         choose(chip, now.models, now.choice, { it.displayName }, { it.description }, above = true) { picked ->
             change(chip, process!!.setModel(picked.value)) { model -> update(now.copy(model = model)); refresh() }
@@ -77,9 +77,9 @@ internal class SettingChips(private val edt: (() -> Unit) -> Unit, private val f
         update(now)
     }
 
-    fun started(process: SessionProcess, models: List<ModelChoice>, mode: String?) {
+    fun started(process: SessionProcess, models: List<ModelChoice>, mode: String?, startedWith: Map<String, String>) {
         this.process = process
-        kept += changedFlags(first, now)
+        this.startedWith = startedWith
         first = RunningSettings(models, null, null, mode)
         update(first)
         refresh()
@@ -101,8 +101,8 @@ internal class SettingChips(private val edt: (() -> Unit) -> Unit, private val f
             edt {
                 if (process !== asked) return@edt
                 if (e == null) {
-                    update(now.copy(model = settings.model, effort = settings.effort))
                     first = first.copy(model = first.model ?: settings.model, effort = first.effort ?: settings.effort)
+                    update(now.copy(model = settings.model, effort = settings.effort))
                 } else if (!isEnd(e)) failed("Cannot read the session's settings: ${words(e)}")
             }
         }
@@ -123,6 +123,7 @@ internal class SettingChips(private val edt: (() -> Unit) -> Unit, private val f
     private fun update(new: RunningSettings) {
         now = new
         val running = process != null
+        if (running) chosen(startedWith + changedFlags(first, now))
         model.text = new.modelText
         model.isEnabled = running && new.models.isNotEmpty()
         model.toolTipText = "Model"

@@ -79,4 +79,13 @@ class SessionLaunchTest {
         assertNull(startBlocker(live("j1"), allowed = false))
         assertNull(startBlocker(null, allowed = false))
     }
+
+    @Test fun `the permission mode is read off the line below claude's prompt, never off what is typed or said`() {
+        val screen = { line: String -> listOf("⏵⏵ auto mode on, claude said", "a", "b", "c", "❯ ", "────", "  Haiku 5.5 | low", line) }
+        assertEquals("manual", terminalMode(screen("  ⏸ manual mode on · ← 10 agents")))
+        assertEquals("auto", terminalMode(screen("  ⏵⏵ auto mode on (shift+tab to cycle)")))
+        assertEquals("acceptEdits", terminalMode(screen("  ⏵⏵ accept edits on (shift+tab to cycle)")))
+        assertNull(terminalMode(screen("❯ auto mode on")))
+        assertNull(terminalMode(screen("Do you want to proceed?")))
+    }
 }

@@ -38,6 +38,7 @@ import dev.myair.store.OnProblem
 import dev.myair.store.PinStore
 import dev.myair.store.Pins
 import dev.myair.store.ProfileStore
+import dev.myair.store.SessionSettingsStore
 import dev.myair.store.isDefault
 import dev.myair.store.pinnedSessions
 import java.nio.file.Path
@@ -416,6 +417,7 @@ class ClaudeSessionsService : Disposable {
         if (switched.isNotEmpty() && foldersError == null) {
             updateFolders(ChangeSource.AUTO) { switched.fold(it) { folders, (from, to) -> folders.carryOver(from, to, titles.keys) } }
         }
+        switched.forEach { (from, to) -> SessionSettingsStore.getInstance().carryOver(from, to) }
         // After carryOver, which a failing review write must not skip.
         if (switched.isNotEmpty()) ReviewService.getInstance().moveManagers(switched)
         if (switched.isNotEmpty()) CanvasService.getInstance().moveManagers(switched)
