@@ -57,6 +57,9 @@ class HelpContentTest {
         val diagrams = filterHelpTopics("codepeek flowtour")
         assertTrue(diagrams.any { it.id == "canvases" })
 
+        val projects = filterHelpTopics("claude projects coordinator threads")
+        assertTrue(projects.any { it.id == "claude-projects" })
+
         val missing = filterHelpTopics("zzznonexistenttokenxyz")
         assertTrue(missing.isEmpty())
     }

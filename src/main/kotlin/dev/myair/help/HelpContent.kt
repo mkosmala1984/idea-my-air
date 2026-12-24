@@ -58,8 +58,10 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
             <ul>
               <li>All session state comes strictly from files written by <code>claude</code> under <code>~/.claude</code> (transcripts in <code>projects/&lt;cwd&gt;/&lt;sessionId&gt;.jsonl</code> and the live registry in <code>sessions/&lt;pid&gt;.json</code>).</li>
               <li>The plugin never queries a running process for its state, so it sees sessions started anywhere — this IDE, another IDE, an external terminal, or Claude Desktop.</li>
-              <li>All cross-IDE state (folder structure, pins, presets, profiles, history, bots, plans, reviews, canvases) is written atomically under <code>~/.my-air/</code>.</li>
+              <li>All cross-IDE state (folder structure, pins, presets, profiles, history, bots, plans, Claude projects, reviews, canvases) is written atomically under <code>~/.my-air/</code>.</li>
             </ul>
+            <h2>Beyond Single Sessions</h2>
+            <p>A folder can hold a <strong>plan</strong> with its manager session, a <strong>Claude project</strong> whose coordinator runs several background sessions at once, a <strong>review</strong>, a <strong>canvas</strong> or a <strong>bot</strong>; each has its topic here.</p>
             <h2>Requirements</h2>
             <ul>
               <li><strong>IntelliJ IDEA 2026.3+</strong> (build 263+) with the <code>Terminal</code> plugin enabled.</li>
@@ -211,7 +213,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li>Custom nested folder hierarchy with rename, delete, and <strong>drag &amp; drop</strong>.</li>
               <li>Includes <strong>recent</strong> (newest sessions; default 10, configurable in <code>View Options › Sessions in Recent</code>) and <strong>sessions</strong> (unfiled sessions grouped by project).</li>
               <li>Folders can be <strong>bound to project directories</strong> (automatically collecting sessions including worktrees) and given a default <code>workdir</code>.</li>
-              <li>Special folder kinds: <strong>Plan</strong>, <strong>Review</strong>, <strong>Canvas</strong>, and <strong>Bot</strong> (with dedicated icons and counters such as review blocker counts).</li>
+              <li>Special folder kinds: <strong>Plan</strong>, <strong>Review</strong>, <strong>Canvas</strong>, and <strong>Bot</strong> (with dedicated icons and counters such as review blocker counts). A plan folder may be a <strong>Claude project</strong>, whose manager runs threads.</li>
             </ul>
             <h2>3. Projects Mode</h2>
             <p>Groups sessions by project, newest project first. Both <code>Folders</code> and <code>Projects</code> modes show a <strong>pinned list</strong> above the tree.</p>
@@ -405,6 +407,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li><strong>Code review</strong> — blockers mirrored from a linked review folder.</li>
             </ul>
             <p>Supports inline editing, task filters, hide-done toggle, and <strong>Codeshape</strong> rendering. Promote any existing session to manage a new plan with <strong>Turn into Plan...</strong>. Every structural edit can be reverted via snapshot history (<code>my_air_history_list</code> / <code>my_air_history_restore</code>).</p>
+            <p>To have the manager hand tasks to background sessions working at the same time, choose <strong>Coordinate Threads...</strong>; see the topic <strong>Claude Projects</strong>.</p>
         """.trimIndent(),
     ),
     HelpTopic(
@@ -412,14 +415,23 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         category = HelpCategory.WORKSPACES,
         title = "Claude Projects (Coordinator & Threads)",
         summary = "A plan whose manager hands its tasks to background sessions working at the same time and hears back from them.",
-        keywords = listOf("project", "coordinator", "thread", "parallel", "background", "memory", "note", "pause", "report", "worktree", "suggested"),
+        keywords = listOf("project", "projects", "claude projects", "coordinator", "thread", "parallel", "background", "memory", "note", "pause", "report", "worktree", "suggested"),
         bodyHtml = """
             <p>A <strong>Claude project</strong> is a plan folder whose manager is a <strong>coordinator</strong>: it hands the plan's tasks to <strong>threads</strong>, Claude Code sessions that work at the same time in the background, each in its own worktree and branch. When a thread finishes a turn, its last message wakes the coordinator. Everything runs on this machine, and threads go on while the IDE is closed.</p>
+            <p>Use one for work that splits into tasks which do not wait for each other. For a single line of work a plan with its manager is enough.</p>
             <h2>Getting One</h2>
             <ul>
               <li><strong>New Claude Project...</strong> in the folder tree's menu asks for a name, the goal, a directory and who starts threads: the coordinator as it sees fit, or you from its proposals.</li>
               <li><strong>Coordinate Threads...</strong> on a plan (its menu in the tree, or the plan tab's header) turns an existing plan into one. Its manager is started again and its conversation goes on.</li>
             </ul>
+            <h2>From Goal to Result</h2>
+            <ol>
+              <li>Tell the coordinator, in the terminal beside the plan, what you want done. It writes the tasks into the plan and starts threads on them, or leaves them under <strong>Suggested</strong> when the project is set to propose.</li>
+              <li>Go on with something else; the tab may be closed. Each report wakes the coordinator, which updates the task and tells you the outcome in a few lines. Its session is then unread; the threads' sessions are not.</li>
+              <li>When a thread needs a permission, only you can answer: click it under <strong>Needs you</strong>.</li>
+              <li>Look at the result under <strong>Ready for review</strong>. Tell the coordinator what to correct; the same thread goes on with it.</li>
+              <li>Tell the coordinator you accept the result, or choose <strong>Resolve</strong>. Merge the branch yourself, then <strong>Remove Worktree...</strong>.</li>
+            </ol>
             <h2>The Threads Card</h2>
             <ul>
               <li><strong>Needs you</strong> — a thread waits for a permission, its start or turn failed, or its task waits for you. Click it to open the session.</li>
@@ -430,7 +442,15 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
             <p>A thread's menu also has <strong>Stop</strong>, <strong>Continue in Background...</strong>, <strong>Resolve</strong> and <strong>Remove Worktree...</strong>, which says what would be lost. <strong>Pause Project</strong> stops the working threads and starts and delivers nothing until you resume. <strong>Project Settings...</strong> holds the number of threads working at once and the base branch, model, effort, permission mode, added directories and disabled MCP servers of new threads.</p>
             <h2>Memory</h2>
             <p>The coordinator and the threads keep notes for later threads; the <strong>Memory</strong> card opens and deletes them. Each is a Markdown file in <code>~/.my-air/projects/&lt;folderId&gt;/memory/</code> and may be edited there.</p>
-            <p>Each thread is a whole session and uses your limits as one. My Air never merges, pushes or opens pull requests for a project. Deleting its folder stops its threads after a question; branches and worktrees stay.</p>
+            <h2>Good to Know</h2>
+            <ul>
+              <li>Each thread is a whole session and uses your limits as one. The number working at once is 3 unless you change it.</li>
+              <li>My Air never merges, pushes or opens pull requests for a project.</li>
+              <li>The coordinator works through the <code>my_air_*</code> tools, so the bundled <strong>MCP Server</strong> has to be on.</li>
+              <li>Claude starts threads only in a directory it trusts: when a start fails with <code>Workspace not trusted</code>, open a session there once and confirm its question.</li>
+              <li><strong>Reports do not reach it</strong> on the Threads card means that the session became the manager while it ran; <strong>Restart Coordinator</strong> beside it helps, and the conversation goes on.</li>
+              <li>Deleting the project's folder stops its threads after a question; branches and worktrees stay.</li>
+            </ul>
         """.trimIndent(),
     ),
     HelpTopic(
