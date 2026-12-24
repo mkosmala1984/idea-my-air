@@ -1,6 +1,7 @@
 package dev.myair.review
 
 import dev.myair.actions.RangeSize
+import dev.myair.actions.windowsArgument
 import dev.myair.store.BranchReview
 import dev.myair.store.Reviewer
 
@@ -83,7 +84,7 @@ fun reviewerArgs(reviewer: Reviewer, prompt: String, vars: Map<String, String> =
     reviewer.model?.let { addAll(listOf("--model", it)) }
     reviewer.effort?.let { addAll(listOf("--effort", it)) }
     val firstMessage = if (vars.isEmpty()) reviewer.prompt else expandReviewerPrompt(reviewer.prompt, vars)
-    addAll(listOf("--append-system-prompt", prompt, "--", firstMessage))
+    addAll(listOf("--append-system-prompt", windowsArgument(prompt), "--", windowsArgument(firstMessage)))
 }
 
 private val BACKGROUNDED = Regex("^backgrounded · ([0-9a-f]{8})(?: · .*)?$")

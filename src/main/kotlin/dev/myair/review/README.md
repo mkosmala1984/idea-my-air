@@ -17,7 +17,7 @@ Review folders: the application service that reads and writes `~/.my-air/reviews
 - `Findings.kt`: `data class IncomingFinding`, `mergeFindings(review, run, commit, incoming)`.
 - `ReviewJson.kt`: `reviewJson(structure, folderId, review, git, liveJobs)` (the text `my_air_review_get` returns: the folder and the linked plan as paths, plus `viewed`, `uncategorized`, and `coverage`), `reviewApplyJson(structure, folderId, review, applied)`, and `reviewStartJson(structure, folderId, review)`.
 - `ReviewMirror.kt`: `data class Mirror(changes, blockers)`, `mirrorToPlan(review, plan, liveJobs)`.
-- `ReviewPrompts.kt`: `reviewerPrompt` (base, merge base, head, range with its `RangeSize`), `reviewManagerPrompt`, `REVIEW_MANAGER_FIRST_MESSAGE` (a new manager's first message), `reviewerArgs`, `parseJobId`, `rangeFor` (throws on an empty range), `runProblem` (why Run is disabled).
+- `ReviewPrompts.kt`: `reviewerPrompt` (base, merge base, head, range with its `RangeSize`), `reviewManagerPrompt`, `REVIEW_MANAGER_FIRST_MESSAGE` (a new manager's first message), `reviewerArgs` (both texts as `windowsArgument`, so their quotes reach `claude`), `parseJobId`, `rangeFor` (throws on an empty range), `runProblem` (why Run is disabled).
 - `Reviewers.kt`: `object Reviewers` with `start(dir, args, profile)`, which runs `claude --bg` with the Claude profile's environment (`profileEnv`) and returns the job id.
 - `QuickReview.kt`: `data class QuickReviewPreflight`, `classifyQuickReviewFiles(paths, filterNoise)`, `buildQuickReviewPreflight(...)`, `quickReviewAgentsJson(reviewers)`, `quickReviewConductorSystemPrompt(...)`, `quickReviewFirstMessage(preflight)`, `quickReviewClaudeArgs(...)`, and `quickReviewTabTitle(branch, prNumber)`.
 
