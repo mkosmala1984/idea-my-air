@@ -44,18 +44,65 @@ fun start() {
 }
 \`\`\`
 
-A diagram and a chart, still shown as their source:
+A diagram and a chart:
 
 \`\`\`mermaid
 flowchart LR
-  Start --> Scan --> Cache --> List
+  A[IDE starts] --> B{Cache there?}
+  B -->|yes| C[Show cached list]
+  B -->|no| D[Scan transcripts]
+  C --> D
+  D --> E[(Write cache)]
 \`\`\`
 
 \`\`\`chart
-{"type": "bar", "title": "Start-up, ms", "data": [["Scan", 4200], ["Registry", 310]]}
+{"type": "bar", "title": "Start-up time", "unit": "ms", "data": [["Transcript scan", 4200], ["Live registry", 310], ["Cache", 180]]}
 \`\`\`
 
 What is not drawn: <b onclick="alert(1)">raw HTML</b>, ![a remote picture](https://example.com/pixel.png), [a script link](javascript:alert(1)). A web link: <https://code.claude.com/docs>.`;
+
+const FIGURES = `The last runs in numbers:
+
+\`\`\`chart
+{"type": "stat", "title": "Test run", "data": [["Passed", 412], ["Failed", 3], ["Duration", 48.2, "s"], ["Coverage", 81.5, "%"]]}
+\`\`\`
+
+\`\`\`chart
+{"type": "line", "title": "Start-up by build", "unit": "ms", "series": ["Cold", "Warm"], "data": [["#101", 4700, 4650], ["#102", 4720, 4600], ["#103", 4690, 1900], ["#104", 4100, 420], ["#105", 3900, 210], ["#106", 3950, null], ["#107", 3870, 190]]}
+\`\`\`
+
+\`\`\`chart
+{"type": "bar", "title": "Change of heap use since the last release", "unit": "MB", "series": ["Panel", "Editor tabs"], "data": [["First start after an update", 38, 12.5], ["Normal start", -14, 3], ["After an hour of work with many sessions", 22, -31]]}
+\`\`\`
+
+How a permission is asked for, and a diagram wider than the page:
+
+\`\`\`mermaid
+sequenceDiagram
+  participant P as Plugin
+  participant C as claude
+  P->>C: user message
+  C-->>P: can_use_tool
+  Note over P,C: The turn waits
+  P->>C: allow or deny
+\`\`\`
+
+\`\`\`mermaid
+flowchart LR
+  A[Transcript file] --> B[File watcher] --> C[Incremental scanner] --> D[Session list] --> E[Tool window panel] --> F[Session tab] --> G[Thread page] --> H[Diagram on the page]
+  style D fill:#fff3cd
+\`\`\`
+
+Two blocks that are wrong:
+
+\`\`\`mermaid
+flowchart LR
+  A[Scan (all files)] --> B
+\`\`\`
+
+\`\`\`chart
+{"type": "pie", "data": [["Scan", 4200]]}
+\`\`\``;
 
 const PATCH = {
   file: PATH,
@@ -112,6 +159,7 @@ export function sampleTurns(): Turn[] {
       id: "t5", prompt: null, state: "done", started: at(14 * MINUTE), ended: at(14 * MINUTE + 7000),
       items: [text("t5a", "The background task has finished: **412 tests passed**.")],
     },
+    { id: "t6", prompt: { text: "Show me the runs as charts.", images: 0, time: at(16 * MINUTE) }, state: "done", started: at(16 * MINUTE), ended: at(16 * MINUTE + 9000), items: [text("t6a", FIGURES)] },
   ];
 }
 
