@@ -69,6 +69,9 @@ interface SessionViewTab {
     fun trust()
     fun openInTerminal()
 
+    /** [SessionView.model] is another. EDT. */
+    fun modelChanged()
+
     /** `/clear` went on in session [id]. Called from the host's thread. */
     fun sessionChanged(id: String)
 }
@@ -89,7 +92,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     private val top = JPanel(BorderLayout())
     private val middle = JPanel(BorderLayout())
 
-    private val input = SessionInput(tab.dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), SessionSettingsStore.getInstance(), this, ::closeEnlarged)
+    private val input = SessionInput(tab.dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), SessionSettingsStore.getInstance(), this, ::closeEnlarged, tab::modelChanged)
 
     /** Holds [input], or in its place the question whether to trust the folder. */
     private val bottom = JPanel(BorderLayout())
@@ -159,6 +162,9 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     /** Puts [text] into the message field, for the user to finish and send. */
     fun insert(text: String) = input.insert(text)
+
+    /** As [SessionInput.model]. */
+    val model: String? get() = input.model
 
     val working: Boolean get() = host?.working == true
 

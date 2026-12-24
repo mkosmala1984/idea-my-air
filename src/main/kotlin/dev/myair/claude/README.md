@@ -11,6 +11,7 @@ This package reads the files that `claude` and Claude Desktop write. It covers s
   - `isWithin(days, now)`: whether the last message falls within the given number of days.
   - `toString()` returns the id.
 - `SessionUsage`, `ContextLevel` (`OK`, `HIGH`, `CRITICAL`), `ContextWindow`, `ContextMeter`, `DEFAULT_CONTEXT_WINDOW` (450k), `HAIKU_CONTEXT_WINDOW` (200k), `EXTENDED_CONTEXT_WINDOW` (1M), `HIGH_CONTEXT_PERCENT` (65), `CRITICAL_CONTEXT_PERCENT` (80), `contextWindowFor`, `contextLevelFor`, `estimateCostUsd`, `contextMeter`, `subagentTokens`, `formatTokens`, `formatUsd` (`TokenUsage.kt`): pure token/context window, cache-hit, warning-threshold and cost-estimation helpers.
+- `PromptCache` (when the prompt cache was last renewed, its lifetime, `expires`), `CacheState`, `CacheLevel` (`HOT`, `EXPIRING`, `COLD`), `ColdCause` and `cacheState(session, working, chosenModel, now)` (`PromptCache.kt`): whether the next message finds its context cached.
 - `queryWords(query)` (`ClaudeSession.kt`): the words of a search query, split on spaces, as `matches` and `search/SessionIndex` take them.
 - `ShownFrame(folder, frame)` (`ClaudeSession.kt`): a frame of a canvas folder (by id) that a session showed; `dev.myair.canvas.learnAuthors` turns these into frame authors.
 - `Artifact`, `BackgroundTask` (with `Kind`, `End` including `<result>`, `Status`, `Usage`, `Agents`, `MonitorEvent`) (`ClaudeSession.kt`): artifacts and background tasks found in a transcript.

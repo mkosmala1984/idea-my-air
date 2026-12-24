@@ -35,6 +35,10 @@ data class SessionUsage(
     val compactions: Int = 0,
     val lastCompactionPreTokens: Long? = null,
     val compactedSinceLastReply: Boolean = false,
+    /** Null before a reply told of a cache and its lifetime. */
+    val cache: PromptCache? = null,
+    /** The model a `/model` since the last reply set, in claude's words. */
+    val modelSet: String? = null,
 ) {
     /** Total tokens written to prompt cache (5-minute + 1-hour TTL). */
     val cacheCreationTokens: Long get() = cacheCreation5mTokens + cacheCreation1hTokens

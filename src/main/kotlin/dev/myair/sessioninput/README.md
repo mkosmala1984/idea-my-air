@@ -8,8 +8,8 @@ in `docs/internals/session-view.md`.
 
 ## Interface
 
-- `SessionInput.kt`: `SessionInput(dir, session, drafts, settings, parent, escaped)`, a panel and a `SessionHost.Listener`: `attach(host, session)` before the host
-  starts, `started(capabilities, flags)` or `failed(problem)` after, `insert(text)`, `refreshLooks()`, `settingsKept`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
+- `SessionInput.kt`: `SessionInput(dir, session, drafts, settings, parent, escaped, modelChanged)`, a panel and a `SessionHost.Listener`: `attach(host, session)` before the host
+  starts, `started(capabilities, flags)` or `failed(problem)` after, `insert(text)`, `refreshLooks()`, `settingsKept`, `model`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
   content, so it goes to the south of a `BorderLayout`.
 - `TrustCard.kt`: `TrustCard`, the question whether to trust a folder, and `trustQuestion(folder, dir)`.
 - `Appearance.kt`: `SessionAppearance` (`stored()`, `parse(stored)`, `columnWidth(fontSize)`, `resized(...)`) with `ThemeColor`, `Rgb`, `PromptStyle`,
