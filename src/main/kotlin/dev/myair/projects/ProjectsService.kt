@@ -1,0 +1,375 @@
+package dev.myair.projects
+
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.startup.ProjectActivity
+import com.intellij.openapi.util.Disposer
+import com.intellij.util.concurrency.AppExecutorUtil
+import com.intellij.util.concurrency.ThreadingAssertions
+import dev.myair.MyAirSettings
+import dev.myair.actions.Git
+import dev.myair.actions.createWorktree
+import dev.myair.actions.runClaude
+import dev.myair.claude.ClaudeHomeWatcher
+import dev.myair.claude.LiveSession
+import dev.myair.editor.SessionHook
+import dev.myair.editor.appendedSystemPrompt
+import dev.myair.editor.claudeExecutable
+import dev.myair.editor.planPrompt
+import dev.myair.editor.sessionSettingsJson
+import dev.myair.folders.ChangeSource
+import dev.myair.folders.Folder
+import dev.myair.folders.Plan
+import dev.myair.folders.PlanStatus
+import dev.myair.folders.PlanTask
+import dev.myair.planview.PlanFiles
+import dev.myair.review.Reviewers
+import dev.myair.review.jobSessions
+import dev.myair.service.ClaudeSessionsService
+import dev.myair.store.DEFAULT_PROFILE
+import dev.myair.store.Homes
+import dev.myair.store.Profile
+import dev.myair.store.ProfileStore
+import dev.myair.store.ProjectFiles
+import dev.myair.store.ProjectNote
+import dev.myair.store.ProjectSnapshot
+import dev.myair.store.ReportKind
+import dev.myair.store.ThreadRecord
+import dev.myair.store.ThreadReport
+import dev.myair.store.profileEnv
+import dev.myair.store.writeAtomically
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import kotlin.io.path.createDirectories
+import kotlin.io.path.isDirectory
+
+/** The threads of [snapshot] as they stand at [now] beside [plan]; [changed] tells whether a thread's branch differs from its base. */
+fun threadViews(snapshot: ProjectSnapshot, plan: Plan, live: Map<String, LiveSession>, now: Instant, changed: (ThreadRecord) -> Boolean = { false }): List<ThreadView> {
+    val tasks = plan.tasks().associateBy { it.id }
+    return snapshot.threads.map { threadView(it, tasks[it.task]?.status, live.ofThread(it)?.status, snapshot.reports[it.task], changed(it), now) }
+}
+
+/**
+ * Brings the project of [folderId] on disk up to [live], the registry as read at [readAt]: a thread gets the session its job
+ * runs, and one that ended or never started without a report gets a failed one, so the coordinator hears of it. Returns the
+ * sessions learned. Off the EDT.
+ */
+fun settleThreads(files: ProjectFiles, folderId: String, snapshot: ProjectSnapshot, plan: Plan, live: Map<String, LiveSession>, readAt: Instant): List<String> {
+    val jobs = jobSessions(live)
+    val learned = snapshot.threads.mapNotNull { thread ->
+        // A `/clear` inside the thread gives its job another session.
+        val session = thread.job?.let(jobs::get)?.takeIf { it != thread.session } ?: return@mapNotNull null
+        files.updateThread(folderId, thread.task) { if (it.job == thread.job) it.copy(session = session) else it }
+        session
+    }
+    for (view in threadViews(snapshot, plan, live, readAt)) {
+        if (view.state != ThreadState.FAILED || view.live != null || view.record.error != null || snapshot.reports[view.record.task] != null) continue
+        // Named after the start, so whichever IDE notices first writes the only one.
+        val at = view.record.started.toEpochMilli() + 1
+        files.addReport(folderId, ThreadReport(view.record.task, ReportKind.FAILED, checkNotNull(view.problem), Instant.ofEpochMilli(at)), at)
+    }
+    return learned
+}
+
+/**
+ * Every Claude project of `~/.my-air/projects` ([ProjectFiles]), read off the EDT on every [ClaudeSessionsService] change and
+ * file event there. [projects] and the listeners are touched on the EDT only. It starts, wakes and stops the threads, which
+ * are background jobs of `claude` and outlive the IDE; what happens to them meanwhile it reads from the registry.
+ */
+@Service(Service.Level.APP)
+class ProjectsService(private val scope: CoroutineScope) : Disposable {
+    private val files = ProjectFiles(Homes.myAir.resolve("projects"))
+    private val sessions = ClaudeSessionsService.getInstance()
+    private var all: Map<String, Result<ProjectSnapshot>> = emptyMap()
+
+    /** By the id of the plan folder; one that cannot be read is a failure. Those of folders gone stay on disk, for a restored folder. */
+    val projects: Map<String, Result<ProjectSnapshot>> get() = all.filterKeys { sessions.folders.find(it)?.plan != null }
+
+    private val listeners = ArrayList<() -> Unit>()
+
+    /** One read at a time; [requested] counts the reads asked for, so an older one is dropped. Changed on the EDT only. */
+    private val reader = AppExecutorUtil.createBoundedApplicationPoolExecutor("My Air projects refresh", 1)
+    @Volatile private var requested = 0
+
+    private val watcher: ClaudeHomeWatcher
+
+    init {
+        ThreadingAssertions.assertEventDispatchThread()
+        files.root.createDirectories()
+        // At once: the tab of a coordinator may be restored before the first refresh.
+        all = files.readAll()
+        watcher = ClaudeHomeWatcher(emptyList(), listOf(files.root), onError = { thisLogger().warn("Projects watcher error", it) }) { refresh() }
+        sessions.subscribe(this) { refresh() }
+        refresh()
+    }
+
+    /** The project of the plan of [folderId]; throws when it is none or cannot be read. */
+    fun project(folderId: String): ProjectSnapshot = requireNotNull(projects[folderId]) { "the plan of folder $folderId is not a Claude project" }.getOrThrow()
+
+    /** Calls [listener] on the EDT after every change, until [parent] is disposed. */
+    fun subscribe(parent: Disposable, listener: () -> Unit) {
+        listeners += listener
+        Disposer.register(parent) { listeners -= listener }
+    }
+
+    /** The threads of the project of [folderId] now, with no look at git: none is [ThreadState.READY]. */
+    fun threads(folderId: String): List<ThreadView> = threadViews(project(folderId), plan(folderId), sessions.live, Instant.now())
+
+    fun notes(folderId: String): List<ProjectNote> = files.notes(folderId)
+
+    fun memoryDir(folderId: String): Path = files.memoryDir(folderId)
+
+    /**
+     * The coordinators to keep running without a tab: a thread of theirs works, or a report waits for them. A paused project
+     * wakes nobody, so it holds nobody.
+     */
+    fun held(): Set<String> {
+        val waiting = projects.filter { (id, read) ->
+            read.getOrNull()?.let { !it.project.paused && (it.waiting > 0 || threads(id).any { thread -> thread.state.works }) } == true
+        }.keys
+        if (waiting.isEmpty()) return emptySet()
+        return PlanFiles.getInstance().store.read().byFolder.filterKeys { it in waiting }.values.map { it.session }.toSet()
+    }
+
+    /** The hook that wakes the manager of the plan of [folderId] with thread reports; null for a plan that is no project. */
+    fun coordinatorHook(folderId: String): SessionHook? {
+        all[folderId]?.getOrThrow() ?: return null
+        val name = checkNotNull(sessions.folders.find(folderId)) { "no folder $folderId" }.name
+        return waiterHook(files.dir(folderId), folderId, name, PlanFiles.getInstance().store.file)
+    }
+
+    /** What the manager of the plan of [folderId] is told as the coordinator; null for a plan that is no project. */
+    fun coordinatorPrompt(folderId: String): String? {
+        val project = all[folderId]?.getOrThrow()?.project ?: return null
+        return coordinatorPrompt(sessions.folders.pathOf(folderId), project, files.notes(folderId), files.memoryDir(folderId))
+    }
+
+    /** Reads every project and settles its threads ([settleThreads]) off the EDT; callable from any thread. */
+    fun refresh() = ApplicationManager.getApplication().invokeLater {
+        val generation = ++requested
+        val (live, readAt) = sessions.live to sessions.readAt
+        val plans = sessions.folders.all().mapNotNull { f -> f.plan?.let { f.id to it } }.toMap()
+        reader.execute {
+            if (generation != requested) return@execute
+            val learned = LinkedHashMap<String, List<String>>()
+            // Nobody reads the Future, so an exception would vanish with it; log it as an IDE error instead.
+            val read = try {
+                for ((id, result) in files.readAll()) {
+                    learned[id] = settleThreads(files, id, result.getOrNull() ?: continue, plans[id] ?: continue, live, readAt)
+                }
+                files.readAll()
+            } catch (e: Throwable) {
+                thisLogger().error("Projects refresh failed", e)
+                return@execute
+            }
+            ApplicationManager.getApplication().invokeLater {
+                val filed = learned.filterValues { it.isNotEmpty() }
+                if (filed.isNotEmpty()) sessions.updateFolders(ChangeSource.AUTO) { folders ->
+                    filed.entries.fold(folders) { f, (folder, ids) -> ids.fold(f) { g, session -> if (g.find(folder) == null) g else g.assign(session, folder) } }
+                }
+                if (generation == requested && read != all) {
+                    all = read
+                    changed()
+                }
+            }
+        }
+    }
+
+    private class Prepared(
+        val path: String, val folder: Folder, val task: PlanTask, val profile: Profile, val dir: Path, val live: Map<String, LiveSession>, val planPrompt: String, val briefs: Boolean,
+    )
+
+    /**
+     * Starts the thread of [taskId] of the project of [folderId], or wakes the one that ended, as [threadStart] decides under
+     * the project's lock; a refusal throws [IllegalArgumentException]. A start that fails is kept in the thread's record and
+     * thrown; nothing retries it. Runs on when the caller gives up, so no job starts that the record does not know.
+     */
+    suspend fun start(folderId: String, taskId: String, request: ThreadRequest): ThreadRecord {
+        val prepared = withContext(Dispatchers.EDT) { prepare(folderId, taskId, request) }
+        return scope.async(Dispatchers.IO) {
+            var wakes = false
+            val record = files.locked(folderId) {
+                val snapshot = files.snapshot(folderId)
+                val now = Instant.now()
+                val start = threadStart(prepared.path, snapshot.project, prepared.task, threadViews(snapshot, checkNotNull(prepared.folder.plan), prepared.live, now), request)
+                when (start) {
+                    is ThreadStart.Refused -> throw IllegalArgumentException(start.reason)
+                    is ThreadStart.Wake -> start.thread.copy(started = now, stopped = false, error = null).also { wakes = true }
+                    is ThreadStart.New -> newRecord(prepared, start.failed, request, now)
+                }.also { files.writeThread(folderId, it) }
+            }
+            try {
+                val job = if (wakes) wake(folderId, record, request, prepared) else launch(folderId, record, request, prepared)
+                files.updateThread(folderId, taskId) { it.copy(job = job) }
+            } catch (e: Exception) {
+                files.updateThread(folderId, taskId) { it.copy(error = e.message?.ifBlank { null } ?: e.javaClass.name) }
+                refresh()
+                throw e
+            }.also {
+                thisLogger().info("Thread $taskId of project $folderId ${if (wakes) "woken" else "started"} as job ${it.job} in ${it.cwd}")
+                withContext(Dispatchers.EDT) {
+                    sessions.updateFolders(ChangeSource.AUTO) { folders -> folders.editTask(taskId) { task -> task.copy(status = PlanStatus.IN_PROGRESS) } }
+                }
+                refresh()
+            }
+        }.await()
+    }
+
+    private fun prepare(folderId: String, taskId: String, request: ThreadRequest): Prepared {
+        project(folderId)
+        val folders = sessions.folders
+        val folder = checkNotNull(folders.find(folderId))
+        val task = requireNotNull(plan(folderId).tasks().firstOrNull { it.id == taskId }) { "no task '$taskId' in this plan" }
+        val manager = PlanFiles.getInstance().store.read().byFolder[folderId]
+        val dir = request.dir ?: folders.startFolder(folderId)?.startDir?.let(Path::of) ?: manager?.project
+        requireNotNull(dir) { "neither the plan's folder nor one above it has a directory: give dir" }
+        require(dir.isDirectory()) { "directory does not exist: $dir" }
+        val briefs = MyAirSettings.getInstance().briefs
+        val profile = ProfileStore.getInstance().byName(manager?.profile ?: DEFAULT_PROFILE)
+        return Prepared(folders.pathOf(folderId), folder, task, profile, dir, sessions.live, planPrompt(folders, folder, task, briefs), briefs)
+    }
+
+    private fun newRecord(prepared: Prepared, failed: ThreadRecord?, request: ThreadRequest, now: Instant): ThreadRecord {
+        val task = prepared.task
+        if (failed?.worktree != null) {
+            require(request.dir == null && request.base == null && request.branch == null) { "${task.id} has the worktree ${failed.worktree} already; dir, base and branch are for a new one" }
+            return failed.copy(name = threadName(task), profile = prepared.profile.name, started = now, job = null, stopped = false, error = null)
+        }
+        return ThreadRecord(task.id, threadName(task), prepared.dir, now, profile = prepared.profile.name)
+    }
+
+    /** Makes the thread's worktree when it needs one, writes what its claude reads, and starts it; returns the job. */
+    private fun launch(folderId: String, started: ThreadRecord, request: ThreadRequest, prepared: Prepared): String {
+        val project = files.read(folderId)
+        check(!project.paused) { "the project was paused meanwhile" }
+        val thread = if (started.worktree != null) started else if (Git.root(started.dir) != null) {
+            val repo = Git.repo(started.dir)
+            val base = request.base ?: project.base ?: repo.default
+            val branch = request.branch ?: threadBranch(prepared.task.id, prepared.task.title)
+            val tree = createWorktree(repo, base, branch, started.task, emptyList())
+            files.updateThread(folderId, started.task) { it.copy(worktree = tree, branch = branch, base = base) }
+        } else {
+            require(request.base == null && request.branch == null) { "${started.dir} is in no git repository, so a thread there has no base or branch" }
+            started
+        }
+        val missing = project.addDirs.filterNot { Path.of(it).isDirectory() }
+        require(missing.isEmpty()) { "added directories do not exist: ${missing.joinToString()}" }
+        val dir = files.threadDir(folderId, thread.task)
+        val prompt = dir.resolve("prompt.md")
+        val settings = dir.resolve("settings.json")
+        writeAtomically(prompt, appendedSystemPrompt(prepared.briefs, filing = false) + "\n\n" + prepared.planPrompt + threadPrompt(prepared.path, thread, files.notes(folderId), files.memoryDir(folderId)))
+        writeAtomically(settings, checkNotNull(sessionSettingsJson(prepared.briefs, project.disabledMcpServers, reportHook(files.inbox(folderId), thread.task), acceptsMessages = true)))
+        return Reviewers.start(thread.cwd, threadArgs(project, thread, request, prompt, settings), prepared.profile)
+    }
+
+    private fun wake(folderId: String, thread: ThreadRecord, request: ThreadRequest, prepared: Prepared): String {
+        check(!files.read(folderId).paused) { "the project was paused meanwhile" }
+        check(thread.cwd.isDirectory()) { "the directory of thread ${thread.task} is gone: ${thread.cwd}" }
+        check(thread.profile == prepared.profile.name) { "thread ${thread.task} runs in profile ${thread.profile}, the coordinator in ${prepared.profile.name}" }
+        return Reviewers.start(thread.cwd, wakeArgs(checkNotNull(thread.session), request.prompt), prepared.profile)
+    }
+
+    /** Ends the thread of [taskId], which keeps its session, branch and worktree and can be woken. */
+    suspend fun stop(folderId: String, taskId: String) {
+        val (thread, job) = withContext(Dispatchers.EDT) {
+            val view = requireNotNull(threads(folderId).firstOrNull { it.record.task == taskId }) { "task $taskId has no thread" }
+            require(view.runs) { "thread $taskId is not running" }
+            val live = sessions.live.ofThread(view.record)
+            view.record to if (live == null) checkNotNull(view.record.job)
+            else requireNotNull(live.job) { "session ${view.record.session} of thread $taskId runs outside the background, as pid ${live.pid}: end it there" }
+        }
+        scope.async(Dispatchers.IO) {
+            // First, so an end noticed before claude returns is not taken for a failure.
+            files.updateThread(folderId, taskId) { it.copy(stopped = true) }
+            try {
+                runClaude(listOf(claudeExecutable().path, "stop", job), thread.cwd.takeIf { it.isDirectory() } ?: files.root, "", STOP_LIMIT, profileEnv(ProfileStore.getInstance().byName(thread.profile)))
+            } catch (e: Exception) {
+                files.updateThread(folderId, taskId) { it.copy(stopped = false) }
+                throw e
+            } finally {
+                refresh()
+            }
+        }.await()
+    }
+
+    /**
+     * Applies [changes] to the project of [folderId]. What they name is checked first, so a wrong one leaves the project as it
+     * was; pausing stops the threads that run.
+     */
+    suspend fun apply(folderId: String, changes: List<ProjectChange>) {
+        val (running, tasks) = withContext(Dispatchers.EDT) { threads(folderId).filter { it.runs }.map { it.record.task } to project(folderId).threads.map { it.task } }
+        val stops = changes.filterIsInstance<ProjectChange.StopThread>().map { it.task }
+        stops.forEach {
+            require(it in tasks) { "task $it has no thread" }
+            require(it in running) { "thread $it is not running" }
+        }
+        val paused = withContext(Dispatchers.IO) {
+            files.locked(folderId) {
+                val known = files.notes(folderId).map { it.name }.toMutableSet()
+                for (change in changes) when (change) {
+                    is ProjectChange.Remember -> known += change.note.name
+                    is ProjectChange.Forget -> require(known.remove(change.name)) { "no note '${change.name}'" }
+                    else -> {}
+                }
+                val before = files.read(folderId)
+                val after = changes.filterIsInstance<ProjectChange.Settings>().fold(before) { p, change -> change.edit(p) }
+                if (after != before) files.write(folderId, after)
+                for (change in changes) when (change) {
+                    is ProjectChange.Remember -> files.remember(folderId, change.note)
+                    is ProjectChange.Forget -> files.forget(folderId, change.name)
+                    else -> {}
+                }
+                after.paused && !before.paused
+            }
+        }
+        refresh()
+        // Each on its own: one that cannot be stopped leaves no other running.
+        val problems = (if (paused) running else stops).distinct().mapNotNull { task ->
+            try {
+                stop(folderId, task)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "$task: ${e.message}"
+            }
+        }
+        check(problems.isEmpty()) { "everything else is done, but not every thread was stopped: ${problems.joinToString("; ")}" }
+    }
+
+    /** Whether the branch of [thread] differs from its base, uncommitted changes included; false outside git and for a worktree gone. Runs git: off the EDT. */
+    fun changed(thread: ThreadRecord): Boolean =
+        thread.worktree != null && thread.worktree.isDirectory() && Git.state(thread.worktree, thread.base)?.changes?.isNotEmpty() == true
+
+    private fun plan(folderId: String): Plan = checkNotNull(sessions.folders.find(folderId)?.plan) { "folder $folderId has no plan" }
+
+    // A copy: a listener may unsubscribe while being called.
+    private fun changed() = listeners.toList().forEach { it() }
+
+    override fun dispose() {
+        watcher.close()
+    }
+
+    companion object {
+        private val STOP_LIMIT = Duration.ofSeconds(30)
+
+        fun getInstance(): ProjectsService = ApplicationManager.getApplication().getService(ProjectsService::class.java)
+    }
+}
+
+/** Creates the service with the first project, so threads are followed before any plan is opened. */
+class ProjectsServiceStartup : ProjectActivity {
+    override suspend fun execute(project: Project) {
+        ApplicationManager.getApplication().invokeLater { ProjectsService.getInstance() }
+    }
+}

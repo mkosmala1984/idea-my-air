@@ -5,6 +5,7 @@
     <mcpToolset implementation="dev.myair.mcp.ReviewMcpToolset"/>
     <mcpToolset implementation="dev.myair.mcp.CanvasMcpToolset"/>
     <mcpToolset implementation="dev.myair.mcp.BotMcpToolset"/>
+    <mcpToolset implementation="dev.myair.mcp.ProjectsMcpToolset"/>
     <mcpToolset implementation="dev.myair.mcp.TraceMcpToolset"/>
   </extensions>
 </idea-plugin>

@@ -48,7 +48,10 @@ enum class ThreadState(val group: ThreadGroup) {
 }
 
 /** A thread as it stands: [live] is its session's status in the registry, null when it does not run; [problem] says why it [ThreadState.FAILED]. */
-data class ThreadView(val record: ThreadRecord, val state: ThreadState, val live: SessionStatus?, val problem: String? = null)
+data class ThreadView(val record: ThreadRecord, val state: ThreadState, val live: SessionStatus?, val problem: String? = null) {
+    /** There is a process to stop: one the registry lists, or a job it does not list yet. */
+    val runs get() = live != null || state == ThreadState.STARTING && record.job != null
+}
 
 /** The registry's entry of [thread]: that of its session, whoever runs it, else that of its job. */
 fun Map<String, LiveSession>.ofThread(thread: ThreadRecord): LiveSession? =

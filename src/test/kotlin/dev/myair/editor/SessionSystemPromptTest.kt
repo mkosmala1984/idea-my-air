@@ -8,6 +8,7 @@ import dev.myair.folders.Plan
 import dev.myair.folders.SessionFolders
 import dev.myair.mcp.BotMcpToolset
 import dev.myair.mcp.FoldersMcpToolset
+import dev.myair.mcp.ProjectsMcpToolset
 import dev.myair.mcp.ReviewMcpToolset
 import java.nio.file.Path
 import java.time.Instant
@@ -48,7 +49,9 @@ class SessionSystemPromptTest {
         assertEquals(setOf("my_air_review_start", "my_air_review_get", "my_air_review_apply", "my_air_review_report", "my_air_review_profiles_get", "my_air_review_profiles_set", "my_air_quick_review"), reviewTools)
         val botTools = toolsOf(BotMcpToolset::class.java)
         assertEquals(setOf("my_air_bot_get", "my_air_bot_soul_update", "my_air_bot_memory_update", "my_air_bot_triggers_apply", "my_air_bot_run_now", "my_air_bot_spawn_worker"), botTools)
-        val tools = folderTools + reviewTools + botTools
+        val projectTools = toolsOf(ProjectsMcpToolset::class.java)
+        assertEquals(setOf("my_air_project_get", "my_air_project_apply", "my_air_thread_start"), projectTools)
+        val tools = folderTools + reviewTools + botTools + projectTools
         settings.forEach { (briefs, filing) -> tools.forEach { assertTrue(it in appendedSystemPrompt(briefs, filing), it) } }
         // Ordinary sessions get no OpenUI reference, only where to read it.
         settings.forEach { (briefs, filing) -> listOf("my_air_canvas_show", "my_air_canvas_language").forEach { assertTrue(it in appendedSystemPrompt(briefs, filing), it) } }
