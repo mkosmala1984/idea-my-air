@@ -22,6 +22,8 @@ Sandbox log: `.intellijPlatform/sandbox/my-air/IU-2026.3/log_runIde/idea.log` (a
 
 The sandbox reads and writes your real `~/.my-air` and lists the sessions of `~/.claude`. `-PsandboxHome=<dir>` gives it a home of its own, to be filled with the `structure.json`, `plans/` and so on that a check needs (`<dir>/.claude/sessions` and `/projects` must exist); an entry in `<dir>/.claude/sessions/<n>.json` with the pid and `procStart` of any running process shows a session in any status. The `claude` started in its tabs still uses the real home.
 
+The first start on a project asks to trust it. Untick "Add IDE and ... to the Microsoft Defender exclusions list" there before Trust Project: it is ticked by default and changes the antivirus settings of the machine.
+
 Drive the sandbox's UI with `tools/sandbox-ui/ui.sh` (its head lists the commands): it clicks, fills fields, sends prompts to sessions and takes screenshots from inside the sandbox's process, so neither the mouse nor the focus moves, and it loads itself only into a `runIde` IDE.
 
 ```bash

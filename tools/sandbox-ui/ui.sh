@@ -9,6 +9,7 @@
 #   ui.sh key key=ESCAPE
 #   ui.sh shot file=C:/tmp/a.png
 #   ui.sh load                             puts a changed SandboxUi.java into the running IDE; the first command does it by itself
+#   Two sandboxes at once, each of its own checkout: give one of them SANDBOX_UI_PORT=<another port>.
 set -euo pipefail
 port=${SANDBOX_UI_PORT:-64398}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,9 +19,9 @@ load() {
   local jbr out pid jar
   jbr=$(sed -n 's/^org.gradle.java.installations.paths=//p' "$here/../../gradle.properties" | tr -d '\r')
   pid=$("$jbr/bin/jcmd.exe" -l | tr -d '\r' | grep 'com.intellij.idea.Main' | while read -r id _; do
-    "$jbr/bin/jcmd.exe" "$id" VM.system_properties | grep -q '^idea.config.path=.*config_runIde' && echo "$id" || true
+    "$jbr/bin/jcmd.exe" "$id" VM.system_properties | grep "^idea.config.path=.*config_runIde" | grep -qF "$(basename "$(cd "$here/../.." && pwd)")" && echo "$id" || true
   done)
-  [ "$(echo "$pid" | grep -c .)" = 1 ] || { echo "expected one sandbox IDE, found: ${pid:-none}" >&2; exit 1; }
+  [ "$(echo "$pid" | grep -c .)" = 1 ] || { echo "expected one sandbox IDE of this checkout, found: ${pid:-none}" >&2; exit 1; }
   out="$here/../../build/sandbox-ui"
   jar="driver-$(date +%s).jar"
   mkdir -p "$out"
