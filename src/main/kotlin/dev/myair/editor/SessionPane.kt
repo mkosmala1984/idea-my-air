@@ -1,6 +1,8 @@
 package dev.myair.editor
 
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.editor.impl.EditorComponentImpl
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
@@ -16,6 +18,10 @@ import dev.myair.store.Homes
 import dev.myair.store.ProfileStore
 import dev.myair.store.PromptFiles
 import dev.myair.tabs.SessionHosts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.plugins.terminal.TerminalFontSettingsListener
 import org.jetbrains.plugins.terminal.TerminalFontSettingsService
 import org.jetbrains.plugins.terminal.TerminalFontSizeProviderImpl
@@ -26,9 +32,14 @@ import java.nio.file.Path
 import javax.swing.JComponent
 import javax.swing.JPanel
 import kotlin.io.path.isDirectory
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /** The longest message [SessionPane.send] types itself. */
 internal const val MESSAGE_CHARS = 400
+
+/** How long [SessionPane.send] waits for a view that does not know yet that its process takes pastes. */
+private val PASTE_MODE_LIMIT = 10.seconds
 
 /** What [SessionPane.send] types for [text]: itself when one short line, else a line naming the file [write] puts it in. */
 internal fun messageToType(text: String, write: (String) -> Path): String =
@@ -234,10 +245,19 @@ class SessionPane(
      * `claude` a long paste in pieces, and it takes only the first as the paste and the rest, Enter included, as typed
      * text, leaving the message cut and unsent; so a text of several lines or a long one goes into a file of
      * `~/.my-air/messages` ([PromptFiles], kept while this IDE runs) and the message sent names it.
+     *
+     * A view just bound to a running process, as a plan's tab taking over its new manager has, does not know yet that
+     * `claude` marks pastes; sent without the marks, the Enter would end up as a line break in an unsent prompt. So the
+     * message waits until the view knows.
      */
     fun send(text: String): Boolean {
         val view = view ?: return false
-        view.createSendTextBuilder().useBracketedPasteMode().shouldExecute().send(messageToType(text) { PromptFiles.write(Homes.myAir.resolve("messages"), it) })
+        val message = messageToType(text) { PromptFiles.write(Homes.myAir.resolve("messages"), it) }
+        fun sent() = view.createSendTextBuilder().requireBracketedPasteMode().useBracketedPasteMode().shouldExecute().trySend(message)
+        if (!sent()) view.coroutineScope.launch(Dispatchers.EDT) {
+            withTimeoutOrNull(PASTE_MODE_LIMIT) { while (!sent()) delay(50.milliseconds) }
+                ?: thisLogger().error("A message was not sent to session ${file.sessionId}: its terminal takes no pastes for $PASTE_MODE_LIMIT")
+        }
         return true
     }
 
