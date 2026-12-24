@@ -1,5 +1,6 @@
 // Which turns are in the page: those near the viewport and the pinned ones; the rest is gaps of their height.
 import type { Turn } from "../protocol";
+import { isLong } from "./work";
 
 export interface Range { first: number; last: number }
 
@@ -46,7 +47,11 @@ export function estimate(turn: Turn, width: number, fontSize: number): number {
   const perLine = Math.max(20, (width - fontSize * 3) / (fontSize * 0.5));
   const lines = (text: string) => text.split("\n").reduce((n, l) => n + (l === "" ? 0.6 : Math.ceil(l.length / perLine)), 0);
   let height = fontSize * 2.6;
-  if (turn.prompt) height += fontSize * 3.5 + Math.min(14, lines(turn.prompt.text)) * line;
+  if (turn.prompt) {
+    const text = Math.max(1, lines(turn.prompt.text)) * line;
+    const cut = isLong(turn.prompt.text) && text > fontSize * 16;
+    height += fontSize * 2.3 + (cut ? fontSize * 17.9 : text);
+  }
   if (turn.items.some((item) => item.kind === "tool")) height += line + fontSize;
   for (const item of turn.items) {
     if (item.kind === "text") height += lines(item.markdown) * line;

@@ -14,7 +14,7 @@ export function Step({ turn, tool, place, byDefault = false }: { turn: string; t
     <div className={`step ${tool.state}`}>
       <button type="button" className="fold" aria-expanded={open} onClick={toggle}>
         <span className="arrow" aria-hidden="true" />
-        <b>{tool.name}</b>
+        <b title={tool.name}>{tool.name}</b>
         <span className="mono summary">{tool.summary}</span>
         {state && <span className="mark">{state}</span>}
       </button>

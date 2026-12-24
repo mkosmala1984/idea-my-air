@@ -41,9 +41,11 @@ button:hover { border-color: var(--acc); }
 .turn::after { content: ""; display: block; height: 2.4rem; }
 
 /* The user's message as a marked block; the look may make it a bubble or plain text, and bold. */
-.prompt { background: var(--prompt-ground, var(--soft)); border-left: 3px solid var(--acc); border-radius: 0 6px 6px 0; padding: 0.6rem 1rem 0.45rem; margin-bottom: 1.1rem; }
-.prompt-text { white-space: pre-wrap; font-weight: 500; }
-.prompt-text.cut { max-height: 16rem; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
+.prompt { background: var(--prompt-ground, var(--soft)); border-left: 3px solid var(--acc); border-radius: 0 6px 6px 0; padding: 0.6rem 1rem; margin-bottom: 1.1rem; }
+.prompt-text { min-height: 1.6rem; white-space: pre-wrap; font-weight: 500; }
+/* 16rem is CUT_AT in TurnView.tsx. */
+.prompt-text.short { max-height: 16rem; overflow: hidden; }
+.prompt-text.cut { mask-image: linear-gradient(#000 75%, transparent); }
 [data-prompt-weight="bold"] .prompt-text { font-weight: 700; }
 /* What was typed on lines of its own stays there, though Markdown would join them. */
 .prompt-text .md { white-space: normal; }
@@ -51,9 +53,11 @@ button:hover { border-color: var(--acc); }
 .prompt-text .md > :last-child { margin-bottom: 0; }
 [data-prompt="bubble"] .prompt { width: fit-content; max-width: 80%; margin-left: auto; border-left: 0; border-radius: 14px 14px 4px 14px; }
 [data-prompt="plain"] .prompt { padding: 0; border: 0; border-radius: 0; background: none; }
-/* The muted colour is made for the theme's own background. */
-[data-prompt-ground="own"]:not([data-prompt="plain"]) .prompt-foot { color: inherit; }
-.prompt-foot { display: flex; gap: 0.8rem; align-items: center; color: var(--mut); font-size: 0.82rem; }
+/* Over the block, in the room after the turn before, or above the first turn that of the thread; so it takes no height and
+   lies on the page's ground, whatever the block's is. That room is 1.4rem at least, of which this takes 1.2. */
+.prompt { position: relative; }
+.prompt-meta { position: absolute; right: 0; bottom: calc(100% + 0.2rem); display: flex; gap: 0.8rem; white-space: nowrap; color: var(--mut); font-size: 0.8rem; line-height: 1rem; }
+.prompt > .more { display: block; margin-top: 0.4rem; }
 
 .fold { display: flex; gap: 0.5rem; align-items: baseline; width: 100%; padding: 0.1rem 0; border: 0; text-align: left; white-space: normal; color: inherit; font-size: 1rem; }
 .fold:hover { color: var(--ink); }
@@ -63,9 +67,10 @@ button:hover { border-color: var(--acc); }
 .work { margin: 0.9rem 0; color: var(--mut); }
 .elapsed { font-variant-numeric: tabular-nums; }
 .steps { border-left: 2px solid var(--line); margin: 0.4rem 0 0 0.25rem; padding-left: 0.9rem; }
-.step b { font-weight: 500; color: var(--ink); }
+/* A step is one line: its summary gives way first, and only a name longer than half the line is cut as well. */
+.step b { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--ink); }
 .step .summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.mark { flex: none; font-size: 0.82rem; }
+.mark { flex: none; white-space: nowrap; font-size: 0.82rem; }
 .step.error .mark { color: var(--bad); }
 .step.denied .mark { color: var(--warn); }
 .step-body { padding: 0.4rem 0 0.8rem 0.95rem; }
@@ -81,6 +86,7 @@ dd { margin: 0; white-space: pre-wrap; max-height: 16rem; overflow: auto; }
 .fig { margin: 1rem 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); color: var(--ink); }
 .fig-head { display: flex; gap: 0.6rem; align-items: center; padding: 0.3rem 0.8rem; border-bottom: 1px solid var(--line); color: var(--mut); font-size: 0.9rem; }
 .fig-head b { color: var(--ink); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.added, .removed { flex: none; white-space: nowrap; }
 .added { color: var(--ok); }
 .removed { color: var(--bad); }
 .code { margin: 0; padding: 0.7rem 0.9rem; overflow: auto; line-height: 1.55; overflow-wrap: normal; }

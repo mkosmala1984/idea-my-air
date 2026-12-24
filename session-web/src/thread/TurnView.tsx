@@ -1,4 +1,4 @@
-import { Fragment, memo, useContext, useEffect, useState } from "react";
+import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Item, Prompt, ToolItem, Turn } from "../protocol";
 import { LookContext } from "../look";
 import { Markdown } from "../markdown/Markdown";
@@ -6,7 +6,7 @@ import { DiffView } from "./DiffView";
 import { useFold } from "./folds";
 import { Guard } from "./Guard";
 import { Step } from "./Step";
-import { activity, clock, countLine, duration, tookMs, toolsOf } from "./work";
+import { activity, clock, countLine, duration, isLong, tookMs, toolsOf } from "./work";
 
 export const TurnView = memo(function TurnView({ turn }: { turn: Turn }) {
   const firstTool = turn.items.findIndex((item) => item.kind === "tool");
@@ -24,27 +24,45 @@ export const TurnView = memo(function TurnView({ turn }: { turn: Turn }) {
   );
 });
 
-/** A prompt longer than this shows its beginning until asked for the rest. */
-const LONG_PROMPT = { lines: 14, characters: 1400 };
+/** The height, in the text's size, a long prompt is cut at. */
+const CUT_AT = 16;
 
 function PromptView({ turn, prompt }: { turn: string; prompt: Prompt }) {
-  const long = prompt.text.length > LONG_PROMPT.characters || prompt.text.split("\n").length > LONG_PROMPT.lines;
+  const long = isLong(prompt.text);
   const [all, toggle] = useFold(`${turn}/prompt`);
   const { promptMarkdown } = useContext(LookContext);
+  const [text, higher] = useHigher(long);
   return (
     <div className="prompt">
       <h2 className="sr-only">Prompt</h2>
-      <div className={long && !all ? "prompt-text cut" : "prompt-text"}>
-        {promptMarkdown ? <Guard source={prompt.text}><Markdown text={prompt.text} streaming={false} /></Guard> : prompt.text}
-      </div>
-      <div className="prompt-foot">
-        {long && <button type="button" className="more" aria-expanded={all} onClick={toggle}>{all ? "Show less" : "Show all"}</button>}
-        <span className="gap" />
+      <div className="prompt-meta">
         {prompt.images > 0 && <span>{prompt.images} {prompt.images === 1 ? "image" : "images"}</span>}
         <time dateTime={prompt.time}>{clock(prompt.time)}</time>
       </div>
+      <div ref={text} className={all || !long ? "prompt-text" : higher ? "prompt-text short cut" : "prompt-text short"}>
+        {promptMarkdown ? <Guard source={prompt.text}><Markdown text={prompt.text} streaming={false} /></Guard> : prompt.text}
+      </div>
+      {higher && <button type="button" className="more" aria-expanded={all} onClick={toggle}>{all ? "Show less" : "Show all"}</button>}
     </div>
   );
+}
+
+/** Whether a [long] text is higher than [CUT_AT] in the column as wide as it is now; in a wide one it may fit. */
+function useHigher(long: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [higher, setHigher] = useState(false);
+  const measure = useCallback(() => {
+    if (long) setHigher(ref.current!.scrollHeight > CUT_AT * parseFloat(getComputedStyle(document.documentElement).fontSize) + 1);
+  }, [long]);
+  // Before the thread measures its turns.
+  useLayoutEffect(measure);
+  useEffect(() => {
+    if (!long) return;
+    const resizes = new ResizeObserver(measure);
+    resizes.observe(ref.current!);
+    return () => resizes.disconnect();
+  }, [long, measure]);
+  return [ref, long && higher] as const;
 }
 
 /** What stands in the thread itself: of the tool work only what the reader should not miss, the rest is in [Work]. */
