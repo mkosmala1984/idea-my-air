@@ -28,6 +28,7 @@ fun appendedSystemPrompt(briefs: Boolean, filing: Boolean): String = listOfNotNu
     "Review folders use my_air_review_start (create a review folder and start its manager only when asked), my_air_review_get, my_air_review_apply (change finding states only on user's word), my_air_review_report (called once by a reviewer run), my_air_review_profiles_get / my_air_review_profiles_set (read or change reviewer profiles in ~/.my-air/review-profiles.json only when asked), and my_air_quick_review (start a lightweight conductor session with hidden background reviewer subagents only when asked).",
     "Canvas folders (kind canvas) render OpenUI via my_air_canvas_show after reading my_air_canvas_language; use my_air_canvas_set_manager only when asked.",
     "Bot folders (kind bot) carry SOUL.md, MEMORY.md and triggers managed via my_air_bot_get, my_air_bot_soul_update, my_air_bot_memory_update, my_air_bot_triggers_apply, my_air_bot_run_now and my_air_bot_spawn_worker.",
+    "A plan can be a Claude project, whose manager runs its tasks as threads: my_air_project_get (settings, threads, memory), my_air_project_apply (settings, notes, pause, stop a thread) and my_air_thread_start (for the project's coordinator, or when the user asks).",
     if (!briefs) null else "Call the my_air_set_brief tool once you understand the user's first request, and again whenever the " +
         "goal changes or a task starts or finishes.",
     if (!filing) null else "File and title this session through my_air_set_brief without asking: give title (at most " +

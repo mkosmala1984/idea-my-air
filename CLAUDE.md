@@ -20,6 +20,12 @@ env $(env | grep -o '^CLAUDE[A-Z_]*' | sed 's/^/-u /') ./gradlew --no-daemon run
 
 Sandbox log: `.intellijPlatform/sandbox/my-air/IU-2026.3/log_runIde/idea.log` (appended across runs). Restart the sandbox after `buildPlugin`; it does not pick up a new build by itself.
 
+Drive the sandbox's UI with `tools/sandbox-ui/ui.sh` (its head lists the commands): it clicks, fills fields, sends prompts to sessions and takes screenshots from inside the sandbox's process, so neither the mouse nor the focus moves, and it loads itself only into a `runIde` IDE.
+
+```bash
+bash tools/sandbox-ui/ui.sh tree w=0; bash tools/sandbox-ui/ui.sh click w=0 text='Open Plan'; bash tools/sandbox-ui/ui.sh shot w=0 file=C:/tmp/ide.png
+```
+
 Tools › Install My Air Build and Restart (`InstallMyAirBuildAction`, shown only in a project with `build/distributions/my-air-*.zip`) installs that zip over the running My Air (`PluginInstaller.installAfterRestart`: the platform's startup script swaps the folder) and restarts the IDE without the platform's own question; it ends every `claude` running in its tabs, so it asks first when one of them works (`ExitConfirmation`).
 
 ## Build setup
@@ -36,11 +42,11 @@ All state is read from files `claude` writes; the plugin never talks to a `claud
 - **Profiles** (`store/Profiles.kt`): separate Claude Code config directories (`CLAUDE_CONFIG_DIR`) listed in `~/.my-air/profiles.json`; `default` is `~/.claude`, implicit. Every reader runs per profile and is merged; one session id in two profiles throws.
 - **Transcripts** `<profile>/projects/<encoded-cwd>/<sessionId>.jsonl` (`ClaudeSessionScanner`): the directory name is lossy, so the cwd comes from the first line carrying one; one session may lie in several files; the date is the last message's timestamp, not the file's mtime; the scan is incremental and cached in `~/.my-air/scan-cache-*.json`.
 - **Live registry** `<profile>/sessions/<pid>.json` (`LiveSessionRegistry`): an entry counts only if the pid's start time equals `procStart`; `/clear` and `/resume` keep the pid and rewrite `sessionId`; `bg`/`daemon`/`spare` kinds have special rules.
-- **Tab store** `~/.my-air/` (`TabStore`), owned by this plugin: `ides/<pid>.json`, `requests/<pid>/`, `pins.json`, plus presets, plans, reviews, scheduled tasks and the search index. Writes go to a temp file and are moved into place (`writeAtomically`).
+- **Tab store** `~/.my-air/` (`TabStore`), owned by this plugin: `ides/<pid>.json`, `requests/<pid>/`, `pins.json`, plus presets, plans, projects, reviews, scheduled tasks and the search index. Writes go to a temp file and are moved into place (`writeAtomically`).
 
 ## How the pieces fit
 
-Packages under `dev.myair`, by feature: `claude` (reading `claude`'s files: `ClaudeSession`, scanner, registry, watcher), `store` (files in `~/.my-air` and `writeAtomically`), `folders` (folder model, `structure.json` store and history, MCP change lists), `mcp` (the toolset and its queries and JSON), `service` (`ClaudeSessionsService`, the taskbar board, tab re-targeting), `editor` (session tabs and `ClaudeSessionOpener`), `tabs` (finding tabs and windows, cross-IDE sync), `actions` (menu actions, worktrees, `Git`), `toolwindow` (the Claude Sessions panel), `prompt` (the new-session panel of the empty editor area), `planview` (the plan tab), `review` and `reviewview` (review folders and their tab), `canvas` and `canvasview` (canvas folders and their webview), `bots` and `botview` (autonomous bot folders, `SOUL.md`/`MEMORY.md`, triggers, `BotEditor`), `schedule` (scheduled tasks), `dashboard`, `search`, `branchdiff`. Each package has a `README.md` with its own notes. Tests sit in the package of what they test. Classes named in `plugin.xml` and `my-air-mcp.xml` are found at runtime only, so a move must update them.
+Packages under `dev.myair`, by feature: `claude` (reading `claude`'s files: `ClaudeSession`, scanner, registry, watcher), `store` (files in `~/.my-air` and `writeAtomically`), `folders` (folder model, `structure.json` store and history, MCP change lists), `mcp` (the toolset and its queries and JSON), `service` (`ClaudeSessionsService`, the taskbar board, tab re-targeting), `editor` (session tabs and `ClaudeSessionOpener`), `tabs` (finding tabs and windows, cross-IDE sync), `actions` (menu actions, worktrees, `Git`), `toolwindow` (the Claude Sessions panel), `prompt` (the new-session panel of the empty editor area), `planview` (the plan tab), `projects` (Claude projects: a plan's coordinator and its threads), `review` and `reviewview` (review folders and their tab), `canvas` and `canvasview` (canvas folders and their webview), `projects` (Claude projects: a plan whose manager runs its tasks as threads), `bots` and `botview` (autonomous bot folders, `SOUL.md`/`MEMORY.md`, triggers, `BotEditor`), `schedule` (scheduled tasks), `dashboard`, `search`, `branchdiff`. Each package has a `README.md` with its own notes. Tests sit in the package of what they test. Classes named in `plugin.xml` and `my-air-mcp.xml` are found at runtime only, so a move must update them.
 
 `ClaudeHomeWatcher` feeds `ClaudeSessionsService` (application service), which refreshes on file events plus every 60 s, holds the session list and live statuses, re-targets open tabs by pid (`retarget`) and notifies the tool-window panels.
 
@@ -52,6 +58,7 @@ Feature internals live in `docs/internals/`; read the one for the area you are c
 | New sessions in worktrees, session configurations (`presets.json`), the composer (`PromptPanel`) | [new-sessions.md](docs/internals/new-sessions.md) |
 | Session tree and pinned list, Session Context, Branch Diff integration | [session-ui.md](docs/internals/session-ui.md) |
 | Plan folders (`structure.json` v3-5), plan tab, plan managers | [plans.md](docs/internals/plans.md) |
+| Claude projects: a plan whose manager runs threads (`projects/`), reports, waking, memory | [projects.md](docs/internals/projects.md) |
 | Review folders, reviewers, `my_air_review_*` tools | [reviews.md](docs/internals/reviews.md) |
 | Canvas folders: `canvas.json`, `CanvasService`, placement rules, `my_air_canvas_*` tools and the render check, the canvas tab, its manager and clicks, New Canvas... and the tree | [canvases.md](docs/internals/canvases.md) |
 | Bot folders: `bot.json`, `SOUL.md`, `MEMORY.md`, `BotService`, triggers, worktree runs, `my_air_bot_*` tools, `BotEditor`, New Bot... | [bots.md](docs/internals/bots.md) |

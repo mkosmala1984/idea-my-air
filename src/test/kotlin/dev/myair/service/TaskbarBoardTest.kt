@@ -108,6 +108,15 @@ class TaskbarBoardTest {
     }
 
     @Test
+    fun `a quiet session's finished turn is not unread, yet it shows when it needs input`() {
+        val live = mapOf("s1" to live(SessionStatus.IDLE), "s2" to live(SessionStatus.IDLE), "s3" to live(SessionStatus.NEEDS_INPUT))
+        val seen = mapOf("s1" to 0L, "s2" to 0L, "s3" to 0L)
+        val board = boardSessions(sessions, live, seen, quiet = setOf("s1", "s3"))
+        assertEquals(listOf("s2"), board.filter { it.unread }.map { it.id })
+        assertEquals("s3", board.first().id)
+    }
+
+    @Test
     fun `mergeSeen keeps the newer timestamp from memory or disk`() {
         assertEquals(
             mapOf("a" to 200L, "b" to 300L, "c" to 50L),

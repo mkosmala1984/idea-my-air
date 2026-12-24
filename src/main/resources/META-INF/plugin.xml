@@ -62,6 +62,7 @@
     <postStartupActivity implementation="dev.myair.review.ReviewServiceStartup"/>
     <postStartupActivity implementation="dev.myair.canvas.CanvasServiceStartup"/>
     <postStartupActivity implementation="dev.myair.bots.BotServiceStartup"/>
+    <postStartupActivity implementation="dev.myair.projects.ProjectsServiceStartup"/>
     <postStartupActivity implementation="dev.myair.remote.RemoteStartup"/>
     <editorEmptyStateComponentProvider implementation="dev.myair.prompt.PromptEmptyState"/>
     <notificationGroup id="My Air" displayType="BALLOON"/>

@@ -1,6 +1,7 @@
 package dev.myair.review
 
 import dev.myair.actions.RangeSize
+import dev.myair.actions.windowsArgument
 import dev.myair.store.BranchReview
 import dev.myair.store.Reviewer
 
@@ -83,14 +84,14 @@ fun reviewerArgs(reviewer: Reviewer, prompt: String, vars: Map<String, String> =
     reviewer.model?.let { addAll(listOf("--model", it)) }
     reviewer.effort?.let { addAll(listOf("--effort", it)) }
     val firstMessage = if (vars.isEmpty()) reviewer.prompt else expandReviewerPrompt(reviewer.prompt, vars)
-    addAll(listOf("--append-system-prompt", prompt, "--", firstMessage))
+    addAll(listOf("--append-system-prompt", windowsArgument(prompt), "--", windowsArgument(firstMessage)))
 }
 
-private val BACKGROUNDED = Regex("^backgrounded · ([0-9a-f]{8})$")
+private val BACKGROUNDED = Regex("^backgrounded · ([0-9a-f]{8})(?: · .*)?$")
 
-/** The job id on the first line of what `claude --bg` printed. */
+/** The job id in what `claude --bg` printed: on a line of its own, with the session's name when it has one, after any notes and warnings. */
 fun parseJobId(stdout: String): String =
-    BACKGROUNDED.find(stdout.lineSequence().first().trimEnd())?.groupValues?.get(1) ?: error("claude --bg printed no job id:\n$stdout")
+    stdout.lineSequence().firstNotNullOfOrNull { BACKGROUNDED.find(it.trimEnd()) }?.groupValues?.get(1) ?: error("claude --bg printed no job id:\n$stdout")
 
 /**
  * The commits a run reviews: after the last reviewed commit when [newOnly] and there is one, else from [mergeBase]. A

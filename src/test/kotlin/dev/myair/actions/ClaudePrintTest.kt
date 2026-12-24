@@ -42,4 +42,14 @@ class ClaudePrintTest {
         assertFalse("CLAUDE_CONFIG_DIR" in removed.environment())
         assertEquals("", removed.start().inputStream.bufferedReader().readText().trim())
     }
+
+    @Test fun `an argument with quotes reaches the process whole`() {
+        // git prints each argument it got in single quotes, a quote of the text as '\''.
+        fun received(text: String): String {
+            val out = runClaude(listOf("git", "rev-parse", "--sq-quote", windowsArgument(text)), dir, "", Duration.ofSeconds(10))
+            return out.removePrefix(" '").removeSuffix("\n").removeSuffix("'").replace("'\\''", "'")
+        }
+        for (text in listOf("plain", "two words", "say \"hi there\" to C:\\dir\\ and zażółć\nit's \\\"x\\\\\" end", "\"all\"", "a \"b\" c\\d")) assertEquals(text, received(text))
+        assertEquals("a \"b\" c\\ ", received("a \"b\" c\\"))
+    }
 }

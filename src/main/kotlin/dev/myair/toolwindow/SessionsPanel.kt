@@ -45,6 +45,8 @@ import com.intellij.util.ui.StatusText
 import com.intellij.util.ui.tree.TreeUtil
 import com.intellij.openapi.application.ApplicationManager
 import dev.myair.planview.PlanOpener
+import dev.myair.planview.canCoordinate
+import dev.myair.planview.coordinateThreads
 import dev.myair.planview.sessionFileOf
 import dev.myair.planview.shownSessionFiles
 import dev.myair.actions.Git
@@ -438,6 +440,8 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
                 FolderAction("Open Canvas", CANVAS_ICON, on { it is Folder && it.id in CanvasService.getInstance().canvases }, { true }) { CanvasOpener.open(project, ed.selectedFolder()!!.id) },
                 FolderAction("Open Bot", BOT_ICON, on { it is Folder && it.id in BotService.getInstance().bots }, { true }) { BotOpener.open(project, ed.selectedFolder()!!.id) },
                 FolderAction("New Plan...", AllIcons.Nodes.Target, showFolderActions, { editable() && ed.canNewPlan() }, ed::newPlan),
+                FolderAction("New Claude Project...", AllIcons.Nodes.Target, showFolderActions, { editable() && ed.canNewPlan() }, ed::newClaudeProject),
+                FolderAction("Coordinate Threads...", null, on { it is Folder && canCoordinate(it.id) }, editable) { coordinateThreads(project, ed.selectedFolder()!!.id) },
                 FolderAction("Make Folder a Plan", null, on { it is Folder && ed.canAddPlan() }, editable, ed::addPlan),
                 FolderAction("Remove Plan", null, on { it is Folder && it.plan != null }, { editable() && ed.canRemovePlan() }, ed::removePlan),
                 FolderAction("Bind Directory...", null, on { it is Folder }, editable, ed::bindDirectory),

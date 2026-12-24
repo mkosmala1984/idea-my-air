@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Drives the sandbox IDE started by `gradlew runIde`: ui.sh <command> [name=value ...]
+#   ui.sh windows                          the shown windows with their numbers; without w=<number> a command takes the newest
+#   ui.sh tree                             the texts of a window with their places
+#   ui.sh click text='Pause'               also nth=1, button=right, count=2, or x=.. y=..
+#   ui.sh set nth=0 value='My project'     a text field, combo box or spinner, counted from 0
+#   ui.sh say session=<id> text='Fix it'   a prompt to a session open in a tab; without text it presses Enter there
+#   ui.sh type text='hello'                into what has the focus
+#   ui.sh key key=ESCAPE
+#   ui.sh shot file=C:/tmp/a.png
+#   ui.sh load                             puts a changed SandboxUi.java into the running IDE; the first command does it by itself
+set -euo pipefail
+port=${SANDBOX_UI_PORT:-64398}
+here=$(cd "$(dirname "$0")" && pwd)
+command=$1; shift
+
+load() {
+  local jbr out pid jar
+  jbr=$(sed -n 's/^org.gradle.java.installations.paths=//p' "$here/../../gradle.properties" | tr -d '\r')
+  pid=$("$jbr/bin/jcmd.exe" -l | tr -d '\r' | grep 'com.intellij.idea.Main' | while read -r id _; do
+    "$jbr/bin/jcmd.exe" "$id" VM.system_properties | grep -q '^idea.config.path=.*config_runIde' && echo "$id" || true
+  done)
+  [ "$(echo "$pid" | grep -c .)" = 1 ] || { echo "expected one sandbox IDE, found: ${pid:-none}" >&2; exit 1; }
+  out="$here/../../build/sandbox-ui"
+  jar="driver-$(date +%s).jar"
+  mkdir -p "$out"
+  "$jbr/bin/javac.exe" -d "$out" "$here/SandboxUi.java"
+  # The IDE's runtime has no jar tool.
+  (cd "$out" && python -c "
+import glob, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    z.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\nAgent-Class: SandboxUi\$Agent\n\n')
+    for f in glob.glob('SandboxUi*.class'): z.write(f)" "$jar")
+  jar="$(cd "$out" && pwd -W)/$jar"
+  "$jbr/bin/jcmd.exe" "$pid" JVMTI.agent_load "$jar" "\"$port=$jar\"" >&2
+}
+
+if [ "$command" = load ]; then load; exit; fi
+curl -s -o /dev/null -H "X-Sandbox-Ui: 1" "http://127.0.0.1:$port/windows" || load
+args=()
+for a in "$@"; do args+=(--data-urlencode "$a"); done
+# A value starting with / is text, not a path to turn into a Windows one.
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" curl -s -G -H "X-Sandbox-Ui: 1" "http://127.0.0.1:$port/$command" "${args[@]}"

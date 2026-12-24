@@ -24,6 +24,7 @@ import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.planview.PlanFiles
+import dev.myair.projects.ProjectsService
 import dev.myair.bots.BotService
 import dev.myair.botview.BotTabs
 import dev.myair.reviewview.ReviewTabs
@@ -272,9 +273,16 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
                 }
                 // claude refuses or forks a `--resume` of a session a job runs; `attach` opens the job itself, with its own prompt.
                 val prompt = if (job != null) null else folderPrompt(file, briefs)
+                val plan = PlanFiles.getInstance().planOf(file)
+                val hook = when {
+                    job != null -> null
+                    plan != null -> ProjectsService.getInstance().coordinatorHook(plan.folderId)
+                    else -> ProjectsService.getInstance().threadHook(file.sessionId)
+                }
+                file.coordinates = plan?.folderId.takeIf { hook != null }
                 val settingsFile = withContext(Dispatchers.IO) {
                     promptFile = prompt?.let { PromptFiles.write(Homes.myAir.resolve("prompts"), it) }
-                    if (job != null) null else writeSessionSettings(Homes.myAir.resolve("hooks"), briefs, file.disabledMcpServers)
+                    if (job != null) null else writeSessionSettings(Homes.myAir.resolve("hooks"), briefs, file.disabledMcpServers, hook)
                 }
                 // Closed while preparing (Close and Settle, its project closed): clean up any prompt file we wrote and stop.
                 if (runtimes[file] !== runtime) {
@@ -371,7 +379,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
             ?: BotTabs.getInstance().managerPrompt(file)
             ?: BotService.getInstance().sessionPrompt(file.sessionId)
             ?: sessionPlan(folders, file.sessionId, service.sessions.firstOrNull { it.id == file.sessionId }, file.planStart, managed)
-                ?.let { (folder, task) -> planPrompt(folders, folder, task, briefs, manager = managed != null) }
+                ?.let { (folder, task) -> planPrompt(folders, folder, task, briefs, manager = managed != null) + managed?.let(ProjectsService.getInstance()::coordinatorPrompt).orEmpty() }
     }
 
     private fun closeSafely(session: TransferableTerminalSession?) {

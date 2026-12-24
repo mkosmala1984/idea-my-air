@@ -36,6 +36,7 @@ import dev.myair.planview.sessionTabAndProcess
 import dev.myair.planview.takeOver
 import dev.myair.store.Canvas
 import dev.myair.tabs.SessionTab
+import dev.myair.projects.ProjectsService
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.planview.PlanEditor
 import dev.myair.planview.PlanFiles
@@ -314,7 +315,8 @@ class FoldersMcpToolset : McpToolset {
             "session there with my_air_session_start (folder: the plan's path) and pass its id here. The session must not " +
             "manage a plan already, nor run outside this IDE or as a background job. It is filed in the plan folder and shows in " +
             "the plan's tab, opened here, its own tab closing while its process runs on there; the previous manager's process " +
-            "runs on without a tab until it is idle, so the previous manager may call this itself. my_air_history_restore does " +
+            "runs on without a tab until it is idle, so the previous manager may call this itself. In a Claude project a session " +
+            "that runs already gets thread reports only after its next start; the plan's tab offers it. my_air_history_restore does " +
             "not undo it: call this again with the previous manager. Returns the plan's path, dirs and workdir, manager (the new " +
             "one's id, cwd and project), previous (the previous manager's id, null when the plan had none) and hint (what to " +
             "fix when the manager runs outside the plan's directories, else null).",
@@ -330,7 +332,8 @@ class FoldersMcpToolset : McpToolset {
             val (tab, running, manager) = handover(service, folders, folder.id, session)
             service.updateFolders(ChangeSource.MCP) { it.assign(session, folder.id) }
             val filed = service.folders
-            val message = planPrompt(filed, checkNotNull(filed.find(folder.id)), null, MyAirSettings.getInstance().briefs, manager = true)
+            val message = planPrompt(filed, checkNotNull(filed.find(folder.id)), null, MyAirSettings.getInstance().briefs, manager = true) +
+                ProjectsService.getInstance().coordinatorPrompt(folder.id).orEmpty()
             val previous = files.adopt(folder.id, manager, running, listOf("--", message))
             PlanOpener.editors(folder.id).forEach(PlanEditor::showManager)
             val editor = PlanOpener.openHere(project, folder.id)

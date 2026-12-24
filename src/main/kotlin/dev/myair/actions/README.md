@@ -99,11 +99,12 @@ there by class name, so moving or renaming one means updating that file too.
 
 - `showBaseDiff(project, state, selected)` (in the editor's preview tab), `showCombinedBaseDiff(project, state)`, `showBaseChangesTree(project, state)`, `showCommitDiff(project, root, commit, files, selected)` (the diff of a commit's files, in the preview tab), `showUncommittedDiff(project, state, selected)` (the work tree against HEAD, in the preview tab).
 - `plannotator: File?` (looked up on PATH once) and `reviewInPlannotator(project, state)`.
-- `ShowChangesVsBaseAction(selected)`: on a session's menu.
+- `ShowChangesVsBaseAction(selected)`: on a session's menu. `showChangesVsBase(project, cwd, base)`: the same for a directory, against `base` when given.
 - `val Kind.status: FileStatus`.
 
 ### Running `claude` (`ClaudePrint.kt`)
 
+- `windowsArgument(text)`: `text` as an argument that Java hands over whole on Windows; without it a text with a `"` arrives cut at the first one.
 - `runClaude(args, dir, input, timeout, env)`: runs a `claude` command line, writing `input` to stdin, and returns its stdout; `env` defaults to `profileEnv` of the `default` profile.
 - `processBuilder(args, dir, env)`: a `ProcessBuilder` with the IDE's environment changed by `env`, a null value removing the variable.
 

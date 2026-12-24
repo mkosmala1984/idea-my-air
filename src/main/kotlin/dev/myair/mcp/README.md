@@ -38,11 +38,16 @@ The My Air tools offered to agents through the IDE's MCP server. They cover find
   - `my_air_bot_triggers_apply(folder, changes, full)`
   - `my_air_bot_run_now(folder, trigger, prompt)`
   - `my_air_bot_spawn_worker(folder, prompt, worktree, base, branch, model, effort)`
+- `ProjectsMcpToolset.kt`, `class ProjectsMcpToolset : McpToolset`, each tool naming the project by its plan folder's path:
+  - `my_air_project_get(plan)`
+  - `my_air_project_apply(plan, changes)`
+  - `my_air_thread_start(plan, task, prompt, user_approved, dir, base, branch, model, effort)`
 - `TraceMcpToolset.kt`, `class TraceMcpToolset : McpToolset` (registered in `my-air-mcp.xml`), local-only trace archaeology (never writes commit trailers or pushes notes):
   - `my_air_trace_blame(path, start_line?, end_line?, dir?)`
   - `my_air_trace_read(session, from_turn?, to_turn?, query?, include_tools?, event?)`
   - `my_air_trace_link(dir, commit, session)`
 - `TraceJson.kt`: `traceBlameJson(...)`, `traceEventJson(...)`, `traceTurnsJson(...)`.
+- `ProjectJson.kt`: `projectJson(...)`, `threadStartedJson(thread)`.
 - `BotJson.kt`: `botGetJson(...)`, `botApplyJson(...)`, `botFileUpdatedJson(...)`.
 - `CanvasJson.kt`: `resolveCanvasFolder(structure, canvases, folder)`, `data class CanvasCheck(...)`, `data class CanvasSnapshot(file, note)`, `canvasShowJson(...)`, `canvasGetJson(...)`, `canvasApplyJson(...)`.
 - `SessionSearch.kt`:

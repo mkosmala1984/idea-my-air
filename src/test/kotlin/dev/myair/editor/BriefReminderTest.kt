@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -89,5 +90,24 @@ class BriefReminderTest {
             listOf("mcp__playwright__*"),
             obj.getAsJsonObject("permissions").getAsJsonArray("deny").map { it.asString },
         )
+    }
+
+    @Test
+    fun `a script too long for a hook's command is refused, since claude would block every prompt with it`() {
+        // Encoded, one character takes 8/3 of the command.
+        assertTrue(powershellCommand("x".repeat(3_000)).length <= 8_191)
+        assertThrows(IllegalStateException::class.java) { powershellCommand("x".repeat(3_100)) }
+    }
+
+    @Test
+    fun `a session's hook runs beside the brief reminder on each of its events`() {
+        val waiter = SessionHook(listOf("SessionStart", "UserPromptSubmit"), "wait", rewakes = true, timeoutSeconds = 9)
+        val file = writeSessionSettings(dir, briefs = true, disabledMcpServers = emptyList(), hook = waiter)!!
+        assertTrue(file.fileName.toString().startsWith("session-"))
+        val hooks = JsonParser.parseString(file.readText()).asJsonObject.getAsJsonObject("hooks")
+        val wait = """{"type":"command","command":"wait","asyncRewake":true,"timeout":9}"""
+        assertEquals("""[{"hooks":[$wait]}]""", hooks["SessionStart"].toString())
+        assertEquals(listOf(briefReminderCommand(), "wait"), hooks.getAsJsonArray("UserPromptSubmit").flatMap { it.asJsonObject.getAsJsonArray("hooks") }.map { it.asJsonObject["command"].asString })
+        assertEquals("""{"crossSessionInbound":"accept"}""", sessionSettingsJson(briefs = false, disabledMcpServers = emptyList(), acceptsMessages = true))
     }
 }

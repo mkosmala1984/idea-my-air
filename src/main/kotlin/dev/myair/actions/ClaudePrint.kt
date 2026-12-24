@@ -51,3 +51,14 @@ fun runClaude(
 fun processBuilder(args: List<String>, dir: Path, env: Map<String, String?>): ProcessBuilder = ProcessBuilder(args).directory(dir.toFile()).apply {
     env.forEach { (key, value) -> if (value == null) environment().remove(key) else environment()[key] = value }
 }
+
+/**
+ * [text] as an argument Java hands over whole on Windows: it puts quotes around an argument with spaces but leaves quotes
+ * inside as they are, which ends the argument there. One without quotes needs no help.
+ */
+fun windowsArgument(text: String): String {
+    if ('"' !in text) return text
+    // Java takes a quote after a backslash at the end for one of the text and quotes the whole again, so no backslash may be last.
+    val safe = if (text.endsWith('\\')) "$text " else text
+    return "\"" + safe.replace(Regex("(\\\\*)\"")) { it.groupValues[1].repeat(2) + "\\\"" } + "\""
+}

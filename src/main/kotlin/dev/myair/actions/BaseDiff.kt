@@ -175,16 +175,16 @@ class ShowChangesVsBaseAction(private val selected: () -> List<ClaudeSession>) :
         e.presentation.isVisible = sessions.size == 1
         e.presentation.isEnabled = sessions.singleOrNull()?.cwd?.exists() == true
     }
-    override fun actionPerformed(e: AnActionEvent) {
-        val project = e.project!!
-        val cwd = selected().single().cwd
-        background(project, "Reading changes", { Git.state(cwd) }) { state ->
-            when {
-                state == null -> Messages.showErrorDialog(project, "$cwd is not in a git repository.", "No Changes")
-                state.changes == null -> Messages.showErrorDialog(project, "${state.problem}.", "No Changes")
-                state.changes.isEmpty() -> Messages.showInfoMessage(project, "No changes" + state.base?.let { " against $it" }.orEmpty() + ".", "No Changes")
-                else -> showCombinedBaseDiff(project, state)
-            }
+    override fun actionPerformed(e: AnActionEvent) = showChangesVsBase(e.project!!, selected().single().cwd)
+}
+
+/** All changes of the work tree of [cwd] against [base], by default the one its branch started from, in one tab; a message when there are none. */
+fun showChangesVsBase(project: Project, cwd: Path, base: String? = null) =
+    background(project, "Reading changes", { Git.state(cwd, base) }) { state ->
+        when {
+            state == null -> Messages.showErrorDialog(project, "$cwd is not in a git repository.", "No Changes")
+            state.changes == null -> Messages.showErrorDialog(project, "${state.problem}.", "No Changes")
+            state.changes.isEmpty() -> Messages.showInfoMessage(project, "No changes" + state.base?.let { " against $it" }.orEmpty() + ".", "No Changes")
+            else -> showCombinedBaseDiff(project, state)
         }
     }
-}

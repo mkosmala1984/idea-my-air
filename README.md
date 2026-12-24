@@ -27,6 +27,8 @@ A group row shows how many sessions it holds and the most urgent status inside i
 
 **Session Context tool window.** Cards describing the selected session tab: model and effort, a **continue this session** button, project, worktree, branch and its base with the changes since it (per-file diff, combined diff, tree, or a Plannotator review), added directories, files written outside the work tree, `md`/`html` outputs, artifacts, background tasks with their status and usage, MCP servers and skills (grouped by plugin, pinnable, and typeable into the session's prompt).
 
+**Claude projects.** A plan folder can have its manager coordinate threads: background sessions, each on one task in its own worktree and branch, whose reports wake the coordinator. The plan tab shows the threads and the project's memory. All of it stays on this machine; details in `docs/internals/projects.md`.
+
 **Attention.** Sessions that need input or have an unread reply are bold in the tree and the list, and marked on their tab. **Next Claude Session Needing Me** (Alt+Shift+K) cycles through them. **Close and Settle** closes a tab and marks the session done.
 
 **Focus across IDEs.** Opening a session goes, in order: a tab in this IDE → a tab in another IDE running this plugin (that IDE is brought to the foreground) → a warning with the window of the program already running it → a new tab. **Focus Claude Session…** (Tools menu) picks a session open in any IDE and switches to its window and tab.
@@ -43,6 +45,8 @@ A group row shows how many sessions it holds and the most urgent status inside i
 | `my_air_folders_apply` | Create, rename, move and delete folders, bind and unbind directories, make a folder a plan folder, file sessions — one all-or-nothing write |
 | `my_air_plan_get` | Read the plans of the project a directory belongs to (every plan folder inside its bound folder), with the sessions of each task |
 | `my_air_plan_apply` | Add, update, move and delete milestones and tasks of one plan, named by its folder path — one all-or-nothing write |
+| `my_air_project_get`, `my_air_project_apply` | Read a Claude project (settings, threads, memory); change its settings and notes, pause, resume, stop a thread |
+| `my_air_thread_start` | Start a thread on a task of a Claude project, or wake the one it has |
 | `my_air_history_list` | List snapshots of earlier structure changes |
 | `my_air_history_restore` | Undo one of them by name |
 | `my_air_set_brief` | Let a session describe its goal and tasks, and name the plan task it works on, shown in the tree and the context pane |
@@ -108,6 +112,7 @@ Everything under `~/.my-air/`, shared by every IDE:
 | `taskbar/board.json` | The board the taskbar app reads |
 | `images/` | Images pasted into a prompt (older than 30 days are pruned) |
 | `plan-managers.json` | The manager session of each plan |
+| `projects/<folderId>/` | A Claude project: settings, threads, their reports and the memory notes |
 | `prompts/` | Plan prompt files passed to running sessions (deleted with their IDE) |
 | `hooks/` | `brief-reminder.json`, the hook settings given to sessions while briefs are on |
 | `scan-cache-<hash>.json` | Per-jar transcript scan offsets |

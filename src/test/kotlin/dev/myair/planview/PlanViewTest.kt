@@ -17,6 +17,10 @@ import dev.myair.folders.RequirementStatus
 import dev.myair.folders.Review
 import dev.myair.folders.ReviewStatus
 import dev.myair.folders.SessionFolders
+import dev.myair.projects.ProjectView
+import dev.myair.store.ClaudeProject
+import dev.myair.store.ProjectMemory
+import dev.myair.store.ThreadStartMode
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.time.Instant
@@ -121,6 +125,37 @@ class PlanViewTest {
         val plan = structure.setConstraints("f", "c").addBlocker("f", "b", today).find("f")!!.plan!!.copy(description = "d")
         assertEquals(List(Section.entries.size) { true }, Section.entries.map { Folding.all(true, plan).open(it, plan) })
         assertEquals(List(Section.entries.size) { false }, Section.entries.map { Folding.all(false, plan).open(it, plan) })
+    }
+
+    @Test
+    fun `only a Claude project has the Threads and Memory cards`() {
+        val plain = planViewOf(structure, "f", emptyList(), null)!!
+        assertEquals(listOf(Section.IDEAL, Section.CONSTRAINTS, Section.QUESTIONS, Section.DECISIONS, Section.REQUIREMENTS, Section.REVIEW), plain.sections)
+        val project = Result.success(ProjectView(ClaudeProject(), emptyList(), emptyList(), ProjectMemory(emptyList())))
+        assertEquals(listOf(Section.THREADS, Section.MEMORY) + plain.sections, planViewOf(structure, "f", emptyList(), null, project)!!.sections)
+        assertEquals(listOf(Section.THREADS, Section.MEMORY) + plain.sections, planViewOf(structure, "f", emptyList(), null, Result.failure(IllegalStateException("bad file")))!!.sections)
+    }
+
+    @Test
+    fun `idle and resolved threads are folded, the others open`() {
+        val open = { folding: Folding -> ThreadsPart.entries.filter { folding.open(it) } }
+        val shown = listOf(ThreadsPart.NEEDS_YOU, ThreadsPart.READY, ThreadsPart.WORKING, ThreadsPart.SUGGESTED)
+        assertEquals(shown, open(Folding()))
+        assertEquals(shown + ThreadsPart.IDLE, open(Folding().toggle(ThreadsPart.IDLE.id)))
+        val plan = structure.find("f")!!.plan!!
+        assertEquals(ThreadsPart.entries.toList(), open(Folding.all(true, plan)))
+        assertEquals(emptyList(), open(Folding.all(false, plan)))
+    }
+
+    @Test
+    fun `a new Claude project is a plan with its goal, naming its directory only when it would start elsewhere`() {
+        val asked = NewClaudeProject("Moon", "Land", Path.of("E:/moon"), ThreadStartMode.AUTO)
+        val alone = withClaudeProject(structure, null, "p", asked).find("p")!!
+        assertEquals("Land", alone.plan!!.description)
+        assertEquals(Path.of("E:/moon").toString(), alone.workdir)
+        val bound = structure.bind("g", Path.of("E:/moon").toString())
+        assertNull(withClaudeProject(bound, "g", "p", asked).find("p")!!.workdir)
+        assertEquals(Path.of("E:/moon").toString(), withClaudeProject(structure.bind("g", Path.of("E:/sun").toString()), "g", "p", asked).find("p")!!.workdir)
     }
 
     @Test

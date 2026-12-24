@@ -21,6 +21,8 @@ import dev.myair.editor.PlanStart
 import dev.myair.editor.SessionTerminals
 import dev.myair.editor.confirmed
 import dev.myair.planview.PlanFiles
+import dev.myair.planview.newClaudeProject
+import dev.myair.projects.ProjectsService
 import dev.myair.review.ReviewService
 import dev.myair.folders.inReviewOrCanvas
 import dev.myair.bots.BotService
@@ -28,6 +30,7 @@ import dev.myair.canvas.CanvasService
 import dev.myair.reviewview.ReviewTabs
 import dev.myair.canvasview.CanvasTabs
 import dev.myair.service.ClaudeSessionsService
+import dev.myair.store.ThreadRecord
 import java.nio.file.Path
 import java.util.UUID
 import javax.swing.Icon
@@ -73,6 +76,9 @@ class FolderEditing(private val project: Project, private val tree: JTree, priva
         update { it.createFolder(parentId, UUID.randomUUID().toString(), name, plan = Plan()) }
     }
 
+    /** Where [newPlan] would put it; the dialog asks for the rest. */
+    fun newClaudeProject() = newClaudeProject(project, tree.selectionPath?.let(::targetFolder))
+
     /** Outside every plan folder, since plans do not nest, and every review and canvas folder, which holds no plan. */
     fun canNewPlan() = tree.selectionPath?.let(::targetFolder)?.let { service.folders.planFolderAt(it) == null && !inReviewOrCanvas(it) } ?: true
 
@@ -102,11 +108,15 @@ class FolderEditing(private val project: Project, private val tree: JTree, priva
                 val count = service.folders.sessionCount(item.id)
                 val dirs = item.subtree().flatMap { it.dirs }.toList()
                 val plans = item.subtree().mapNotNull { it.plan }.toList()
+                val threads = runningThreads(item.subtree())
                 val message = "Delete \"${item.name}\" and its subfolders?" +
                     (if (count > 0) "\n$count session(s) filed there go back to their project's folder or \"sessions\"." else "") +
                     (if (dirs.isNotEmpty()) "\nThe other sessions of ${dirs.joinToString()}, and those whose brief names a folder deleted, go back to \"sessions\"." else "") +
-                    (if (plans.isNotEmpty()) "\nIts plan with ${plans.sumOf { it.tasks().size }} task(s) is deleted too." else "")
-                if (confirm(project, message, "Delete Folder") && managersConfirmed(item.subtree(), Closing.DELETE_FOLDER)) update { it.delete(item.id) }
+                    (if (plans.isNotEmpty()) "\nIts plan with ${plans.sumOf { it.tasks().size }} task(s) is deleted too." else "") + threadsQuestion(threads)
+                if (confirm(project, message, "Delete Folder") && managersConfirmed(item.subtree(), Closing.DELETE_FOLDER)) {
+                    stopThreads(threads)
+                    update { it.delete(item.id) }
+                }
             }
             is MilestoneRow -> deleteMilestone(project, item.milestone)
             is PlanTaskRow -> deleteTask(project, item.task)
@@ -120,7 +130,23 @@ class FolderEditing(private val project: Project, private val tree: JTree, priva
 
     fun removePlan() {
         val folder = selectedFolder()!!
-        if (managersConfirmed(sequenceOf(folder), Closing.REMOVE_PLAN)) update { it.removePlan(folder.id) }
+        val threads = runningThreads(sequenceOf(folder))
+        if (threads.isNotEmpty() && !confirm(project, "Remove the plan of \"${folder.name}\"?" + threadsQuestion(threads), "Remove Plan")) return
+        if (!managersConfirmed(sequenceOf(folder), Closing.REMOVE_PLAN)) return
+        stopThreads(threads)
+        update { it.removePlan(folder.id) }
+    }
+
+    /** The background threads that run for the Claude projects among [folders], by folder id. */
+    private fun runningThreads(folders: Sequence<Folder>): Map<String, List<ThreadRecord>> {
+        val service = ProjectsService.getInstance()
+        return folders.filter { service.projects[it.id]?.isSuccess == true }
+            .associate { folder -> folder.id to service.threads(folder.id).filter { service.stopProblem(it) == null }.map { it.record } }
+            .filterValues { it.isNotEmpty() }
+    }
+
+    private fun stopThreads(threads: Map<String, List<ThreadRecord>>) = threads.forEach { (folder, records) ->
+        ProjectsService.getInstance().stopNow(folder, records.map { it.task }) { if (!project.isDisposed) Messages.showErrorDialog(project, it, "Stop Threads") }
     }
 
     /**
@@ -232,14 +258,24 @@ class FolderEditing(private val project: Project, private val tree: JTree, priva
 /** A trimmed name no other folder under [parentId] has, or null when cancelled. */
 fun askFolderName(project: Project, title: String, initial: String, parentId: String?, except: String?): String? {
     val validator = object : InputValidatorEx {
-        override fun getErrorText(input: String) = when {
-            input.isBlank() -> "Name cannot be empty"
-            '/' in input -> "Name cannot contain /, which separates folders in a path"
-            ClaudeSessionsService.getInstance().folders.nameTaken(parentId, input, except) -> "A folder named \"${input.trim()}\" already exists here"
-            else -> null
-        }
+        override fun getErrorText(input: String) = folderNameProblem(ClaudeSessionsService.getInstance().folders, parentId, input, except)
     }
     return Messages.showInputDialog(project, "Name:", title, null, initial, validator)?.trim()
+}
+
+/** What a question about taking a plan away says of its running [threads], by folder id; empty without any. */
+fun threadsQuestion(threads: Map<String, List<ThreadRecord>>): String {
+    val names = threads.values.flatten().map { it.name }
+    if (names.isEmpty()) return ""
+    return "\nIts running thread(s) are stopped: ${names.joinToString()}. Their branches and worktrees stay."
+}
+
+/** Why a folder under [parentId] cannot be named [input], null when it can; [except] is the folder being renamed. */
+fun folderNameProblem(folders: SessionFolders, parentId: String?, input: String, except: String?): String? = when {
+    input.isBlank() -> "Name cannot be empty"
+    '/' in input -> "Name cannot contain /, which separates folders in a path"
+    folders.nameTaken(parentId, input, except) -> "A folder named \"${input.trim()}\" already exists here"
+    else -> null
 }
 
 /** Deletes [milestone] after the user confirms; one with open tasks is refused, naming them. */
