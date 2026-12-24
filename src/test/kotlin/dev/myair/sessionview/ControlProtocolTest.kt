@@ -30,6 +30,9 @@ class ControlProtocolTest {
         val capabilities = ControlProtocol.capabilities(response)
         assertContains(capabilities.commands.map { it.name }, "compact")
         assertContains(capabilities.models.map { it.value }, "default")
+        val opus = capabilities.models.first { it.value == "opus" }
+        assertContains(opus.efforts, "high")
+        assertContains(opus.resolved, "opus")
         val infos = outputs.filter { it.string("subtype") == "init" }.map(ControlProtocol::sessionInfo)
         assertContains(infos.first().terminalCommands, "doctor")
         assertEquals(2, infos.map { it.sessionId }.distinct().size, "clear starts another session")

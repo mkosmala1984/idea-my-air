@@ -30,6 +30,8 @@ object FakeClaude {
 
     private val tool = json("subtype" to "can_use_tool", "tool_name" to "Bash", "tool_use_id" to "t1", "input" to json("command" to "ls"))
 
+    private var effort = "medium"
+
     @JvmStatic
     fun main(args: Array<String>) {
         while (true) {
@@ -40,6 +42,12 @@ object FakeClaude {
                     val id = line.required("request_id")
                     when (request.string("subtype")) {
                         "initialize" -> say(ControlProtocol.answer(id, json()))
+                        // Acknowledged whatever it is, as claude does.
+                        "apply_flag_settings" -> {
+                            request.obj("settings")!!.required("effortLevel").takeIf { it in setOf("low", "medium", "high") }?.let { effort = it }
+                            say(ControlProtocol.answer(id, json()))
+                        }
+                        "get_settings" -> say(ControlProtocol.answer(id, json("applied" to json("model" to "fake", "effort" to effort))))
                         "set_model" -> say(ControlProtocol.refusal(id, "no such model"))
                         "interrupt" -> {
                             say(json("type" to "control_cancel_request", "request_id" to "r1"))

@@ -95,6 +95,31 @@ class SessionProcessTest {
         assertEquals("no such model", assertIs<ControlRequestFailed>(e.cause).message)
     }
 
+    @Test fun `the effort is changed only when claude applies it`() {
+        process.setEffort("high").get(10, TimeUnit.SECONDS)
+        assertEquals(AppliedSettings("fake", "high"), process.settings().get(10, TimeUnit.SECONDS))
+        val e = assertThrows<ExecutionException> { process.setEffort("bogus").get(10, TimeUnit.SECONDS) }
+        assertContains(assertIs<ControlRequestFailed>(e.cause).message!!, "high instead of bogus")
+    }
+
+    @Test fun `messages claude never took up come back when it ends, with their images`() {
+        val ended = LinkedBlockingQueue<ProcessEnd>()
+        val host = SessionHost(object : SessionHost.Listener {
+            override fun changed(changes: List<ThreadChange>) = Unit
+            override fun requested(request: PermissionRequest) = Unit
+            override fun requestWithdrawn(id: String) = Unit
+            override fun info(info: SessionInfo) = Unit
+            override fun ended(end: ProcessEnd) { ended += end }
+        }) { problem, _ -> problems += problem }
+        host.start(FakeClaude.command, dir, emptyMap()).get(10, TimeUnit.SECONDS)
+        host.send("hang")
+        host.send("later", listOf(ImageAttachment("image/png", byteArrayOf(1))))
+        host.close(Duration.ofMillis(100)).get(10, TimeUnit.SECONDS)
+        checkNotNull(ended.poll(10, TimeUnit.SECONDS))
+        assertEquals(listOf("hang" to 0, "later" to 1), host.unread.map { it.text to it.images.size })
+        assertEquals(emptyList(), host.queued)
+    }
+
     @Test fun `a line that is no JSON is reported and the next one read`() {
         process.send("u", "garbage")
         next<JsonObject>()

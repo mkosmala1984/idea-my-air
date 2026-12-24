@@ -30,7 +30,10 @@ fun streamEnv(profile: Profile, inherited: Set<String> = System.getenv().keys): 
 /** How a process ended. [requested]: [SessionProcess.close] was called. [stderr] is the end of what it printed there. */
 data class ProcessEnd(val exitCode: Int, val requested: Boolean, val stderr: String)
 
-class ControlRequestFailed(message: String) : RuntimeException(message)
+open class ControlRequestFailed(message: String) : RuntimeException(message)
+
+/** The process ended before it answered, which [SessionProcess.Listener.ended] tells too. */
+class ClaudeEnded(message: String) : ControlRequestFailed(message)
 
 /**
  * One `claude -p` that speaks stream-json, started by [command] (the executable and [streamArgs]) in [dir]. It lives until
@@ -100,6 +103,15 @@ class SessionProcess(command: List<String>, dir: Path, env: Map<String, String?>
     fun setPermissionMode(mode: String): CompletableFuture<String> =
         control(json("subtype" to "set_permission_mode", "mode" to mode)).thenApply { it.required("mode") }
 
+    /** The model and effort the next request to the model will use. */
+    fun settings(): CompletableFuture<AppliedSettings> = control(json("subtype" to "get_settings")).thenApply(ControlProtocol::appliedSettings)
+
+    /** Changes the effort for this session only. Claude acknowledges a level it does not know too, so what it applied is read back. */
+    fun setEffort(effort: String): CompletableFuture<Unit> =
+        control(json("subtype" to "apply_flag_settings", "settings" to json("effortLevel" to effort))).thenCompose { settings() }.thenApply {
+            if (it.effort != effort) throw ControlRequestFailed("claude kept the effort at ${it.effort} instead of $effort")
+        }
+
     /** Lets the tool run, with [permissions] of its suggestions granted. False when the request was withdrawn meanwhile. */
     fun allow(request: PermissionRequest, permissions: List<JsonObject> = emptyList()): Boolean {
         require(request.questions.isEmpty()) { "${request.tool} needs answers" }
@@ -147,7 +159,7 @@ class SessionProcess(command: List<String>, dir: Path, env: Map<String, String?>
         val id = UUID.randomUUID().toString()
         val reply = CompletableFuture<JsonObject>()
         replies[id] = reply
-        if (!writeBytes(ControlProtocol.request(id, request))) replies.remove(id)?.completeExceptionally(ControlRequestFailed("claude has ended"))
+        if (!writeBytes(ControlProtocol.request(id, request))) replies.remove(id)?.completeExceptionally(ClaudeEnded("claude has ended"))
         return reply
     }
 
@@ -229,7 +241,7 @@ class SessionProcess(command: List<String>, dir: Path, env: Map<String, String?>
             listener.ended(result)
         } finally {
             end.complete(result)
-            replies.keys.toList().forEach { replies.remove(it)?.completeExceptionally(ControlRequestFailed("claude ended (exit $code) ${result.stderr}".trim())) }
+            replies.keys.toList().forEach { replies.remove(it)?.completeExceptionally(ClaudeEnded("claude ended (exit $code) ${result.stderr}".trim())) }
         }
     }
 
