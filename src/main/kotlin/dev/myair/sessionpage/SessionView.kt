@@ -33,11 +33,13 @@ import dev.myair.sessionview.SessionInfo
 import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.ToolItem
 import dev.myair.store.Homes
+import dev.myair.store.SessionSettingsStore
 import java.awt.BorderLayout
 import java.awt.datatransfer.StringSelection
 import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.Future
 import javax.swing.JComponent
 import javax.swing.JPanel
 
@@ -74,7 +76,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     private val top = JPanel(BorderLayout())
     private val middle = JPanel(BorderLayout())
 
-    private val input = SessionInput(tab.dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), this, ::closeEnlarged)
+    private val input = SessionInput(tab.dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), SessionSettingsStore.getInstance(), this, ::closeEnlarged)
 
     /** Holds [input], or in its place the question whether to trust the folder. */
     private val bottom = JPanel(BorderLayout())
@@ -95,8 +97,8 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     val focusTarget: JComponent get() = input.focusTarget
 
-    /** As [SessionInput.settingFlags]. */
-    val settingFlags: List<String> get() = input.settingFlags
+    /** As [SessionInput.settingsKept]. */
+    val settingsKept: Future<*> get() = input.settingsKept
 
     /** Puts [text] into the message field, for the user to finish and send. */
     fun insert(text: String) = input.insert(text)
@@ -146,8 +148,8 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
         shown.close()
     }
 
-    /** The process answers and takes messages. */
-    fun started(capabilities: SessionCapabilities) = input.started(capabilities)
+    /** The process, started with the settings [flags], answers and takes messages. */
+    fun started(capabilities: SessionCapabilities, flags: Map<String, String>) = input.started(capabilities, flags)
 
     /** No process runs because of [problem]. */
     fun failed(problem: String) = edt {

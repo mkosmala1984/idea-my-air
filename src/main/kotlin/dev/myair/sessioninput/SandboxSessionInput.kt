@@ -26,6 +26,8 @@ import dev.myair.sessionview.streamArgs
 import dev.myair.sessionview.streamEnv
 import dev.myair.store.DEFAULT_PROFILE
 import dev.myair.store.Homes
+import dev.myair.store.MODE_FLAG
+import dev.myair.store.SessionSettingsStore
 import dev.myair.store.Profile
 import java.awt.BorderLayout
 import java.awt.Color
@@ -90,7 +92,7 @@ private class TrySessionInputAction : DumbAwareAction("Try Session Input") {
 private class Trial(private val dir: Path, parent: Disposable) {
     private val session = UUID.randomUUID().toString()
     private val thread = JBTextArea().apply { isEditable = false; lineWrap = true; border = JBUI.Borders.empty(12) }
-    val input = SessionInput(dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), parent)
+    val input = SessionInput(dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), SessionSettingsStore.getInstance(), parent)
     private var host: SessionHost? = null
     val panel = JPanel(BorderLayout()).apply {
         preferredSize = JBUI.size(1000, 760)
@@ -134,9 +136,10 @@ private class Trial(private val dir: Path, parent: Disposable) {
         // The sandbox may have a home of its own, claude has the user's.
         if (resume) Path.of(System.getenv("USERPROFILE"), ".claude", "projects").listDirectoryEntries().map { it.resolve("$session.jsonl") }.single { it.exists() }.let(started::load)
         val start = if (resume) SessionStart.Resume(session) else SessionStart.New(session)
-        val command = listOf(claudeExecutable().path) + streamArgs(start, listOf("--model", "haiku", "--permission-mode", "manual", "--setting-sources", "", "--strict-mcp-config"))
+        val settings = mapOf("--model" to "haiku", MODE_FLAG to "manual")
+        val command = listOf(claudeExecutable().path) + streamArgs(start, settings.flatMap { (flag, value) -> listOf(flag, value) } + listOf("--setting-sources", "", "--strict-mcp-config"))
         started.start(command, dir, streamEnv(Profile(DEFAULT_PROFILE, dir))).whenComplete { capabilities, e ->
-            if (e == null) input.started(capabilities) else input.failed(words(e))
+            if (e == null) input.started(capabilities, settings) else input.failed(words(e))
         }
     }
 }
