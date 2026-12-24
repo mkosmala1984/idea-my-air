@@ -12,7 +12,6 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBUI
@@ -70,7 +69,7 @@ internal class SessionComposer(
     private val escaped: () -> Boolean,
     private val edited: () -> Unit, parent: Disposable,
 ) : JPanel(VerticalLayout(JBUI.scale(4))) {
-    val field = JBTextArea().apply {
+    val field = SessionTextArea().apply {
         inFont(SessionLooks::font)
         foreground = SessionLooks.textColor
         lineWrap = true
@@ -119,7 +118,7 @@ internal class SessionComposer(
 
     private val waiting = clear(VerticalLayout(JBUI.scale(2))).apply { border = JBUI.Borders.empty(0, 14, 2, 14) }
     private val thumbnails = clear(WrapLayout(FlowLayout.LEFT, JBUI.scale(8), JBUI.scale(4)))
-    private val status = wrapped("", { JBUI.Fonts.smallFont() }, MUTED).apply { border = JBUI.Borders.empty(0, 14); isFocusable = false }
+    private val status = note("", { JBUI.Fonts.smallFont() }).apply { border = JBUI.Borders.empty(0, 14); isFocusable = false }
     private val stopButton = button("Stop", tooltip = "Interrupt Claude (Escape)") { stop() }
     private val sendButton: JButton = button("Send", primary = true) { submit() }
     private val card = Rounded(CARD, JBUI.scale(16), squareTop = false)

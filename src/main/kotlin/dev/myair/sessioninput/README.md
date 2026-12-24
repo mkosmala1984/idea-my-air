@@ -17,6 +17,8 @@ in `docs/internals/session-view.md`.
 - `AppearanceEditor.kt`: `AppearanceEditor(changed)`, its controls, and `showAppearancePopup(anchor)`.
 - `Looks.kt`: `SessionLooks` (`columnWidth(available)`, `MARGIN_EM`, `fontSize`, `ideFont`, fonts, `textColor`), the look as Swing takes it;
   `SessionAppearanceListener.TOPIC`; `inFont` and `refreshFonts`, for parts that follow a change; colours and small Swing helpers.
+- `Lines.kt`: `EvenLines`, the metrics of a font with lines of 1.6 font sizes, and `SessionTextArea`, `SessionCheckBox`, `SessionRadioButton`, which use them;
+  text in a font of `SessionLooks` goes into one of these (`wrapped`), text in a font of the IDE's labels into `note`.
 - Pure, covered by tests:
   - `Completion.kt`: `completionToken(text, caret)`, `completed(...)`, `matchingCommands`, `matchingFiles`, `calledCommand`,
     `withDirectories`, `fileChoice`.

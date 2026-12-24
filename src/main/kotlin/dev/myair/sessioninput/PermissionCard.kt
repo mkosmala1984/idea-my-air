@@ -60,7 +60,7 @@ internal class PermissionCard(
     fun show(text: PermissionText) {
         title.text = text.title
         content.removeAll()
-        text.notes.forEach { content.add(wrapped(it, { JBUI.Fonts.label() }, MUTED)) }
+        text.notes.forEach { content.add(note(it)) }
         content.add(body(text.body))
         listenToKeys(content)
         shown = true
@@ -106,7 +106,7 @@ internal class PermissionCard(
 }
 
 /** The lines of a diff on the colours of what they add and remove. */
-private class DiffArea(private val lines: List<String>) : com.intellij.ui.components.JBTextArea(lines.joinToString("\n")) {
+private class DiffArea(private val lines: List<String>) : SessionTextArea(lines.joinToString("\n")) {
     init {
         inFont(SessionLooks::monoFont)
         isEditable = false
