@@ -1,0 +1,30 @@
+{
+  "comment": "The session page's contract with the plugin (docs/superpowers/specs/2026-12-24-session-view-design.md). The page checks what it is given against these names, and the tests of both sides check their code against them; change both sides with it. Every document also has its type or kind.",
+  "pageCalls": ["apply"],
+  "toPage": {
+    "reset": ["turns", "dark", "fontSize"],
+    "turn": ["turn"],
+    "delta": ["turn", "item", "text"],
+    "theme": ["dark", "fontSize"]
+  },
+  "toPlugin": {
+    "ready": [],
+    "openUrl": ["url"],
+    "openFile": ["path", "line"],
+    "openDiff": ["turn", "item"],
+    "copy": ["text"],
+    "scriptError": ["message"]
+  },
+  "turn": ["id", "prompt", "state", "started", "ended", "items"],
+  "prompt": ["text", "images", "time"],
+  "items": {
+    "text": ["id", "markdown", "streaming"],
+    "tool": ["id", "name", "summary", "state", "input", "result", "truncated", "patch"],
+    "notice": ["id", "level", "text"]
+  },
+  "patch": ["file", "hunks"],
+  "hunk": ["oldStart", "newStart", "lines"],
+  "turnStates": ["working", "done", "interrupted", "failed"],
+  "toolStates": ["running", "done", "error", "denied"],
+  "noticeLevels": ["info", "error"]
+}

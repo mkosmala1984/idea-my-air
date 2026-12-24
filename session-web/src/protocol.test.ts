@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import { installBridge } from "./bridge";
+import { parseMessage, type PageMessage, type PluginMessage } from "./protocol";
+import { sampleTurns, streamTurn } from "./sample";
+import { reduce, type Thread } from "./store";
+import { text, tool, turn } from "./testing";
+
+const EMPTY: Thread = { epoch: 0, turns: [], dark: false, fontSize: 14 };
+const parse = (value: unknown) => parseMessage(JSON.stringify(value));
+
+describe("what the plugin sends", () => {
+  it("is taken when it is as the contract says", () => {
+    expect(() => parse({ type: "reset", turns: sampleTurns(), dark: true, fontSize: 13 })).not.toThrow();
+    expect(() => parse({ type: "theme", dark: true, fontSize: 13 })).not.toThrow();
+  });
+
+  const whole = turn([tool("a", "Read")]);
+  it.each<[string, unknown, RegExp]>([
+    ["an unknown type", { type: "clear" }, /unknown type "clear"/],
+    ["an inherited name as type", { type: "toString" }, /unknown type/],
+    ["an unknown field", { type: "theme", dark: true, fontSize: 13, zoom: 2 }, /unknown field zoom/],
+    ["a missing field", { type: "theme", dark: true }, /no field fontSize/],
+    ["an unknown field of a turn", { type: "turn", turn: { ...whole, model: "opus" } }, /unknown field model/],
+    ["an unknown item kind", { type: "turn", turn: { ...whole, items: [{ kind: "image", id: "x" }] } }, /unknown kind "image"/],
+    ["an unknown tool state", { type: "turn", turn: turn([{ ...tool("a", "Read"), state: "queued" as never }]) }, /state is unknown/],
+    ["a time that is none", { type: "turn", turn: { ...whole, started: "just now" } }, /not an ISO-8601 time/],
+    ["an input that is a string", { type: "turn", turn: turn([{ ...tool("a", "Read"), input: "{}" as never }]) }, /input is not an object/],
+    ["an item id used twice", { type: "turn", turn: turn([tool("a", "Read"), tool("a", "Read")]) }, /an id twice/],
+    ["a diff line without its sign", { type: "turn", turn: turn([tool("a", "Edit", { patch: { file: "a", hunks: [{ oldStart: 1, newStart: 1, lines: ["x"] }] } })]) }, /without its sign/],
+  ])("throws on %s", (_name, message, error) => expect(() => parse(message)).toThrow(error));
+});
+
+describe("the thread", () => {
+  it("adds a turn, replaces the one of the same id and appends deltas to its text", () => {
+    let thread = reduce(EMPTY, { type: "turn", turn: turn([]) });
+    thread = reduce(thread, { type: "turn", turn: turn([text("a", "Hel", true)], { state: "working", ended: null }) });
+    thread = reduce(thread, { type: "delta", turn: "t", item: "a", text: "lo" });
+    expect(thread.turns).toHaveLength(1);
+    expect(thread.turns[0].items[0]).toMatchObject({ markdown: "Hello" });
+  });
+
+  it("throws on a delta for what is not there or no longer streams", () => {
+    const thread = reduce(EMPTY, { type: "turn", turn: turn([text("a", "done")]) });
+    expect(() => reduce(thread, { type: "delta", turn: "x", item: "a", text: "" })).toThrow(/unknown turn/);
+    expect(() => reduce(thread, { type: "delta", turn: "t", item: "x", text: "" })).toThrow(/unknown item/);
+    expect(() => reduce(thread, { type: "delta", turn: "t", item: "a", text: "" })).toThrow(/not a streaming text/);
+  });
+
+  it("follows the sample's stream to its end", async () => {
+    let thread = EMPTY;
+    const send = (message: PluginMessage) => void (thread = reduce(thread, parse(message)));
+    await streamTurn(send, "live", 0);
+    expect(thread.turns[0]).toMatchObject({ state: "done" });
+    expect(thread.turns[0].items.map((i) => i.id)).toEqual(["s1", "s2", "s3", "s4"]);
+  });
+});
+
+describe("the bridge", () => {
+  const page = () => {
+    const win = new EventTarget() as unknown as Window;
+    const posted: PageMessage[] = [];
+    const bridge = installBridge(win, () => {});
+    return { win, posted, bridge, connect: () => (win.mySessionPost = (json) => posted.push(JSON.parse(json))) };
+  };
+
+  it("holds what it posts until the plugin sets mySessionPost, then sends it in order", () => {
+    const { posted, bridge, connect } = page();
+    bridge.post({ type: "ready" });
+    bridge.post({ type: "copy", text: "a" });
+    connect();
+    bridge.post({ type: "copy", text: "b" });
+    expect(posted).toEqual([{ type: "ready" }, { type: "copy", text: "a" }, { type: "copy", text: "b" }]);
+  });
+
+  it("reports a message it cannot read once, and throws", () => {
+    const { win, posted, bridge, connect } = page();
+    connect();
+    let thrown: unknown;
+    try {
+      win.mySession.apply('{"type":"nonsense"}');
+    } catch (error) {
+      thrown = error;
+    }
+    bridge.report(thrown);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ type: "scriptError", message: expect.stringContaining("nonsense") });
+  });
+});
