@@ -1,11 +1,11 @@
 package dev.myair.planview
 
 import javax.swing.SwingConstants
-import javax.swing.SwingUtilities
 import javax.swing.JEditorPane
-import java.awt.event.MouseEvent
-import java.awt.event.MouseAdapter
-import java.awt.Cursor
+import java.awt.Point
+import javax.swing.text.html.HTML
+import javax.swing.text.html.HTMLDocument
+import kotlin.math.abs
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -34,6 +34,7 @@ import dev.myair.folders.ReviewStatus
 import dev.myair.folders.parseTraceEvidence
 import dev.myair.projects.threadsSummary
 import dev.myair.prompt.Rounded
+import dev.myair.prompt.onTextClick
 import dev.myair.toolwindow.Chip
 import dev.myair.toolwindow.commentLabel
 import java.awt.BorderLayout
@@ -386,13 +387,17 @@ private fun statusGlyph(r: Requirement) = glyph(r.status.glyph, r.status.color).
     maximumSize = preferredSize
 }
 
-/** A click on [text] that selects nothing and hits no link runs [fold]: the text takes the clicks of the row it lies in. */
-private fun foldOnClick(text: JEditorPane, fold: () -> Unit) = text.addMouseListener(object : MouseAdapter() {
-    override fun mouseClicked(e: MouseEvent) {
-        val onLink = text.cursor.type == Cursor.HAND_CURSOR
-        if (SwingUtilities.isLeftMouseButton(e) && text.selectionStart == text.selectionEnd && !onLink) fold()
-    }
-})
+/** A click on [text] that hits no link runs [fold]: the text takes the clicks of the row it lies in. */
+internal fun foldOnClick(text: JEditorPane, fold: () -> Unit) = text.onTextClick { if (!text.onLink(it.point)) fold() }
+
+/** Asked of the document: a text without a cursor of its own reports the hand of the row around it. */
+private fun JEditorPane.onLink(at: Point): Boolean {
+    val html = document as? HTMLDocument ?: return false
+    val offset = viewToModel2D(at)
+    // Beside a line the offset is its nearest end, which may be a link the pointer is not on.
+    if (abs(modelToView2D(offset).x - at.x) > getFontMetrics(font).charWidth('W')) return false
+    return html.getCharacterElement(offset).attributes.getAttribute(HTML.Tag.A) != null
+}
 
 /** The review's status, then the commit and date it was set at, in grey. */
 private fun PlanPanel.reviewLine(plan: Plan) = indented(card {

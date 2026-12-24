@@ -25,6 +25,8 @@ import com.intellij.util.ui.GraphicsUtil
 import com.intellij.util.ui.JBUI
 import dev.myair.prompt.CARD
 import dev.myair.prompt.Rounded
+import dev.myair.prompt.onButtonClick
+import dev.myair.prompt.onTextClick
 import dev.myair.toolwindow.PaneFont
 import dev.myair.toolwindow.commentLabel
 import java.awt.BorderLayout
@@ -197,7 +199,7 @@ internal fun actionUnless(text: String, problem: () -> String?, run: () -> Unit)
 }
 
 /** A row with a rounded hover background that runs [click]; it gets the clicks of the components in it that take none. */
-internal class Hover(private val click: () -> Unit) : JPanel(BorderLayout(JBUI.scale(HEAD_GAP), 0)) {
+internal class Hover(val click: () -> Unit) : JPanel(BorderLayout(JBUI.scale(HEAD_GAP), 0)) {
     private var hover = false
 
     init {
@@ -206,8 +208,8 @@ internal class Hover(private val click: () -> Unit) : JPanel(BorderLayout(JBUI.s
         addMouseListener(object : MouseAdapter() {
             override fun mouseEntered(e: MouseEvent) { hover = true; repaint() }
             override fun mouseExited(e: MouseEvent) { hover = false; repaint() }
-            override fun mouseClicked(e: MouseEvent) = click()
         })
+        onButtonClick { click() }
     }
 
     override fun paintComponent(g: Graphics) {
@@ -225,8 +227,8 @@ internal class Hover(private val click: () -> Unit) : JPanel(BorderLayout(JBUI.s
 
 /**
  * A title whose text can be selected and copied, on one line: a text field, as an editor pane wraps it to any width it
- * is given, down to a letter a line. A click that selects nothing, and the pointer coming and going, are passed
- * to the [Hover] around it, so the row folds and lights up as over a plain label.
+ * is given, down to a letter a line. A click, and the pointer coming and going, are passed to the [Hover] around it, so
+ * the row folds and lights up as over a plain label; a drag only selects.
  */
 internal class SelectableTitle(text: String) : JTextField(text) {
     init {
@@ -241,13 +243,15 @@ internal class SelectableTitle(text: String) : JTextField(text) {
         addMouseListener(object : MouseAdapter() {
             override fun mouseEntered(e: MouseEvent) = toHover(e)
             override fun mouseExited(e: MouseEvent) = toHover(e)
-            override fun mouseClicked(e: MouseEvent) { if (selectionStart == selectionEnd) toHover(e) }
         })
+        onTextClick { hover()?.click?.invoke() }
     }
 
     private fun toHover(e: MouseEvent) {
         // None once a fold rebuilt the card under the pointer: AWT may still send the removed title its exit.
-        val hover = SwingUtilities.getAncestorOfClass(Hover::class.java, this) ?: return
+        val hover = hover() ?: return
         hover.dispatchEvent(SwingUtilities.convertMouseEvent(this, e, hover))
     }
+
+    private fun hover() = SwingUtilities.getAncestorOfClass(Hover::class.java, this) as Hover?
 }

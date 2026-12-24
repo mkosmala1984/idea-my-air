@@ -219,26 +219,37 @@ public class SandboxUi {
         return image.getWidth() + "x" + image.getHeight();
     }
 
-    /** text=<exact, else contained> [nth=0] or x=,y= in the window; button=right, count=2. The click is posted: a dialog it opens does not block the answer. */
+    /** text=<exact, else contained> [nth=0] or x=,y= in the window; button=right, count=2, drag=<pixels to the right between press and release>. The click is posted: a dialog it opens does not block the answer. */
     private static String click(Map<String, String> args) throws Exception {
-        var target = onEdt(() -> listening(find(window(args), args)));
+        var first = onEdt(() -> listening(find(window(args), args)));
+        var window = SwingUtilities.getWindowAncestor(first.component);
+        var place = SwingUtilities.convertPoint(first.component, first.at, window);
         boolean right = "right".equals(args.get("button"));
         int count = Integer.parseInt(args.getOrDefault("count", "1"));
         var queue = Toolkit.getDefaultToolkit().getSystemEventQueue();
         int button = right ? MouseEvent.BUTTON3 : MouseEvent.BUTTON1;
+        int drag = Integer.parseInt(args.getOrDefault("drag", "0"));
         int mask = right ? InputEvent.BUTTON3_DOWN_MASK : InputEvent.BUTTON1_DOWN_MASK;
-        var screen = onEdt(() -> {
-            // A popup's list takes its choice from the selection, which it moves only with a real mouse.
-            if (!right && target.component instanceof JList<?> list) list.setSelectedIndex(list.locationToIndex(target.at));
-            return target.component.getLocationOnScreen();
-        });
-        for (int type : new int[]{MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_MOVED}) queue.postEvent(event(target, screen, type, 0, 0, MouseEvent.NOBUTTON, false));
         for (int n = 1; n <= count; n++) {
+            // The click before may have put another component there, which a real mouse hits next.
+            var target = n == 1 ? first : onEdt(() -> {
+                var c = SwingUtilities.getDeepestComponentAt(window, place.x, place.y);
+                return listening(new Target(c, SwingUtilities.convertPoint(window, place, c), first.text));
+            });
+            var screen = onEdt(() -> {
+                // A popup's list takes its choice from the selection, which it moves only with a real mouse.
+                if (!right && target.component instanceof JList<?> list) list.setSelectedIndex(list.locationToIndex(target.at));
+                return target.component.getLocationOnScreen();
+            });
+            if (n == 1) for (int type : new int[]{MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_MOVED}) queue.postEvent(event(target, screen, type, 0, 0, MouseEvent.NOBUTTON, false));
             queue.postEvent(event(target, screen, MouseEvent.MOUSE_PRESSED, mask, n, button, false));
-            queue.postEvent(event(target, screen, MouseEvent.MOUSE_RELEASED, 0, n, button, right));
-            queue.postEvent(event(target, screen, MouseEvent.MOUSE_CLICKED, 0, n, button, false));
+            var end = new Target(target.component, new Point(target.at.x + drag, target.at.y), target.text);
+            if (drag != 0) queue.postEvent(event(end, screen, MouseEvent.MOUSE_DRAGGED, mask, n, MouseEvent.NOBUTTON, false));
+            queue.postEvent(event(end, screen, MouseEvent.MOUSE_RELEASED, 0, n, button, right));
+            // As on Windows, where a press that moved further than the system's drag distance is no click.
+            if (Math.abs(drag) <= 4) queue.postEvent(event(end, screen, MouseEvent.MOUSE_CLICKED, 0, n, button, false));
         }
-        return "clicked " + target.component.getClass().getSimpleName() + " '" + target.text + "'";
+        return "clicked " + first.component.getClass().getSimpleName() + " '" + first.text + "'";
     }
 
     /** The component a real click there reaches: the nearest one up that listens to the mouse. */
