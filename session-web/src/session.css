@@ -41,6 +41,13 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.6 var(-
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mono, code, pre { font-family: var(--mono); font-size: 0.9rem; }
 .gap { flex: 1; }
+/* Words of the page itself, which no selection takes along; what claude wrote in a figure's head stays selectable. */
+button, .sr-only, .prompt-meta, .label, .now, .ending, .hunk, .fig-head, .sign { user-select: none; }
+.fig-head b { user-select: text; }
+/* Says for a moment that the selection was copied. */
+.sign { inset: 0.6rem 1.4rem auto auto; margin: 0; padding: 0.1rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--side); color: var(--mut); font-size: 0.82rem; pointer-events: none; animation: sign 0.15s ease-out; }
+@keyframes sign { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sign { animation: none; } }
 .bad { color: var(--bad); }
 .warn { color: var(--warn); }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }

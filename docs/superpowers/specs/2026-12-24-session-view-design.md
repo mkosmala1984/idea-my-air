@@ -85,8 +85,10 @@ How the thread looks, set by the user and resolved by the plugin for the one the
 Look   { fontFamily: string | null, fontSize, textColor: "#rrggbb" | null,
          codeFamily: string | null, codeColor: "#rrggbb" | null,
          promptStyle: "block" | "bubble" | "plain", promptColor: "#rrggbb" | null, promptBold, promptMarkdown,
-         width: number | null }
+         width: number | null, copySelection }
 ```
+
+`copySelection`: text selected in the thread is copied by itself, with the same `copy` message as a Copy button sends.
 
 `fontSize` and `width` are CSS pixels, `width` that of the column with its margins; null is the page's own font, the theme's colour, the whole page. Both sides check every value (a family's characters, a colour's form, a number's range), and the page puts none of them into a style as raw text.
 

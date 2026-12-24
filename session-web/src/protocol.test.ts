@@ -27,6 +27,7 @@ describe("what the plugin sends", () => {
     ["a color that is more than one", { type: "theme", dark: true, look: { ...PLAIN_LOOK, textColor: "url(https://x.dev)" } }, /textColor is not allowed/],
     ["a color of a message that is a name", { type: "theme", dark: true, look: { ...PLAIN_LOOK, promptColor: "red" } }, /promptColor is not allowed/],
     ["a size that is a string", { type: "theme", dark: true, look: { ...PLAIN_LOOK, fontSize: "14px" } }, /fontSize is not a number/],
+    ["a look that does not say whether to copy", { type: "theme", dark: true, look: { ...PLAIN_LOOK, copySelection: null } }, /copySelection is not a boolean/],
     ["a width of nothing", { type: "theme", dark: true, look: { ...PLAIN_LOOK, width: 0 } }, /width is not a number/],
     ["an unknown style of messages", { type: "theme", dark: true, look: { ...PLAIN_LOOK, promptStyle: "card" } }, /promptStyle is unknown/],
     ["an unknown field of a turn", { type: "turn", turn: { ...whole, model: "opus" } }, /unknown field model/],

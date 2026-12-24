@@ -83,6 +83,7 @@ fun pageLook(looks: SessionAppearance, dark: Boolean, fontSize: Int) = JsonObjec
     addProperty("promptBold", looks.promptBold)
     addProperty("promptMarkdown", looks.promptMarkdown)
     addProperty("width", looks.columnWidth(fontSize))
+    addProperty("copySelection", looks.copySelection)
 }
 
 fun themeMessage(dark: Boolean, look: JsonObject) = JsonObject().apply {

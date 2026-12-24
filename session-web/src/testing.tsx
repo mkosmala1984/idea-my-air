@@ -14,6 +14,9 @@ globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {
 // Nor is there anything at a point.
 document.caretPositionFromPoint ??= () => null;
 
+// Nor has it popovers.
+HTMLElement.prototype.showPopover ??= () => {};
+
 export interface Page {
   root: HTMLElement;
   posted: PageMessage[];

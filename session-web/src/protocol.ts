@@ -29,6 +29,8 @@ export interface Look {
   codeFamily: string | null; codeColor: string | null;
   promptStyle: "block" | "bubble" | "plain"; promptColor: string | null; promptBold: boolean; promptMarkdown: boolean;
   width: number | null;
+  /** Whether text is copied by being selected. */
+  copySelection: boolean;
 }
 
 export type PluginMessage =
@@ -162,7 +164,7 @@ function checkLook(value: unknown) {
   within(1, 200, look.fontSize, "look.fontSize");
   for (const name of ["textColor", "codeColor", "promptColor"]) if (look[name] !== null) matching(COLOR, look[name], `look.${name}`);
   oneOf(contract.promptStyles, look.promptStyle, "look.promptStyle");
-  for (const name of ["promptBold", "promptMarkdown"]) is("boolean", look[name], `look.${name}`);
+  for (const name of ["promptBold", "promptMarkdown", "copySelection"]) is("boolean", look[name], `look.${name}`);
   if (look.width !== null) within(1, 20000, look.width, "look.width");
 }
 

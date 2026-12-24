@@ -21,7 +21,6 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions
 import com.intellij.openapi.fileTypes.FileTypeManager
-import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
@@ -34,6 +33,7 @@ import dev.myair.sessioninput.SessionDrafts
 import dev.myair.sessioninput.SessionInput
 import dev.myair.sessioninput.SessionLooks
 import dev.myair.sessioninput.TrustCard
+import dev.myair.sessioninput.copyOut
 import dev.myair.sessioninput.showAppearancePopup
 import dev.myair.sessioninput.trustQuestion
 import dev.myair.sessionview.PermissionRequest
@@ -46,7 +46,6 @@ import dev.myair.sessionview.ToolItem
 import dev.myair.store.Homes
 import dev.myair.store.SessionSettingsStore
 import java.awt.BorderLayout
-import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseWheelEvent
 import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
@@ -311,7 +310,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
             is PageRequest.OpenUrl -> if (isWebUrl(request.url)) BrowserUtil.browse(request.url) else notify("Only http and https links open from a session, not ${request.url}")
             is PageRequest.OpenFile -> openFile(request)
             is PageRequest.OpenDiff -> openDiff(request)
-            is PageRequest.Copy -> CopyPasteManager.getInstance().setContents(StringSelection(request.text))
+            is PageRequest.Copy -> copyOut(request.text)
             is PageRequest.Enlarged -> {
                 enlarged = request.open
                 if (request.open) page?.component?.requestFocusInWindow()

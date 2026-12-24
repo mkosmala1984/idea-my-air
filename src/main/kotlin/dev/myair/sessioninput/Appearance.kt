@@ -71,6 +71,8 @@ data class SessionAppearance(
     val promptStyle: PromptStyle = PromptStyle.BLOCK, val promptBackground: ThemeColor = ThemeColor(), val promptBold: Boolean = false, val promptMarkdown: Boolean = false,
     val width: SessionWidth = SessionWidth.MEDIUM, val widthPx: Int = 900,
     val codeFamily: String? = null, val code: ThemeColor = ThemeColor(),
+    /** Whether text of the thread is copied by being selected. */
+    val copySelection: Boolean = true,
 ) {
     init {
         for (family in listOfNotNull(fontFamily, codeFamily)) require(isFontFamily(family)) { "\"$family\" is no name of a font" }
@@ -102,6 +104,7 @@ data class SessionAppearance(
         if (promptMarkdown) o.addProperty("promptMarkdown", true)
         if (width != default.width) o.addProperty("width", width.wire)
         if (widthPx != default.widthPx) o.addProperty("widthPx", widthPx)
+        if (copySelection != default.copySelection) o.addProperty("copySelection", copySelection)
         return if (o.isEmpty) null else o.toString()
     }
 
@@ -121,17 +124,18 @@ data class SessionAppearance(
                 return requireNotNull(take(o[name])) { "$name cannot be ${o[name]}" }
             }
             fun string(name: String) = read(name) { e -> e.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString }
-            fun flag(name: String) = read(name) { e -> e.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean } ?: false
+            fun flag(name: String) = read(name) { e -> e.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean }
             fun int(name: String) = read(name) { e -> e.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toIntOrNull() }
             fun color(name: String) = string(name)?.let(Rgb::parse)
             val default = SessionAppearance()
             val read = SessionAppearance(
                 string("fontFamily"), int("fontSize"), ThemeColor(color("textLight"), color("textDark")),
                 string("promptStyle")?.let { wire -> requireNotNull(PromptStyle.entries.find { it.wire == wire }) { "unknown promptStyle \"$wire\"" } } ?: default.promptStyle,
-                ThemeColor(color("promptLight"), color("promptDark")), flag("promptBold"), flag("promptMarkdown"),
+                ThemeColor(color("promptLight"), color("promptDark")), flag("promptBold") ?: default.promptBold, flag("promptMarkdown") ?: default.promptMarkdown,
                 string("width")?.let { wire -> requireNotNull(SessionWidth.entries.find { it.wire == wire }) { "unknown width \"$wire\"" } } ?: default.width,
                 int("widthPx") ?: default.widthPx,
                 string("codeFamily"), ThemeColor(color("codeLight"), color("codeDark")),
+                flag("copySelection") ?: default.copySelection,
             )
             require(left.isEmpty()) { "unknown ${left.joinToString()}" }
             return read

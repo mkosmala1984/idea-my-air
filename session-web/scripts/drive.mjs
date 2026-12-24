@@ -45,7 +45,7 @@ async function open(hash, viewport = { width: 1200, height: 900 }) {
     window.drawn = async () => { while (document.querySelector('[aria-label="Code, mermaid"]')) await frame(); await frame(); };
     // A diagram is in a shadow tree of its own.
     window.drawings = (within = document) => [...within.querySelectorAll(".picture")].map((e) => e.shadowRoot.querySelector("svg"));
-    window.look = (changes) => ({ fontFamily: null, fontSize: 14, textColor: null, codeFamily: null, codeColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812, ...changes });
+    window.look = (changes) => ({ fontFamily: null, fontSize: 14, textColor: null, codeFamily: null, codeColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812, copySelection: true, ...changes });
     window.send = (message) => mySession.apply(JSON.stringify(message));
   });
   await page.goto(`${PAGE}#${hash}`);
@@ -668,6 +668,151 @@ async function prose() {
   }
 }
 
+/** Selected text goes to the plugin by itself. The page only posts it, so nothing here comes near a clipboard. */
+async function selecting() {
+  const { page, errors, close } = await open("t=light&stream=0", { width: 1000, height: 1200 });
+  const time = new Date().toISOString();
+  const answer = "First words of the answer.\n\nSecond paragraph here.\n\n```kotlin\nfun a() {\n    b()\n}\n```\n\n| Name | Size |\n|---|---|\n| one | 11 |\n| two | 22 |\n\nLast line of it.";
+  const patch = { file: "C:/a/Some.kt", hunks: [{ oldStart: 41, newStart: 41, lines: [" same", "-old", "+new"] }] };
+  const tool = { kind: "tool", id: "e", name: "Edit", summary: "Some.kt", state: "done", input: { file_path: "C:/a/Some.kt" }, result: "result one\n  result two", truncated: false, patch };
+  const turns = [
+    { id: "a", prompt: { text: "A question", images: 2, time }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "t", streaming: false, markdown: answer }] },
+    { id: "b", prompt: { text: "Another question", images: 0, time }, state: "interrupted", started: time, ended: time, items: [tool, { kind: "text", id: "u", streaming: false, markdown: "Closing words." }] },
+  ];
+  const reset = (change = {}) => page.evaluate(async ([turns, change]) => { send({ type: "reset", dark: false, look: look(change), turns }); await frame(); await frame(); scroller().scrollTop = 0; await frame(); posted.length = 0; }, [turns, change]);
+  const copies = async (wait = 150) => { await page.waitForTimeout(wait); return page.evaluate(() => posted.splice(0).filter((m) => m.type === "copy").map((m) => m.text)); };
+  /** The place of [text], at its first letter or past its last. */
+  const at = (text, end = false, nth = 0) => page.evaluate(([text, end, nth]) => {
+    const walk = document.createTreeWalker(document.querySelector(".thread"), NodeFilter.SHOW_TEXT);
+    for (let node; (node = walk.nextNode());) {
+      const i = node.data.indexOf(text);
+      if (i < 0 || node.parentElement.closest(".sr-only") || nth-- > 0) continue;
+      const r = document.createRange(); r.setStart(node, end ? i + text.length - 1 : i); r.setEnd(node, end ? i + text.length : i + 1);
+      const b = r.getBoundingClientRect();
+      return [end ? b.right - 0.5 : b.left + 0.5, b.top + b.height / 2];
+    }
+    throw new Error(`no text ${text}`);
+  }, [text, end, nth]);
+  const drag = async (from, to, during = async () => {}) => {
+    // A press on selected text would drag that text away.
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(to[0], to[1], { steps: 8 });
+    await during();
+    await page.mouse.up();
+  };
+  const ctrlC = () => page.evaluate(() => getSelection().toString());
+
+  await reset();
+  let during;
+  await drag(await at("words of"), await at("the answer", true), async () => { during = await copies(); });
+  const dragged = await copies(), kept = await ctrlC();
+  const sign = await page.evaluate(() => { const s = document.querySelector(".sign"); return s && [s.textContent, scroller().scrollHeight]; });
+  await shot(page, "selecting-copied");
+  check("a dragged selection is copied once the button is let go, and stays", during.length === 0 && dragged.join("|") === "words of the answer" && kept === dragged[0], { during, dragged, kept });
+  await page.waitForTimeout(1400);
+  const gone = await page.evaluate(() => [document.querySelector(".sign") === null, scroller().scrollHeight]);
+  check("a sign says so for a moment and moves nothing", sign?.[0] === "Copied" && gone[0] && gone[1] === sign[1], { sign, gone });
+
+  await page.mouse.click(700, 1150);
+  const cleared = await copies();
+  const word = await at("Second");
+  await page.mouse.dblclick(...word);
+  const double = await copies();
+  await page.mouse.click(...word);
+  await copies();
+  await page.waitForTimeout(600);
+  await page.mouse.click(...word, { clickCount: 3 });
+  const triple = await copies();
+  check("a click that clears copies nothing, a double click a word, a triple click a paragraph", cleared.length === 0 && double.at(-1)?.trim() === "Second" && double.length === 1 && triple.at(-1)?.trim() === "Second paragraph here.", { cleared, double, triple });
+
+  await page.waitForTimeout(600);
+  await page.mouse.click(...await at("Last line"));
+  await page.waitForTimeout(600);
+  await page.mouse.click(...await at("Second"));
+  await page.keyboard.down("Shift"); await page.mouse.click(...await at("here", true)); await page.keyboard.up("Shift");
+  const shift = await copies();
+  await page.keyboard.down("Shift"); await page.mouse.click(...await at("here", true)); await page.keyboard.up("Shift");
+  const again = await copies();
+  await page.mouse.click(500, 700, { button: "right" });
+  const right = await copies();
+  check("a Shift+click copies, the same selection again does not, nor does the right button", shift.join("|") === "Second paragraph here" && again.length + right.length === 0, { shift, again, right });
+
+  await page.keyboard.press("Shift+ArrowLeft"); await page.keyboard.press("Shift+ArrowLeft");
+  const early = await copies(100), settled = await copies(700), later = await copies(700);
+  check("a selection by keys is copied when they have rested", early.length === 0 && settled.join("|") === "Second paragraph he" && later.length === 0, { early, settled, later });
+
+  await page.evaluate(async () => {
+    send({ type: "theme", dark: false, look: look({ fontSize: 17 }) }); await frame();
+    for (let i = 1; i < 20; i++) { send({ type: "turn", turn: live("word ".repeat(i)) }); await frame(); }
+    send({ type: "theme", dark: true, look: look() }); await frame();
+  });
+  const passive = await copies(600), still = await ctrlC();
+  check("an answer being written and another look copy nothing", passive.length === 0 && still === "Second paragraph he", { passive, still });
+
+  await reset();
+  await drag(await at("A question"), await at("Closing words.", true));
+  const across = (await copies())[0] ?? "";
+  const words = /Copy|Prompt|images|Interrupted|Open diff|kotlin|Edit|\d\d:\d\d|\+1|−1|41/;
+  check("over two turns the text has its breaks, the code its indentation, and no word of the page's own",
+    /^A question\n+First words of the answer\.\n+Second paragraph here\.\n+fun a\(\) \{\n    b\(\)\n\}\n+Name\tSize\n+one\t11\n+two\t22\n+Last line of it\.\n+Another question\n+Some\.kt\n+ same\n-old\n\+new\n+Closing words\.$/.test(across) && !words.test(across) && across === await ctrlC(), { across });
+
+  await page.locator(".work .fold").first().click();
+  await page.locator(".steps .fold").first().click();
+  await copies();
+  await drag(await at("result one"), await at("result two", true));
+  const result = await copies();
+  await drag(await at("one"), await at("22", true));
+  const table = await copies();
+  check("a step's result and a table are copied as they stand", result.join("|") === "result one\n  result two" && /^one\t11\n+two\t22$/.test(table.join("|")), { result, table });
+  await page.getByRole("button", { name: "Copy result" }).click();
+  const button = await copies();
+  check("a Copy button copies its own text only", button.join("|") === "result one\n  result two", button);
+
+  await page.evaluate(async () => { send({ type: "reset", dark: false, look: look(), turns: [live("```mermaid\nflowchart TD\n  A[Alphabet] --> B[Beta]\n```", false)] }); await frame(); await frame(); await drawn(); });
+  await page.getByRole("button", { name: "Enlarge" }).click();
+  await page.waitForTimeout(200);
+  await copies();
+  const label = await page.evaluate(() => { const e = [...drawings(document.querySelector("dialog"))[0].querySelectorAll("text, span")].find((t) => t.textContent.trim() === "Alphabet").getBoundingClientRect(); return [e.left + e.width / 2, e.top + e.height / 2]; });
+  await page.mouse.dblclick(...label);
+  const enlarged = await copies();
+  await shot(page, "selecting-enlarged");
+  const above = await page.evaluate(() => document.querySelector(".sign")?.matches(":popover-open"));
+  check("a label in the enlarged diagram is copied, with the sign above it", enlarged.at(-1)?.trim() === "Alphabet" && above, { enlarged, above });
+  await page.keyboard.press("Escape");
+
+  await reset({ copySelection: false });
+  await drag(await at("words of"), await at("the answer", true));
+  const off = await copies();
+  await page.evaluate(async () => { send({ type: "theme", dark: false, look: look() }); await frame(); });
+  const on = await copies();
+  await drag(await at("Second"), await at("paragraph", true));
+  check("switched off it copies nothing, and switched on only what is selected from then on", off.length + on.length === 0 && (await copies()).join("|") === "Second paragraph", { off, on });
+
+  // A long way, with the button held, through turns that come into the page and would leave it again.
+  await page.evaluate(async () => {
+    const time = new Date().toISOString();
+    send({ type: "reset", dark: false, look: look(), turns: Array.from({ length: 200 }, (_, i) => ({ id: `n${i}`, prompt: null, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", streaming: false, markdown: `Mark${i}. ${"some words of it ".repeat(40)}` }] })) });
+    await frame(); await frame(); scroller().scrollTop = 0; await frame(); await frame(); posted.length = 0;
+  });
+  const ofMarks = (text) => [...(text ?? "").matchAll(/Mark(\d+)\./g)].map((m) => Number(m[1]));
+  await page.mouse.move(...await at("Mark2.")); await page.mouse.down(); await page.mouse.move(500, 600, { steps: 5 });
+  for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, 900); await page.waitForTimeout(40); await page.mouse.move(500, 600 + i); }
+  await page.mouse.up();
+  const long = ofMarks((await copies(400))[0]);
+  check("a selection many screens long has every turn in it", long.length > 60 && long[0] === 2 && long.every((n, i) => n === i + 2), { turns: long.length, from: long[0], to: long.at(-1) });
+
+  await page.evaluate(async () => { scroller().scrollTop = scroller().scrollHeight / 2; await frame(); await frame(); });
+  await page.mouse.click(500, 600);
+  await copies();
+  await page.keyboard.press("Control+a");
+  const everything = await copies(900);
+  const refusal = await page.evaluate(() => [document.querySelector(".sign")?.textContent, document.querySelectorAll("[data-gap]").length]);
+  await shot(page, "selecting-hole");
+  check("everything selected with turns out of the page is not copied with a hole, and the page says so", everything.length === 0 && /^Not copied/.test(refusal[0]) && refusal[1] > 0, { copied: everything.length, refusal });
+  check("selecting: no errors", errors.length === 0, errors);
+  await close();
+}
+
 /** The scrollbars, seen as what is painted in their strip: the page cannot be asked how they look. */
 async function scrollbars() {
   const lab = await browser.newPage();
@@ -931,7 +1076,7 @@ async function keyboard() {
   await close();
 }
 
-const parts = { looks, appearance, lines, prose, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+const parts = { looks, appearance, lines, prose, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

@@ -10,7 +10,7 @@ class AppearanceTest {
     private val all = SessionAppearance(
         "Segoe UI", 18, ThemeColor(Rgb(0x112233), Rgb(0xDDEEFF)), PromptStyle.PLAIN, ThemeColor(Rgb(0xFFEECC), Rgb(0x000102)),
         promptBold = true, promptMarkdown = true, width = SessionWidth.CUSTOM, widthPx = 1234,
-        codeFamily = "Cascadia Mono", code = ThemeColor(Rgb(0x223344), Rgb(0xCCDDEE)),
+        codeFamily = "Cascadia Mono", code = ThemeColor(Rgb(0x223344), Rgb(0xCCDDEE)), copySelection = false,
     )
 
     @Test fun `every setting comes back as it was stored`() {
@@ -25,6 +25,7 @@ class AppearanceTest {
         )
         assertEquals(looks, SessionAppearance.parse(stored))
         assertNull(looks.codeFamily)
+        assertEquals(true, SessionAppearance.parse(stored).copySelection)
     }
 
     @Test fun `the defaults store nothing, and nothing stored is the defaults`() {
@@ -36,7 +37,7 @@ class AppearanceTest {
         val bad = mapOf(
             "{" to "not JSON", "[]" to "not a JSON object", """{"zoom":2}""" to "unknown zoom", """{"fontSize":"14"}""" to "fontSize cannot be", """{"fontSize":14.5}""" to "fontSize cannot be",
             """{"fontSize":99}""" to "font size 99", """{"textDark":"red"}""" to "\"red\" is not a colour", """{"promptStyle":"card"}""" to "unknown promptStyle",
-            """{"width":"huge"}""" to "unknown width", """{"widthPx":1}""" to "width 1 ", """{"promptBold":"yes"}""" to "promptBold cannot be", """{"fontFamily":"x\"; } body {"}""" to "no name of a font",
+            """{"width":"huge"}""" to "unknown width", """{"widthPx":1}""" to "width 1 ", """{"promptBold":"yes"}""" to "promptBold cannot be", """{"copySelection":1}""" to "copySelection cannot be", """{"fontFamily":"x\"; } body {"}""" to "no name of a font",
             """{"codeFamily":"x\", y"}""" to "no name of a font", """{"codeDark":"blue"}""" to "\"blue\" is not a colour",
         )
         for ((stored, words) in bad) assertContains(assertThrows<IllegalArgumentException>(stored) { SessionAppearance.parse(stored) }.message!!, words)

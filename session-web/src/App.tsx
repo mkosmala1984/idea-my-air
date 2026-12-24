@@ -4,6 +4,7 @@ import { DarkContext, isEnlarged } from "./figures";
 import type { Bridge } from "./bridge";
 import type { Turn } from "./protocol";
 import type { ThreadStore } from "./store";
+import { SelectionCopy } from "./thread/SelectionCopy";
 import { ThreadView } from "./thread/ThreadView";
 
 const STATE_NEWS: Record<Turn["state"], string> = {
@@ -43,6 +44,7 @@ export function App({ store, bridge }: { store: ThreadStore; bridge: Bridge }) {
       <DarkContext.Provider value={thread.dark}>
         <ThreadView key={thread.epoch} thread={thread} />
       </DarkContext.Provider>
+      <SelectionCopy on={thread.look.copySelection} />
     </ActionsContext.Provider>
   );
 }

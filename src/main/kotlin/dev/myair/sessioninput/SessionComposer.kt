@@ -35,6 +35,7 @@ import java.awt.Image
 import java.awt.RenderingHints
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.Transferable
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
@@ -55,6 +56,9 @@ import kotlin.io.path.readBytes
 
 /** What Ctrl+V pastes. The sandbox puts a stand-in here ([SandboxStartup]), to leave the clipboard of the machine alone. */
 internal var clipboard: () -> Transferable? = { CopyPasteManager.getInstance().contents }
+
+/** Puts text of the thread into the clipboard; the sandbox may put a stand-in here as well. */
+internal var copyOut: (String) -> Unit = { CopyPasteManager.getInstance().setContents(StringSelection(it)) }
 
 /** What the composer shows of the session. [status] is a line of its own under the field; [ready]: a message can be sent. */
 internal data class ComposerState(val ready: Boolean, val working: Boolean, val queued: List<String>, val status: String?)
