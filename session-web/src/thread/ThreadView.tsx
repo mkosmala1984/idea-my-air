@@ -164,7 +164,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
       >
         <div className="thread" role="feed" aria-busy={working}>
           {parts(all, drawn(turns, range, pins)).map((part) => {
-            if ("gap" in part) return <div key={`gap after ${part.after}`} role="presentation" style={{ height: part.gap }} />;
+            if ("gap" in part) return <div key={`gap after ${part.after}`} role="presentation" data-gap style={{ height: part.gap }} />;
             const turn = turns[part.turn];
             return (
               <Slot key={turn.id} id={turn.id} position={part.turn + 1} count={turns.length} label={labelOf(turn)} attach={attach}>

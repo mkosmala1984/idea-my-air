@@ -60,6 +60,8 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
     private val colors = listOf(textLight, textDark, codeLight, codeDark, promptLight, promptDark)
     private val width = ComboBox(SessionWidth.entries.toTypedArray())
     private val pixels = JSpinner(SpinnerNumberModel(WIDTHS_PX.first, WIDTHS_PX.first, WIDTHS_PX.last, 10))
+    /** Named as the terminal's own setting. */
+    private val copySelection = JBCheckBox("Copy to clipboard on selection")
     private val told = note("", color = UIUtil.getErrorForeground())
     private var problem: String? = null
 
@@ -104,6 +106,7 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
             cell(width)
             cell(pixels)
         }.rowComment("Of the thread, the message field and the requests together; never wider than the tab.")
+        row { cell(copySelection) }.rowComment("Text selected in the thread, not in the message field.")
         row { cell(told).align(com.intellij.ui.dsl.builder.AlignX.FILL) }
         row { button("Reset to Defaults") { problem = null; show(SessionAppearance(), null); changed(value) } }
     }
@@ -116,6 +119,7 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
         bold.addActionListener { choose { copy(promptBold = bold.isSelected) } }
         markdown.addActionListener { choose { copy(promptMarkdown = markdown.isSelected) } }
         width.addActionListener { choose { copy(width = this@AppearanceEditor.width.item) } }
+        copySelection.addActionListener { choose { copy(copySelection = this@AppearanceEditor.copySelection.isSelected) } }
         pixels.addChangeListener { choose { copy(widthPx = pixels.value as Int) } }
         ApplicationManager.getApplication().executeOnPooledThread {
             val fonts = pageFonts()
@@ -160,6 +164,7 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
             promptDark.isEnabled = filled
             width.selectedItem = value.width
             pixels.value = value.widthPx
+            copySelection.isSelected = value.copySelection
             pixels.isEnabled = value.width == SessionWidth.CUSTOM
         } finally {
             syncing = false

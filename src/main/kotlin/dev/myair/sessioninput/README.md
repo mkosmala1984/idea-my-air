@@ -19,6 +19,7 @@ in `docs/internals/session-view.md`.
   `SessionAppearanceListener.TOPIC`; `inFont` and `refreshFonts`, for parts that follow a change; colours and small Swing helpers.
 - `Lines.kt`: `EvenLines`, the metrics of a font with lines of 1.6 font sizes, and `SessionTextArea`, `SessionCheckBox`, `SessionRadioButton`, which use them;
   text in a font of `SessionLooks` goes into one of these (`wrapped`), text in a font of the IDE's labels into `note`.
+- `SessionComposer.kt`: `clipboard` and `copyOut`, the only ways from and to the clipboard, where the sandbox puts its stand-ins.
 - Pure, covered by tests:
   - `Completion.kt`: `completionToken(text, caret)`, `completed(...)`, `matchingCommands`, `matchingFiles`, `calledCommand`,
     `withDirectories`, `fileChoice`.
@@ -29,7 +30,7 @@ in `docs/internals/session-view.md`.
   - `Attachments.kt`: `attachFile`, `attachPixels`, `attached`, `imageType`. `RunningSettings` and
     `changedFlags(first, now)` in `SettingChips.kt`. `SessionDrafts.kt`: `Draft`, `DraftImage`, `SessionDrafts(dir)` (`read`, `write`), `returned(messages, draft)`.
 - Swing, internal: `SessionComposer`, `CompletionPopup`, `SettingChips`, `RequestCard` with `PermissionCard` and `QuestionCard`.
-- `SandboxSessionInput.kt`: `SandboxStartup` (in `plugin.xml`) registers Tools › Try Session Input and Paste Stand-in Image when `myair.sandbox` is
+- `SandboxSessionInput.kt`: `SandboxStartup` (in `plugin.xml`) registers Tools › Try Session Input, Paste Stand-in Image and Copy to Stand-in (what a session view copies goes to the log, not to the clipboard) when `myair.sandbox` is
   set, which only `runIde` does.
 
 ## Invariants

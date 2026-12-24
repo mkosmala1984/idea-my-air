@@ -1,5 +1,6 @@
 package dev.myair.sessioninput
 
+import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -43,8 +44,9 @@ import javax.swing.JPanel
 
 private const val ACTION = "dev.myair.TrySessionInput"
 private const val STAND_IN = "dev.myair.PasteStandInImage"
+private const val STAND_IN_COPY = "dev.myair.CopyToStandIn"
 
-/** Adds Tools › Try Session Input and Paste Stand-in Image, and only in the sandbox `runIde` starts, whose task sets `myair.sandbox`. */
+/** Adds Tools › Try Session Input, Paste Stand-in Image and Copy to Stand-in, and only in the sandbox `runIde` starts, whose task sets `myair.sandbox`. */
 internal class SandboxStartup : ProjectActivity {
     override suspend fun execute(project: Project) {
         if (!System.getProperty("myair.sandbox").toBoolean()) return
@@ -55,8 +57,19 @@ internal class SandboxStartup : ProjectActivity {
             actions.registerAction(ACTION, action)
             val paste = StandInImageAction()
             actions.registerAction(STAND_IN, paste)
-            (actions.getAction("ToolsMenu") as DefaultActionGroup).apply { add(action); add(paste) }
+            val copy = StandInCopyAction()
+            actions.registerAction(STAND_IN_COPY, copy)
+            (actions.getAction("ToolsMenu") as DefaultActionGroup).apply { add(action); add(paste); add(copy) }
         }
+    }
+}
+
+/** From now on what is copied in a session view, by a button or by being selected, goes to the log and not to the clipboard. */
+private class StandInCopyAction : DumbAwareAction("Copy to Stand-in") {
+    override fun actionPerformed(e: AnActionEvent) {
+        val log = thisLogger()
+        copyOut = { log.info("Copied to the stand-in: \"$it\"") }
+        log.info("Copies go to the stand-in from now on")
     }
 }
 
