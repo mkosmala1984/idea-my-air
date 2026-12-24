@@ -22,20 +22,18 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.util.Disposer
-import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.DoubleClickListener
-import com.intellij.ui.EditorNotificationPanel
-import com.intellij.ui.InlineBanner
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.hover.ListHoverListener
 import com.intellij.ui.render.RenderingUtil
@@ -91,6 +89,8 @@ import java.awt.Component
 import java.awt.Cursor
 import java.awt.Graphics
 import java.awt.Point
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
@@ -199,7 +199,20 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
     private val lists = JPanel(BorderLayout())
     private val mainContent = JPanel(CardLayout())
     /** Says above the lists why they are not what is on disk ([listProblem]); hidden while they are. */
-    private val problem = InlineBanner("", EditorNotificationPanel.Status.Warning).showCloseButton(false).apply { isVisible = false }
+    /** A text area and not the platform's InlineBanner, which grows wider than a narrow panel over a long path. */
+    private val problem = JBTextArea().apply {
+        isEditable = false
+        lineWrap = true
+        wrapStyleWord = true
+        font = JBUI.Fonts.label()
+        background = JBUI.CurrentTheme.Banner.WARNING_BACKGROUND
+        border = JBUI.Borders.compound(JBUI.Borders.customLine(JBUI.CurrentTheme.Banner.WARNING_BORDER_COLOR), JBUI.Borders.empty(6, 10))
+        isVisible = false
+        // Its height follows its width, which a layout pass learns only once the new width is set.
+        addComponentListener(object : ComponentAdapter() {
+            override fun componentResized(e: ComponentEvent) = revalidate()
+        })
+    }
     private val inboxPanel: InboxPanel
     /** The height, in unscaled pixels, the user dragged the pinned list's lower edge to; 0 until dragged, [PINNED_MAX_SHARE] of the panel then. */
     private var pinnedMax = PropertiesComponent.getInstance().getInt(PINNED_MAX, 0)
@@ -898,7 +911,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
 
     private fun renderProblem() {
         val text = listProblem(service.loaded, service.refreshError, service.broken)
-        if (text != null) problem.setMessage(StringUtil.escapeXmlEntities(text))
+        if (text != null) problem.text = text
         problem.isVisible = text != null
     }
 

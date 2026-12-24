@@ -280,7 +280,7 @@ class BotService(private val scope: CoroutineScope) : Disposable {
     private suspend fun tick(now: Instant) {
         if (!withContext(Dispatchers.EDT) { sessions.loaded }) return
         val allRuns = withContext(Dispatchers.IO) { records.all() }
-        withContext(Dispatchers.EDT) { checkActive(allRuns.filter { it.state == BotRunState.STARTING || it.state == BotRunState.STARTED }) }
+        withContext(Dispatchers.EDT) { checkActive(allRuns.filter { it.state == BotRunState.STARTED || it.state == BotRunState.STARTING && it.session !in begun }) }
 
         val currentBots = withContext(Dispatchers.EDT) { bots.mapNotNull { (id, r) -> r.getOrNull()?.let { id to it } } }
         if (withContext(Dispatchers.EDT) { openProjects().isNotEmpty() }) {
@@ -326,6 +326,12 @@ class BotService(private val scope: CoroutineScope) : Disposable {
         if (pruned != today) withContext(Dispatchers.IO) { records.prune(now) }.also { pruned = today }
     }
 
+    /**
+     * The sessions [executeRun] took on here. It settles their start itself, which may take longer than a tick (a worktree,
+     * a gatekeeper), so their records are not judged while they say [BotRunState.STARTING].
+     */
+    private val begun: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     private fun checkActive(active: List<BotRunRecord>) {
         val terminals = SessionTerminals.getInstance()
         val written = sessions.withTranscript()
@@ -360,7 +366,7 @@ class BotService(private val scope: CoroutineScope) : Disposable {
         now: Instant,
         checkGatekeeper: Boolean = !manual,
     ): StartedBotRun? {
-        val sessionId = UUID.randomUUID().toString()
+        val sessionId = UUID.randomUUID().toString().also(begun::add)
         val initial = BotRunRecord(folderId, triggerId, triggerName, slot, manual, pid, ideStart, sessionId, BotRunState.STARTING, null, false, now)
 
         val blocked = !manual && withContext(Dispatchers.IO) {
