@@ -435,6 +435,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li>Look at the result under <strong>Ready for review</strong>. Tell the coordinator what to correct; the same thread goes on with it.</li>
               <li>The coordinator closes a task when nothing of it is left to review or merge. Otherwise tell it you accept the result, or choose <strong>Resolve</strong>. Merge the branch yourself, then <strong>Remove Worktree...</strong>.</li>
             </ol>
+            <p>Under the progress the tab shows how many tokens the project's sessions used together, cache reads included, and what the API would charge for them; the tooltip splits the number.</p>
             <h2>The Threads Card</h2>
             <ul>
               <li><strong>Needs you</strong> — a thread waits for a permission, or its start or turn failed. Click it to open the session. What the coordinator needs you to decide is in the yellow box above.</li>
