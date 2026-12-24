@@ -10,7 +10,7 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 
 - `SessionHost.kt`: `SessionHost(listener, onProblem)`, the entry point (used by `editor.SessionTerminals`): `load(transcript)`, `start(command, dir, env)`,
   `send(text, images)`, `close(grace)`, `withTurns(action)` (the turns under the lock, for a listener that starts late), `turns`, `working`, `queued`, `unread` (what claude had not taken up when it
-  ended), `process`; `SessionHost.Listener` (`changed`, `requested`, `requestWithdrawn`, `info`, `modeChanged`, `ended`),
+  ended), `requests` (what claude waits for), `process`; `SessionHost.Listener` (`changed`, `requested`, `requestWithdrawn`, `info`, `modeChanged`, `ended`),
   called under the host's lock.
 - `SessionProcess.kt`: `SessionProcess(command, dir, env, listener, onProblem)`: `start`, `send`, `interrupt`,
   `setModel`, `setPermissionMode`, `setEffort`, `settings`, `allow`, `answer`, `deny`, `close`, `ended`, `pid`; `SessionProcess.Listener`,

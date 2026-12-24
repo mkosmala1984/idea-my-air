@@ -8,12 +8,13 @@ shows it. How it fits together is in `docs/internals/session-view.md`, "The tab"
 
 ## Interface
 
-- `SessionView.kt`: `SessionView(tab)`, a panel and the `SessionHost.Listener`: `attach(host)`, `open()`, `rest()` (the
-  session is in the terminal, the page goes), `started()`, `failed(problem)`, `problem(text, cause)`, `send(text)`,
-  `interrupt()`, `screenLines(max)`, `working`, `asks`, `noPrompt`, `focusTarget`; `SessionViewTab`, what it asks of its tab
-  (`project`, `dir`, `startAgain`, `openInTerminal`, `sessionChanged`). Below the page is the place for the prompt field.
-- `SessionPage.kt`: the page: `begin(turns)`, `post(changes)`, `close()`, `component`.
-- `PageProtocol.kt`: `PageRequest` and its `parse`, `applyScript`, `connectScript`, `themeMessage`, `isWebUrl(url)`,
+- `SessionView.kt`: `SessionView(tab)`, a panel and the `SessionHost.Listener`: `attach(host, session)`, `open()`, `rest()` (the
+  session is in the terminal, the page goes), `started(capabilities)`, `failed(problem)`, `problem(text, cause)`, `send(text)`,
+  `insert(text)` (into the message field), `askTrust(folder)`, `interrupt()`, `screenLines(max)`, `working`, `asks`,
+  `noPrompt`, `focusTarget`, `settingFlags`; `SessionViewTab`, what it asks of its tab
+  (`project`, `dir`, `startAgain`, `openInTerminal`, `trust`, `sessionChanged`). Below the page is its `sessioninput.SessionInput`.
+- `SessionPage.kt`: the page: `begin(turns)`, `post(changes)`, `closeEnlarged()`, `close()`, `component`.
+- `PageProtocol.kt`: `PageRequest` and its `parse`, `applyScript`, `connectScript`, `themeMessage`, `closeEnlargedMessage`, `isWebUrl(url)`,
   `sessionFile(path, dir)`; the plugin's side of `session-web/src/protocol.json`.
 - `PageQueue.kt`: `PageQueue`, which joins the changes that wait for the page.
 - `EditDiff.kt`: `editTexts(patch, current)`, the two sides of an edit's diff.

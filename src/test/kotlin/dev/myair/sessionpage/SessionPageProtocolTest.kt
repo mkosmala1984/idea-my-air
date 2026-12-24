@@ -32,6 +32,8 @@ class SessionPageProtocolTest {
         "openFile" to """{"type":"openFile","path":"a.kt","line":3}""" to PageRequest.OpenFile("a.kt", 3),
         "openDiff" to """{"type":"openDiff","turn":"t","item":"i"}""" to PageRequest.OpenDiff("t", "i"),
         "copy" to """{"type":"copy","text":"x"}""" to PageRequest.Copy("x"),
+        "enlarged" to """{"type":"enlarged","open":true}""" to PageRequest.Enlarged(true),
+        "interrupt" to """{"type":"interrupt"}""" to PageRequest.Interrupt,
         "scriptError" to """{"type":"scriptError","message":"m"}""" to PageRequest.ScriptError("m"),
     )
 
@@ -64,7 +66,7 @@ class SessionPageProtocolTest {
         )
         val sent = listOf(
             pageMessage(ThreadChange.Reset(listOf(turn)), true, 14), pageMessage(ThreadChange.TurnChanged(turn), true, 14),
-            pageMessage(ThreadChange.Delta("t", "a", "x"), true, 14), themeMessage(true, 14),
+            pageMessage(ThreadChange.Delta("t", "a", "x"), true, 14), themeMessage(true, 14), closeEnlargedMessage(),
         ).associateBy { it["type"].asString }
         val expected = table("toPage")
         assertEquals(expected.keySet(), sent.keys)

@@ -8,9 +8,10 @@ in `docs/internals/session-view.md`.
 
 ## Interface
 
-- `SessionInput.kt`: `SessionInput(dir, parent)`, a panel and a `SessionHost.Listener`: `attach(host)` before the host
-  starts, `started(capabilities)` or `failed(problem)` after, `focusTarget`, `focusRequest()`. Its height follows its
+- `SessionInput.kt`: `SessionInput(dir, session, drafts, parent, escaped)`, a panel and a `SessionHost.Listener`: `attach(host, session)` before the host
+  starts, `started(capabilities)` or `failed(problem)` after, `insert(text)`, `settingFlags`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
   content, so it goes to the south of a `BorderLayout`.
+- `TrustCard.kt`: `TrustCard`, the question whether to trust a folder, and `trustQuestion(folder, dir)`.
 - `Looks.kt`: `SessionLooks` (`WIDTH_EM`, `MARGIN_EM`, `fontSize`, fonts), shared with the page; colours and small Swing helpers.
 - Pure, covered by tests:
   - `Completion.kt`: `completionToken(text, caret)`, `completed(...)`, `matchingCommands`, `matchingFiles`, `calledCommand`,
@@ -19,9 +20,10 @@ in `docs/internals/session-view.md`.
   - `PromptHistory.kt`: `earlier(text)`, `later(text)`. `RequestQueue.kt`: the open requests in order.
   - `QuestionAnswers.kt`: the answers being given. `PermissionText.kt`: `permissionText(request, current)`, `changedFile`,
     `suggestionText`, `denialText`, `PERMISSION_MODES`, `modeLabel`.
-  - `Attachments.kt`: `attachFile`, `attachPixels`, `attached`, `imageType`. `RunningSettings` in `SettingChips.kt`.
+  - `Attachments.kt`: `attachFile`, `attachPixels`, `attached`, `imageType`. `RunningSettings` and
+    `changedFlags(first, now)` in `SettingChips.kt`. `SessionDrafts.kt`: `Draft`, `DraftImage`, `SessionDrafts(dir)` (`read`, `write`), `returned(messages, draft)`.
 - Swing, internal: `SessionComposer`, `CompletionPopup`, `SettingChips`, `RequestCard` with `PermissionCard` and `QuestionCard`.
-- `SandboxSessionInput.kt`: `SandboxStartup` (in `plugin.xml`) registers Tools › Try Session Input when `myair.sandbox` is
+- `SandboxSessionInput.kt`: `SandboxStartup` (in `plugin.xml`) registers Tools › Try Session Input and Paste Stand-in Image when `myair.sandbox` is
   set, which only `runIde` does.
 
 ## Invariants
@@ -34,6 +36,7 @@ in `docs/internals/session-view.md`.
 ## Side Effects
 
 - Application property `dev.myair.sessioninput.terminalCommands`: the commands the last session called terminal-only.
+- Writes the draft to `~/.my-air/drafts/<session>`, and deletes it with the last of its text and images.
 - Reads the files of `dir` (through git) and the file an edit would change, on pool threads.
 
 ## Verification

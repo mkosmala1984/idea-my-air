@@ -162,7 +162,7 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
         }
         row("Open sessions in:") {
             comboBox(SessionLook.entries).bindItem(MyAirSettings.getInstance().state::sessionLook.toNullableProperty())
-                .comment("For new and resumed sessions; a tab already open keeps what it shows, and its header switches it. The session view draws the conversation itself and has no prompt field yet. Plan, review, canvas and bot tabs always start in the terminal.")
+                .comment("For new and resumed sessions; a tab already open keeps what it shows, and its header switches it. The session view draws the conversation itself. Plan, review, canvas and bot tabs always start in the terminal.")
         }
         row("Session tab width:") {
             spinner(0..1000).bindIntValue(MyAirSettings.getInstance().state::terminalColumns)

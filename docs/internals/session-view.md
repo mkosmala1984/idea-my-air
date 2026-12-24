@@ -89,17 +89,20 @@ A rewind followed by nothing, whose claude was then killed, leaves no trace in t
 
 `SessionInput` (`sessioninput/`) is one Swing component without knowledge of the page or the tab. Whoever holds it gives it each host (`attach`, before the start), what `start` answered (`started`), and passes the host's listener on to it. It outlives hosts, so a draft stays when the session goes to the terminal and back.
 
+- **Draft.** Text and images are kept in `~/.my-air/drafts/<session>` (`SessionDrafts`), written half a second after an edit and when the field goes, so they survive a closed tab and an IDE restart. An empty field has no directory. The draft follows the session to its new id on `/clear`, and messages claude had not read when it ended with no tab open join it.
+
 - **Sending.** Enter sends, Shift+Enter breaks the line, Escape first closes the list and otherwise interrupts a working turn. The text goes away only when the host took the message. Messages claude had not read when it ended (`SessionHost.unread`) come back in front of the draft, with their images. A message sent to an idle claude is in the queue for a moment; it is shown as queued only after 400 ms.
 - **Lists.** `/` at the start of the message lists the commands of `initialize`; those `init` calls terminal-only are gray and refused, also when typed. `init` comes with the first turn only, so the names are kept in the application property `dev.myair.sessioninput.terminalCommands`; before the first session ever they are not marked. `@` lists what `git ls-files` gives (outside a repository a walk without hidden directories, at most 20 000 files), read on a pool thread anew for each `@`. The list never has the focus.
 - **Images** are attachments, other files `@` mentions. Claude's limits are met before sending: at most 2000 pixels a side and 3.7 MB, as a JPEG when a PNG is heavier. A clipboard that also has text pastes the text (spreadsheets give a picture along).
 - **Up** in an empty field walks back through the prompts of the thread, Down forward; an edited one is a draft and stays.
 - **Chips** show a change once claude took it, and read model and effort again after every turn. The effort chip is disabled, with the reason as its tooltip, for a model without levels.
+- **Settings outlive the process.** Model, effort and mode belong to a process of claude, so what the user changed with the chips goes as flags to the next one (`SettingChips.flags`): a switch to the terminal must not turn "Ask" back into the user's default mode. Nothing keeps them over an IDE restart, as for a terminal.
 - **Requests** wait in `RequestQueue` and show one at a time. A card never takes the focus by itself; Alt+Up moves there and Alt+Down or Escape back. The number keys answer a permission and choose options; Enter sends the answers of questions, and on a permission does nothing but in the reason field, where it denies. For 500 ms after a card appears nothing in it answers, so a double click or a key meant for the card before cannot allow the next. A permission can be answered only once what it would do is shown: an edit or write is compared with the file as it is, read off the EDT. Input the card does not draw is listed, and a suggested change this build has no words for is shown as its JSON.
 - **Denying** sends claude who denied and the reason: a bare "no" was taken for a broken tool.
 - **Width:** `SessionLooks.WIDTH_EM` and `MARGIN_EM`, in font sizes, are those of `.thread` in the page's `session.css`, whose `rem` is the `fontSize` it gets: send it `SessionLooks.fontSize`.
 - Text of claude's never reaches a Swing label or tooltip as HTML (`plainText()`, `wrapped()`).
 
-To try it: `runIde`, then Tools › Try Session Input, which only the sandbox has.
+To try it: `runIde`, then Tools › Try Session Input, which only the sandbox has. So is Tools › Paste Stand-in Image: from then on Ctrl+V in a message field pastes a drawn image and leaves the clipboard of the machine alone. That holds only in an active window: in an inactive one Swing pastes by itself, so `ui.sh key` refuses Ctrl+V there; `ui.sh drop` gives an image without a clipboard.
 
 ## The tab
 
@@ -110,8 +113,17 @@ A session tab has a look, `SessionLook`: `TERMINAL` (the default) or `VIEW`. Set
 - **The view belongs to the process, not to the tab.** `SessionView` (package `sessionpage`) is the `SessionHost.Listener`; a pane borrows it. It outlives a tab's move, a restart and a spell in the terminal, where its page is given up (`rest`) and made anew.
 - **Status:** the registry's, but `working` while the host works and `needs input` while a request is open, as the registry lags.
 - **Exit code** says nothing, so any end claude was not told to make shows a bar with Start Again and Open in Terminal. So do a missing `claude`, a failed start and no answer to `initialize` within 60 s; the thread read from the transcript stays below.
-- **The trust question:** `claude -p` does not ask whether to trust a folder, as the terminal does on the first start there.
-- **Input:** `send` gives the text to the host as it is, never through a message file. Esc and Ctrl+C interrupt; other keys and text put into the prompt unsent are refused with a reason (`SessionPane.typeRefusal`).
+- **Input:** one `SessionInput` per `SessionView`, below the page. `send` gives the text to the host as it is, never through a message file; text put into the prompt unsent (`type`, a skill from Session Context) goes to the caret of the field. Escape closes an enlarged diagram, wherever the focus is, and otherwise interrupts, in the page as in the field.
+- **Figures:** the system prompt of a session started in the view ends with `session/figures-prompt.txt`. Claude takes a session's system prompt from its first request and builds it anew only after a compaction or `/clear`, so a session begun in the terminal learns of figures only then; one begun in the view and taken to the terminal shows them there as code.
+
+### The trust question
+
+`claude -p` does not ask whether to trust a folder: it runs the project's hooks and helpers and connects its MCP servers. So `SessionTerminals` asks before the first start of the view there (`TrustCard`); without a yes nothing starts, and Open in Terminal leaves the question to claude.
+
+- **Which folder** (`trustScope`, measured with claude 2.1.358): in a repository a yes for any folder from the session's up to the top of its work tree counts, and in a linked worktree also one for the main checkout, but none above the repository; elsewhere any parent's counts. A `.git` file is believed only when the repository points back at it.
+- **Whose yes** (`TrustedFolders`): claude's own (`hasTrustDialogAccepted` in `~/.claude.json`, or `.claude.json` of the profile), or one given here. That file is rewritten by every running claude, so My Air only reads it and keeps its own answers in `~/.my-air/trusted-folders.json`, per profile. The home directory is trusted for the one start only, as in claude.
+- **What follows:** the terminal still asks by itself in a folder trusted only here, and until it was answered there claude ignores the `permissions.allow` and `additionalDirectories` of the project's settings.
+- **Sessions nobody looks at** (scheduled, threads, started by an agent) wait too: they are listed as needing input ("trust in its folder"), a notification opens them, the remote control answers `needs_trust`, and a scheduled run's time to start counts from the answer.
 
 ### Never two processes of one session
 
@@ -121,7 +133,7 @@ A session tab has a look, `SessionLook`: `TERMINAL` (the default) or `VIEW`. Set
 
 ### The page
 
-`SessionPage` holds `session/index.html` in JCEF. After the page's `ready` it gets the whole thread, taken under the host's lock (`SessionHost.withTurns`), so no change is lost or doubled; later changes are gathered for 30 ms (`PageQueue`). The page reaches nothing by itself: navigation and popups are refused, links go through the plugin, `openUrl` takes http(s) only and `openFile` only an existing file of this machine. `openDiff` takes the edit back in the current file, or shows the edited parts alone when the file has changed there since.
+`SessionPage` holds `session/index.html` in JCEF. After the page's `ready` it gets the whole thread, taken under the host's lock (`SessionHost.withTurns`), so no change is lost or doubled; later changes are gathered for 30 ms (`PageQueue`). The page reaches nothing by itself: navigation and popups are refused, links go through the plugin, `openUrl` takes http(s) only and `openFile` only an existing file of this machine. A reader above the end stays there while an answer grows; a new prompt brings the end back. `openDiff` takes the edit back in the current file, or shows the edited parts alone when the file has changed there since.
 
 `ui.sh say session=<id> text='...'` sends a message to a session shown this way too.
 

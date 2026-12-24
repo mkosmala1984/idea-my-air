@@ -17,7 +17,7 @@ function check(name, ok, detail) {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail === undefined ? "" : `: ${JSON.stringify(detail)}`}`);
 }
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({ channel: "chrome", headless: true, ignoreDefaultArgs: ["--hide-scrollbars"] });
 
 async function open(hash, viewport = { width: 1200, height: 900 }) {
   const context = await browser.newContext({ viewport });
@@ -61,6 +61,9 @@ async function looks() {
     await page.waitForTimeout(100);
     await page.evaluate(() => drawn());
     await shot(page, `${theme}-${size}-top`);
+    // The message field below is centred in the tab and has no scrollbar.
+    const sides = await page.evaluate(() => { const box = document.querySelector(".prompt").getBoundingClientRect(); return [box.left, innerWidth - box.right, scroller().offsetWidth - scroller().clientWidth]; });
+    check(`${theme} ${size}: the column is centred in the page, beside a scrollbar too`, sides[2] > 0 && Math.abs(sides[0] - sides[1]) < 0.1, { sides });
     await page.setViewportSize({ width, height: 3000 });
     await page.evaluate(async () => { scroller().scrollTo(0, 1e9); await frame(); await drawn(); scroller().scrollTo(0, 1e9); await frame(); });
     await shot(page, `${theme}-${size}-end`);
@@ -239,10 +242,41 @@ async function figures() {
       return { times: Math.round((large.width / small.width) * 10) / 10, inside: large.left >= 0 && large.right <= innerWidth && large.bottom <= innerHeight, focusIn: !!document.activeElement.closest("dialog") };
     });
     await shot(page, `${theme}-${width}-enlarged`);
+    await page.evaluate(() => void (window.posted.length = 0));
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !document.querySelector("dialog"));
     const back = await page.evaluate(() => ({ focus: document.activeElement.textContent, top: scroller().scrollTop }));
     check(`${theme} ${width}: a diagram enlarges, Escape closes it, focus and place come back`, big.times > 1 && big.inside && big.focusIn && back.focus === "Enlarge" && Math.abs(back.top - before) < 1, { ...big, ...back, before });
+    await page.keyboard.press("Escape");
+    await enlarge.click();
+    await page.evaluate(() => window.mySession.apply('{"type":"closeEnlarged"}'));
+    await page.waitForFunction(() => !document.querySelector("dialog"));
+    const told = await page.evaluate(() => window.posted.map((m) => m.type + (m.open ?? "")).join(" "));
+    check(`${theme} ${width}: Escape belongs to an enlarged diagram, then interrupts; the plugin can close one`, told === "enlargedfalse interrupt enlargedtrue enlargedfalse", { told });
+
+    // At the end of the thread the enlarged diagram, opened, walked by key and closed, is no reason to stop following.
+    await inThread(page, [words, words, words, words, mermaid("flowchart LR\n  A[One] --> B[Two]")]);
+    await page.evaluate(async () => { scroller().scrollTo(0, 1e9); await frame(); await frame(); });
+    await enlarge.click();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("dialog"));
+    const after = (turn) => page.evaluate(async (turn) => { send({ type: "turn", turn }); for (let i = 0; i < 5; i++) await frame(); return left(); }, turn);
+    const time = new Date().toISOString();
+    const answer = (id, prompt) => ({ id, prompt, state: "working", started: time, ended: null, items: [{ kind: "text", id: "a", streaming: true, markdown: words + "\n\n" + words }] });
+    const followed = await after(answer("next", null));
+    // The message field below gets lower while the answer grows: the browser moves the text down by itself, not the reader.
+    const resized = await page.evaluate(async (turn) => {
+      scroller().style.height = "60%"; for (let i = 0; i < 5; i++) await frame();
+      scroller().style.height = ""; void scroller().scrollTop; send({ type: "turn", turn });
+      for (let i = 0; i < 5; i++) await frame();
+      return left();
+    }, answer("grown", null));
+    await page.evaluate(async () => { scroller().scrollTo(0, 0); await frame(); await frame(); });
+    const stayed = await after(answer("other", null));
+    const sent = await after(answer("sent", { text: "Go on", images: 0, time }));
+    check(`${theme} ${width}: the end is followed after an enlarged diagram, and a lower field, left by a scroll and found again by a new prompt`, followed <= 2 && resized <= 2 && stayed > 2 && sent <= 2, { followed, resized, stayed, sent });
 
     // Tooltip by pointer and by keyboard, and the table.
     await inThread(page, ['```chart\n{"type":"line","title":"Two","unit":"ms","series":["Before","After"],"data":[["Mon",1200,3],["Tue",800,4],["Wed",950,2]]}\n```\n\n```chart\n{"type":"bar","title":"One","data":[["First",12.5],["Second",7]]}\n```']);

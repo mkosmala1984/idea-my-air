@@ -54,7 +54,8 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
     override val pane = SessionPane(
         project,
         file,
-        checkFirst = file.restored,
+        // A tab closed and opened again finds its own process running, which is no reason to ask.
+        checkFirst = file.restored && !SessionTerminals.getInstance().runs(file),
         onCwdChanged = { FileEditorManagerEx.getInstanceEx(project).updateFilePresentation(file) },
     ).also { Disposer.register(this, it) }
     private val header = SessionHeader(
@@ -109,7 +110,7 @@ private fun updateSwitch(presentation: Presentation, file: ClaudeSessionVirtualF
     presentation.description = if (toTerminal) "Go on with this conversation in claude's terminal" else "Go on with this conversation as a rendered thread"
     presentation.icon = if (toTerminal) AllIcons.Debugger.Console else AllIcons.Actions.Preview
     val terminals = SessionTerminals.getInstance()
-    presentation.isEnabled = terminals.runs(file) && !terminals.starting(file)
+    presentation.isEnabled = terminals.runs(file) && (!terminals.starting(file) || terminals.waitsForTrust(file))
 }
 
 /** In a session tab's header: goes on with the session in the terminal or in the session view, whichever does not show it now. */

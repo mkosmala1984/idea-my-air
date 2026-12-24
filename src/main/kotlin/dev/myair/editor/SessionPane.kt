@@ -85,6 +85,9 @@ class SessionPane(
     private var thread: SessionView? = null
     private var disposed = false
 
+    /** What this pane showed last had the focus. */
+    private var focused = false
+
     /** Whether the side panel listing this session's replies is shown beside the terminal. */
     var repliesVisible: Boolean = false
         set(value) {
@@ -196,6 +199,7 @@ class SessionPane(
         this.view = view
         thread = null
         replace(CenteredTerminal(view.component, { EditorGrid(view) }) { MyAirSettings.getInstance().terminalColumns })
+        refocus()
     }
 
     /** Called by [SessionTerminals] with the session's thread, which one pane at a time holds. */
@@ -205,6 +209,7 @@ class SessionPane(
         this.thread = thread
         replace(thread)
         thread.open()
+        refocus()
     }
 
     /** Called by [SessionTerminals] while the session's process gives way to another one. A thread stays: it says so itself. */
@@ -230,6 +235,12 @@ class SessionPane(
         showNotice(notice(message, listOfNotNull("Try Again" to ::attach, terminal)))
     }
 
+    /** Gives the focus back that what stood here before had. */
+    private fun refocus() {
+        if (focused) IdeFocusManager.getInstance(project).requestFocus(preferredFocusedComponent, true)
+        focused = false
+    }
+
     private fun showNotice(notice: JComponent) {
         view = null
         thread = null
@@ -237,6 +248,8 @@ class SessionPane(
     }
 
     private fun replace(component: JComponent) {
+        // Kept over a notice that has nothing to focus, such as that claude starts.
+        focused = focused || UIUtil.isFocusAncestor(content)
         content.removeAll()
         content.add(component)
         content.revalidate()
@@ -249,11 +262,12 @@ class SessionPane(
     /** Whether the pane shows the session's thread instead of a terminal. */
     val showsThread: Boolean get() = thread != null
 
-    /** Why [type] cannot put text into the prompt, for the user. */
-    val typeRefusal: String get() = thread?.noPrompt ?: "The session's tab does not run claude."
+    /** Whether the session waits for the user to trust its folder before it starts. */
+    val waitsForTrust: Boolean get() = SessionTerminals.getInstance().waitsForTrust(file)
 
-    /** Types [text] into `claude`'s prompt; false while the pane shows no terminal ([typeRefusal]). */
+    /** Types [text] into `claude`'s prompt or the thread's message field, unsent; false while the pane shows neither. */
     fun type(text: String): Boolean {
+        thread?.let { it.insert(text); return true }
         val view = view ?: return false
         view.sendText(text)
         return true

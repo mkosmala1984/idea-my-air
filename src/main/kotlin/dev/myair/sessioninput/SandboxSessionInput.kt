@@ -25,9 +25,14 @@ import dev.myair.sessionview.ToolItem
 import dev.myair.sessionview.streamArgs
 import dev.myair.sessionview.streamEnv
 import dev.myair.store.DEFAULT_PROFILE
+import dev.myair.store.Homes
 import dev.myair.store.Profile
 import java.awt.BorderLayout
+import java.awt.Color
 import java.awt.FlowLayout
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
+import java.awt.image.BufferedImage
 import java.nio.file.Path
 import java.util.UUID
 import kotlin.io.path.exists
@@ -35,8 +40,9 @@ import kotlin.io.path.listDirectoryEntries
 import javax.swing.JPanel
 
 private const val ACTION = "dev.myair.TrySessionInput"
+private const val STAND_IN = "dev.myair.PasteStandInImage"
 
-/** Adds Tools › Try Session Input, and only in the sandbox `runIde` starts, whose task sets `myair.sandbox`. */
+/** Adds Tools › Try Session Input and Paste Stand-in Image, and only in the sandbox `runIde` starts, whose task sets `myair.sandbox`. */
 internal class SandboxStartup : ProjectActivity {
     override suspend fun execute(project: Project) {
         if (!System.getProperty("myair.sandbox").toBoolean()) return
@@ -45,7 +51,25 @@ internal class SandboxStartup : ProjectActivity {
             if (actions.getAction(ACTION) != null) return
             val action = TrySessionInputAction()
             actions.registerAction(ACTION, action)
-            (actions.getAction("ToolsMenu") as DefaultActionGroup).add(action)
+            val paste = StandInImageAction()
+            actions.registerAction(STAND_IN, paste)
+            (actions.getAction("ToolsMenu") as DefaultActionGroup).apply { add(action); add(paste) }
+        }
+    }
+}
+
+/** From now on Ctrl+V in a message field pastes a drawn image, as a screenshot tool would leave one in the clipboard. */
+private class StandInImageAction : DumbAwareAction("Paste Stand-in Image") {
+    override fun actionPerformed(e: AnActionEvent) {
+        val image = BufferedImage(320, 160, BufferedImage.TYPE_INT_RGB).apply {
+            createGraphics().apply { color = Color.RED; fillRect(0, 0, 160, 160); color = Color.BLUE; fillRect(160, 0, 160, 160); dispose() }
+        }
+        clipboard = {
+            object : Transferable {
+                override fun getTransferDataFlavors() = arrayOf(DataFlavor.imageFlavor)
+                override fun isDataFlavorSupported(flavor: DataFlavor) = flavor == DataFlavor.imageFlavor
+                override fun getTransferData(flavor: DataFlavor) = image
+            }
         }
     }
 }
@@ -66,7 +90,7 @@ private class TrySessionInputAction : DumbAwareAction("Try Session Input") {
 private class Trial(private val dir: Path, parent: Disposable) {
     private val session = UUID.randomUUID().toString()
     private val thread = JBTextArea().apply { isEditable = false; lineWrap = true; border = JBUI.Borders.empty(12) }
-    val input = SessionInput(dir, parent)
+    val input = SessionInput(dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), parent)
     private var host: SessionHost? = null
     val panel = JPanel(BorderLayout()).apply {
         preferredSize = JBUI.size(1000, 760)
@@ -106,7 +130,7 @@ private class Trial(private val dir: Path, parent: Disposable) {
         }
         started = SessionHost(listener) { problem, cause -> logger<SessionInput>().warn(problem, cause) }
         host = started
-        ApplicationManager.getApplication().invokeAndWait({ input.attach(started) }, ModalityState.any())
+        ApplicationManager.getApplication().invokeAndWait({ input.attach(started, session) }, ModalityState.any())
         // The sandbox may have a home of its own, claude has the user's.
         if (resume) Path.of(System.getenv("USERPROFILE"), ".claude", "projects").listDirectoryEntries().map { it.resolve("$session.jsonl") }.single { it.exists() }.let(started::load)
         val start = if (resume) SessionStart.Resume(session) else SessionStart.New(session)

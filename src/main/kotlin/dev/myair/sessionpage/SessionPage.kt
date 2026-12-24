@@ -11,8 +11,8 @@ import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.ui.jcef.JBCefBrowserBase
 import com.intellij.ui.jcef.JBCefJSQuery
 import com.intellij.util.concurrency.AppExecutorUtil
-import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.UIUtil
+import dev.myair.sessioninput.SessionLooks
 import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.Turn
 import dev.myair.sessionview.pageMessage
@@ -111,6 +111,9 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
     /** The page's `--bg`, there before the page is; the browser puts it over the page's own, so it follows the theme too. */
     private fun background() = browser.setPageBackgroundColor(if (dark()) "#1e1f22" else "#ffffff")
 
+    /** Closes the diagram that covers the page. */
+    fun closeEnlarged() = send(listOf(closeEnlargedMessage()))
+
     private fun restyle() {
         background()
         if (synchronized(queue) { begun } && !writer.isShutdown) writer.execute { send(listOf(themeMessage(dark(), fontSize()))) }
@@ -134,6 +137,6 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
         fun dark() = !JBColor.isBright()
 
         /** The size of the thread's text in CSS pixels; everything on the page is sized by it. */
-        fun fontSize(): Int = JBFont.label().size + 1
+        fun fontSize(): Int = SessionLooks.fontSize
     }
 }

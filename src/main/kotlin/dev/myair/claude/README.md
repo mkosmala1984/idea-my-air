@@ -40,6 +40,7 @@ This package reads the files that `claude` and Claude Desktop write. It covers s
 - `ClaudeHomeWatcher(dirs, projectsDirs, quiet = 500 ms, maxWait = 700 ms, onError, onChange)` (`ClaudeHomeWatcher.kt`), `Closeable`: calls `onChange` once a burst of file events settles, in a `WatchedDir(dir, names)` only of the entries named (all when null; a change in a subdirectory is one of its entry); reports handler/watch errors to `onError` without terminating the watcher thread and re-registers subdirectories after `OVERFLOW`.
 - `skillFiles(name, home, cwd, agents): SkillFiles?` and `SkillFiles` (`SkillFiles.kt`): find the definition of a skill or command, plain or `plugin:skill`. The result holds its frontmatter `description` (as a `Result`), the files of the skill folder and its `SkillOrigin` (a linked skill's lock read from `agents`, `~/.agents` of the user whatever the profile). The function returns `null` for a skill built into `claude`.
 - `SkillOrigin` (`SkillOrigin.kt`): where a skill came from, with the installed and latest versions as read from local files. `installs(home)`, `Install` and `skillOrigin(...)` are internal. `USER_AGENTS`: `~/.agents`, whatever the profile.
+- `FolderTrust.kt`: `trustScope(dir)`, the folders whose trust counts for a session there (`TrustScope`), and `trustedByClaude(claudeJson, scope)`. Both read files.
 
 ## Invariants
 

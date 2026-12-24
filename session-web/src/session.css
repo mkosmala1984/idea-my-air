@@ -30,7 +30,11 @@ button:hover { border-color: var(--acc); }
 /* Positioned, or the hidden texts for screen readers scroll the document as well. */
 .scroller { position: relative; height: 100%; overflow: auto; }
 .scroller:focus-visible { outline-offset: -2px; }
-.thread { max-width: 58rem; margin: 0 auto; padding: 1.4rem 1.5rem 0.6rem; }
+/* Centred in the page, not in what the scrollbar leaves of it: the message field below has no scrollbar and stands on the same lines. */
+.thread {
+  --col: min(58rem, 100vw); --left: calc((100vw - var(--col)) / 2);
+  max-width: 58rem; margin-left: var(--left); padding: 1.4rem calc(1.5rem - max(0px, var(--left) + var(--col) - 100%)) 0.6rem 1.5rem;
+}
 .turn { overflow-wrap: anywhere; }
 /* The room after a turn: inside it, so its measured height is all it takes, and an element, not padding. With only the
    padding of a turn in sight the browser holds on to that turn's top, and a diagram drawn in it above the reader moves the page. */

@@ -42,6 +42,14 @@ export function ThreadView({ thread }: { thread: Thread }) {
     return el.scrollHeight - el.scrollTop - el.clientHeight;
   };
 
+  // Who sends a prompt wants to see its answer, wherever they were reading.
+  const last = turns.at(-1);
+  const lastPrompt = useRef(last?.id);
+  if (last?.prompt && last.id !== lastPrompt.current) {
+    lastPrompt.current = last.id;
+    atEnd.current = true;
+  }
+
   /** Takes the drawn turns' heights, follows the end and draws the turns the viewport came to. */
   const settle = useCallback(() => {
     const el = scroller.current!;
@@ -84,6 +92,8 @@ export function ThreadView({ thread }: { thread: Thread }) {
       if (!getSelection()!.isCollapsed && distance() > 2) atEnd.current = false;
       settle();
     };
+    // The button may be let go where the page does not hear of it.
+    const onMove = (event: PointerEvent) => { if (event.buttons === 0) release(); };
     const onSelection = () => {
       const selection = getSelection()!;
       const ends = selection.isCollapsed ? [] : [selection.anchorNode, selection.focusNode].map(turnAt).filter((id) => id !== null);
@@ -92,10 +102,12 @@ export function ThreadView({ thread }: { thread: Thread }) {
     };
     addEventListener("pointerup", release);
     addEventListener("pointercancel", release);
+    addEventListener("pointermove", onMove);
     document.addEventListener("selectionchange", onSelection);
     return () => {
       removeEventListener("pointerup", release);
       removeEventListener("pointercancel", release);
+      removeEventListener("pointermove", onMove);
       document.removeEventListener("selectionchange", onSelection);
     };
   }, [settle]);
