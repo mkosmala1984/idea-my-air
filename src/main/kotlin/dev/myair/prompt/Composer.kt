@@ -59,8 +59,8 @@ internal class Chip(icon: Icon?, private val click: (Chip) -> Unit) : JPanel(Flo
         addMouseListener(object : MouseAdapter() {
             override fun mouseEntered(e: MouseEvent) { hover = true; repaint() }
             override fun mouseExited(e: MouseEvent) { hover = false; repaint() }
-            override fun mouseClicked(e: MouseEvent) { if (isEnabled) click(this@Chip) }
         })
+        onButtonClick { if (isEnabled) click(this) }
     }
 
     override fun setEnabled(enabled: Boolean) {
