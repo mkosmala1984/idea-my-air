@@ -10,7 +10,7 @@ import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.editor.CLAUDE_ORANGE
 import dev.myair.editor.projectColor
-import dev.myair.editor.sessionIcon
+import dev.myair.planview.sessionIcon
 import java.awt.Color
 import java.awt.Component
 import java.awt.Dimension
@@ -88,7 +88,7 @@ class PinnedRenderer(
         fill = background(index)
         val live = liveOf(value)
         val unread = unread(value)
-        icon = l.density.grow(sessionIcon(live?.status, unread))
+        icon = l.density.grow(sessionIcon(value.id, live?.status, unread))
         title.clear()
         title.font = list.font
         title.append(value.title, titleAttributes(live, settled(value), unread))

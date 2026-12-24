@@ -24,6 +24,13 @@ class SessionIconsTest {
         assertEquals(icons.size, pixels.distinct().size)
     }
 
+    @Test
+    fun `every kind of folder is told apart in every state, and its working icon moves`() {
+        val still = FolderKind.entries.flatMap { kind -> (SessionState.entries - SessionState.WORKING).map { folderIcon(kind, it) } }
+        val pixels = (still + FolderKind.entries.flatMap(::workingFrames)).map { it.pixels() }
+        assertEquals(pixels.size, pixels.distinct().size)
+    }
+
     private fun Icon.pixels(): List<Int> {
         val image = BufferedImage(iconWidth, iconHeight, BufferedImage.TYPE_INT_ARGB)
         image.createGraphics().also { paintIcon(null, it, 0, 0) }.dispose()

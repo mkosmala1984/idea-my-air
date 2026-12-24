@@ -1,11 +1,11 @@
 package dev.myair.botview
 
+import dev.myair.planview.folderTabIcon
 import com.intellij.ide.FileIconProvider
 import com.intellij.openapi.fileEditor.impl.EditorTabTitleProvider
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
-import dev.myair.editor.BOT_ICON
 import dev.myair.service.ClaudeSessionsService
 import javax.swing.Icon
 
@@ -15,7 +15,7 @@ class BotTabTitleProvider : EditorTabTitleProvider, DumbAware {
         (file as? BotVirtualFile)?.let { ClaudeSessionsService.getInstance().folders.find(it.folderId)?.name ?: "Bot" }
 }
 
-/** A bot tab uses the bot folder's icon ([BOT_ICON]). */
+/** A bot tab has its folder's icon in the tree. */
 class BotFileIconProvider : FileIconProvider, DumbAware {
-    override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? = if (file is BotVirtualFile) BOT_ICON else null
+    override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? = (file as? BotVirtualFile)?.let(::folderTabIcon)
 }

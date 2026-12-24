@@ -1,5 +1,12 @@
 package dev.myair.planview
 
+import java.awt.Rectangle
+import dev.myair.editor.sessionState
+import dev.myair.editor.folderIcon
+import dev.myair.editor.SessionState
+import dev.myair.editor.PROJECT_ICON
+import com.intellij.ui.components.ActionLink
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
@@ -46,6 +53,7 @@ import dev.myair.prompt.Rounded
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.service.LatestRead
 import dev.myair.toolwindow.Chip
+import dev.myair.toolwindow.NEEDS_INPUT_TINT
 import dev.myair.toolwindow.PaneFont
 import dev.myair.toolwindow.Urgency
 import dev.myair.toolwindow.commentLabel
@@ -71,8 +79,9 @@ import javax.swing.JPanel
 import javax.swing.event.DocumentEvent
 
 /**
- * The plan side of a plan tab, in the composer's look: the plan's name and progress, the grey cards of its sections
- * ([sectionCard]), then a grey card per milestone listing its tasks one line each; an open task is a white card with its
+ * The plan side of a plan tab, in the composer's look: the plan's name and progress, what waits for the user ([attentionOf]),
+ * the grey cards of the sections of now ([PlanView.sectionsAbove], [sectionCard]), the tasks' filter, a grey card per
+ * milestone listing its tasks one line each, then the cards of the other sections; an open task is a white card with its
  * next step, description and sessions. Each task's actions, status included, are one menu beside its title. Sections,
  * milestones and tasks fold by [Folding]; every text is edited in place ([PlanEdit]).
  * [PlanEditor] hands it each new [PlanView]; it rebuilds only when what it shows changed, keeping an open edit's text component.
@@ -142,6 +151,8 @@ class PlanPanel(
      * A holder stays put: [VerticalLayout] keeps its own order and puts a component added again last, whatever its index.
      */
     private val cards = mutableMapOf<String, JPanel>()
+    /** The row or card of each task shown, by its id. */
+    private val taskRows = mutableMapOf<String, JComponent>()
 
     fun show(view: PlanView) {
         this.view = view
@@ -161,12 +172,12 @@ class PlanPanel(
         open = open?.takeIf { it.edit.current(view.plan) != null }
         val openQuestionIds = view.plan.questions.filter { !it.resolved }.map { it.id }.toSet()
         questionDrafts.keys.retainAll(openQuestionIds)
-        val sessions = view.milestones.flatMap { m -> m.tasks.flatMap { it.sessions } }
+        val sessions = taskSessions(view)
         val now = Instant.now()
         val filter = currentFilter
         val manager = managerId()
         // What the panel shows, not whole sessions: a working session's transcript changes them on every refresh.
-        val shown = listOf(view.plan, view.project?.fold({ threadsShown(it, now) }, { it.toString() }), view.folder.name, open?.edit, filter, codeshape, codeshapeContext.branches, managerRuns(), ProjectsService.getInstance().deaf(folderId), manager, manager?.let { it in service.pins.sessions }, view.milestones.map { m -> m.tasks.map { t -> t.sessions.map { it.id } } },
+        val shown = listOf(view.plan, view.project?.fold({ threadsShown(it, now) }, { it.toString() }), view.folder.name, open?.edit, filter, codeshape, codeshapeContext.branches, managerRuns(), managerState(), FolderMarks.state(folderId), planKind(folderId), ProjectsService.getInstance().deaf(folderId), manager, manager?.let { it in service.pins.sessions }, view.milestones.map { m -> m.tasks.map { t -> t.sessions.map { it.id } } },
             sessions.map { listOf(it.title, service.live[it.id]?.status, it.id in service.unread, shortAge(it.lastMessage, now)) })
         if (!force && shown == rendered && !focusOpen) return
         rendered = shown
@@ -179,11 +190,17 @@ class PlanPanel(
         val filteredMilestones = filterMilestones(view.milestones, view.plan, filter, open?.edit?.itemId)
         val content = JPanel(VerticalLayout(JBUI.scale(GAP))).apply {
             isOpaque = false
-            add(card { header(view) })
+            // Apart, so a wide line of the progress does not push the title's buttons out of a narrow tab.
+            add(JPanel(VerticalLayout(0)).apply { isOpaque = false; add(card { title(view) }); add(card { progress(view) }) })
+            attentionOf(view.plan).takeIf { it.isNotEmpty() }?.let { add(attentionCard(it)) }
             cards.clear()
-            view.sections.forEach { s -> add(holder(sectionCard(s, view.plan)).also { cards[s.id] = it }) }
+            taskRows.clear()
+            fun sections(of: List<Section>) = of.forEach { s -> add(holder(sectionCard(s, view.plan)).also { cards[s.id] = it }) }
+            sections(view.sectionsAbove)
+            add(card { taskFilter(view) })
             filteredMilestones.forEach { m -> add(holder(milestoneCard(m)).also { cards[m.milestone.id] = it }) }
             add(card { addRow(PlanEdit.NewMilestone, "+ Add milestone") })
+            sections(view.sectionsBelow)
         }
         PaneFont.growAll(content)
         removeAll()
@@ -200,29 +217,63 @@ class PlanPanel(
 
     private fun milestones() = checkNotNull(view).plan.milestones
 
-    private fun Panel.header(view: PlanView) {
+    private fun managerState() = managerId()?.let { sessionState(service.live[it]?.status, it in service.unread) } ?: SessionState.OFFLINE
+
+    private fun Panel.title(view: PlanView) {
         row {
-            label(view.folder.name).applyToComponent { font = JBFont.h3().asBold() }.shrinkable()
+            icon(folderIcon(planKind(folderId), FolderMarks.state(folderId)))
+            label(view.folder.name).applyToComponent { font = JBFont.h3().asBold() }.shrinkable().resizableColumn()
             if (view.plan.settled) cell(Chip("Settled"))
-            if (view.project == null) actions(action("Coordinate Threads...", AllIcons.Nodes.Related) { coordinateThreads(project, folderId) })
-            actions(
-                pinToggleAction(),
-                settleToggleAction(),
-                codeshapeToggleAction(),
+            actions(pinToggleAction(), more(*listOfNotNull(
                 action("Expand All", AllIcons.Actions.Expandall) { foldAll(true) },
                 action("Collapse All", AllIcons.Actions.Collapseall) { foldAll(false) },
-            )
+                Separator.getInstance(),
+                codeshapeToggleAction(),
+                settleToggleAction(),
+                action("Coordinate Threads...", PROJECT_ICON) { coordinateThreads(project, folderId) }.takeIf { view.project == null },
+            ).toTypedArray()))
         }
+    }
+
+    /** How far the plan's tasks and requirements are, and what its sessions do now. */
+    private fun Panel.progress(view: PlanView) {
         val tasks = milestones().flatMap { it.tasks }
         val counts = statusCounts(tasks)
         row {
             cell(commentLabel(progress(tasks)))
             cell(ProgressLine(counts, PLAN_BAR))
-            cell(commentLabel(openWork(counts)))
-            questionsSummary(view.plan.questions)?.let { cell(commentLabel(it)) }
+            openWork(counts).takeIf { it.isNotEmpty() }?.let { cell(commentLabel(it)) }
             requirementsSummary(view.plan.requirements)?.let { cell(commentLabel(it)) }
-            cell(commentLabel(reviewSummary(view.plan.review)))
         }
+        activityLine(managerState(), taskSessions(view).map { sessionState(service.live[it.id]?.status, it.id in service.unread) })
+            ?.let { row { cell(commentLabel(it)) } }
+    }
+
+    private fun taskSessions(view: PlanView) = view.milestones.flatMap { m -> m.tasks.flatMap { it.sessions } }
+
+    /** What waits for the user, each line leading to the card that shows it. */
+    private fun attentionCard(items: List<Attention>): JComponent = Rounded(NEEDS_INPUT_TINT, JBUI.scale(TASK_ARC), squareTop = false).apply {
+        layout = BorderLayout()
+        border = JBUI.Borders.empty(6, 12)
+        add(JPanel(VerticalLayout(JBUI.scale(2))).apply {
+            isOpaque = false
+            add(JBLabel("Needs you").apply { font = JBFont.label().asBold() })
+            items.forEach { item ->
+                // One line: a wide text is cut and whole in the tooltip.
+                val text = JBLabel(StringUtil.shortenTextWithEllipsis(item.text, NEXT_CHARS, 0)).apply { toolTipText = item.text; minimumSize = Dimension(0, minimumSize.height) }
+                add(Hover { reveal(item.target) }.apply {
+                    border = JBUI.Borders.empty(2, 0)
+                    add(text)
+                    add(ActionLink("Show") { reveal(item.target) }, BorderLayout.EAST)
+                })
+            }
+        })
+    }
+
+    /** Which tasks the milestones below show. */
+    private fun Panel.taskFilter(view: PlanView) {
+        val tasks = milestones().flatMap { it.tasks }
+        val counts = statusCounts(tasks)
         val waiting = counts[PlanStatus.WAITING] ?: 0
         val working = counts[PlanStatus.IN_PROGRESS] ?: 0
         val ready = tasks.count { !it.status.closed && view.plan.openDependenciesOf(it.id).isEmpty() }
@@ -244,6 +295,33 @@ class PlanPanel(
         }
     }
 
+    /** Unfolds the section or task [id], the tasks' filter lifted when it hides that one, and scrolls to it. */
+    internal fun reveal(id: String) {
+        val plan = checkNotNull(view).plan
+        val section = Section.entries.firstOrNull { it.id == id }
+        val task = plan.tasks().firstOrNull { it.id == id }
+        // A requirement may name a task deleted since.
+        if (section == null && task == null) return
+        if (section != null) {
+            if (!folding.open(section, plan)) folding = folding.toggle(id)
+        } else {
+            val milestone = plan.milestones.first { m -> m.tasks.any { it.id == id } }
+            if (!folding.open(milestone)) folding = folding.toggle(milestone.id)
+            if (!folding.open(checkNotNull(task))) folding = folding.toggle(id)
+            if (filterMilestones(checkNotNull(view).milestones, plan, currentFilter).none { m -> m.tasks.any { it.task.id == id } }) {
+                filterMode = FilterMode.ALL
+                filterField.text = ""
+            }
+        }
+        render(force = true)
+        // Once laid out: the unfolded card has no height before.
+        ApplicationManager.getApplication().invokeLater({
+            val shown = (if (section != null) cards[id] else taskRows[id])?.takeIf { it.isShowing } ?: return@invokeLater
+            // As far up as it goes, so what follows a head shows too.
+            shown.scrollRectToVisible(Rectangle(0, 0, 1, visibleRect.height))
+        }, ModalityState.stateForComponent(this))
+    }
+
     private fun milestoneCard(m: MilestoneView): JComponent {
         val milestone = m.milestone
         val unfolded = currentFilter.narrowing || folding.open(milestone) || open?.edit?.let { it.itemId == milestone.id || it.itemId in m.tasks.map { t -> t.task.id } } == true
@@ -259,7 +337,9 @@ class PlanPanel(
             if (unfolded) {
                 add(card { markdown(PlanEdit.Description(milestone.id), milestone.description, null) }.apply { border = JBUI.Borders.emptyLeft(ID_COLUMN) })
                 m.tasks.forEach {
-                    add(if (folding.open(it.task) || open?.edit?.itemId == it.task.id) taskCard(it) else taskHead(it, unfolded = false))
+                    val row = if (folding.open(it.task) || open?.edit?.itemId == it.task.id) taskCard(it) else taskHead(it, unfolded = false)
+                    taskRows[it.task.id] = row
+                    add(row)
                 }
                 add(card { indent { addRow(PlanEdit.NewTask(milestone.id), "+ Add task") } })
             }
@@ -436,10 +516,16 @@ class PlanPanel(
 
     private fun Row.actions(vararg actions: AnAction) = cell(buttons(*actions))
 
-    /** Flips section, part of the Threads card, milestone or task [id], rebuilding the card holding it. */
-    private fun fold(id: String) {
+    /** Flips section, part of the Threads card, milestone, task or requirement [id], rebuilding the card holding it. */
+    internal fun fold(id: String) {
         folding = folding.toggle(id)
-        rebuild(listOf(if (id in cards) id else if (ThreadsPart.entries.any { it.id == id }) Section.THREADS.id else checkNotNull(view).milestones.first { m -> m.tasks.any { it.task.id == id } }.milestone.id))
+        val view = checkNotNull(view)
+        rebuild(listOf(when {
+            id in cards -> id
+            ThreadsPart.entries.any { it.id == id } -> Section.THREADS.id
+            view.plan.requirements.any { it.id == id } -> Section.REQUIREMENTS.id
+            else -> view.milestones.first { m -> m.tasks.any { it.task.id == id } }.milestone.id
+        }))
     }
 
     private fun foldAll(open: Boolean) {

@@ -23,7 +23,7 @@ import java.awt.datatransfer.StringSelection
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import javax.swing.Timer
-import dev.myair.editor.sessionIcon
+import dev.myair.planview.sessionIcon
 import dev.myair.editor.CONTINUE_SESSION_ICON
 import dev.myair.editor.COPY_SESSION_REF_TOOLTIP
 import dev.myair.editor.NEW_SESSION_HERE_ICON
@@ -479,7 +479,7 @@ class SessionContextPanel(private val project: Project, parent: Disposable) : JP
                 it.task.next?.let { next -> row { comment("Next: $next", MAX_LINE_LENGTH_WORD_WRAP) } }
                 it.task.description?.let { description -> row { text(convertMarkdownToHtml(description), MAX_LINE_LENGTH_WORD_WRAP) } }
                 for (other in it.others) row {
-                    icon(sessionIcon(service.live[other.id]?.status, other.id in service.unread))
+                    icon(sessionIcon(other.id, service.live[other.id]?.status, other.id in service.unread))
                     link(other.title) { ClaudeSessionOpener.open(project, other) }.shrinkable()
                 }
             }

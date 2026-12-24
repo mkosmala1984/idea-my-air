@@ -1,5 +1,6 @@
 package dev.myair.prompt
 
+import dev.myair.editor.PLAN_ICON
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.actionSystem.ActionManager
@@ -204,7 +205,7 @@ class PromptPanel(
     private val projectChip = Chip(null) { chip -> chooseProject(chip) }
     private val branchChip = Chip(AllIcons.Vcs.Branch) { chip -> chooseBase(chip) }
     private val worktreeChip = Chip(AllIcons.Nodes.Folder) { chip -> chooseWorktree(chip) }
-    private val planChip = Chip(AllIcons.Nodes.Target) { update(choice.copy(plan = !choice.plan)) }.apply {
+    private val planChip = Chip(PLAN_ICON) { update(choice.copy(plan = !choice.plan)) }.apply {
         text = "Plan"
         chevron = false
         toolTipText = "Start the session as the manager of a new plan, opened in a plan tab"

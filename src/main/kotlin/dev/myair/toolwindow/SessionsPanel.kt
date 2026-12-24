@@ -1,5 +1,8 @@
 package dev.myair.toolwindow
 
+import dev.myair.editor.REVIEW_ICON
+import dev.myair.editor.PROJECT_ICON
+import dev.myair.editor.PLAN_ICON
 import com.intellij.icons.AllIcons
 import com.intellij.ide.RecentProjectsManagerBase
 import com.intellij.ide.util.PropertiesComponent
@@ -434,14 +437,14 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
                 }
             }
             val plans = listOf(
-                FolderAction("Open Plan", AllIcons.Nodes.Target, on { ed.selectedPlanFolder() != null }, { true }) { PlanOpener.open(project, ed.selectedPlanFolder()!!.id) },
+                FolderAction("Open Plan", PLAN_ICON, on { ed.selectedPlanFolder() != null }, { true }) { PlanOpener.open(project, ed.selectedPlanFolder()!!.id) },
                 settlePlan,
-                FolderAction("Open Review", AllIcons.Actions.Preview, on { it is Folder && it.id in ReviewService.getInstance().reviews }, { true }) { ReviewOpener.open(project, ed.selectedFolder()!!.id) },
+                FolderAction("Open Review", REVIEW_ICON, on { it is Folder && it.id in ReviewService.getInstance().reviews }, { true }) { ReviewOpener.open(project, ed.selectedFolder()!!.id) },
                 FolderAction("Open Canvas", CANVAS_ICON, on { it is Folder && it.id in CanvasService.getInstance().canvases }, { true }) { CanvasOpener.open(project, ed.selectedFolder()!!.id) },
                 FolderAction("Open Bot", BOT_ICON, on { it is Folder && it.id in BotService.getInstance().bots }, { true }) { BotOpener.open(project, ed.selectedFolder()!!.id) },
-                FolderAction("New Plan...", AllIcons.Nodes.Target, showFolderActions, { editable() && ed.canNewPlan() }, ed::newPlan),
-                FolderAction("New Claude Project...", AllIcons.Nodes.Target, showFolderActions, { editable() && ed.canNewPlan() }, ed::newClaudeProject),
-                FolderAction("Coordinate Threads...", null, on { it is Folder && canCoordinate(it.id) }, editable) { coordinateThreads(project, ed.selectedFolder()!!.id) },
+                FolderAction("New Plan...", PLAN_ICON, showFolderActions, { editable() && ed.canNewPlan() }, ed::newPlan),
+                FolderAction("New Claude Project...", PROJECT_ICON, showFolderActions, { editable() && ed.canNewPlan() }, ed::newClaudeProject),
+                FolderAction("Coordinate Threads...", PROJECT_ICON, on { it is Folder && canCoordinate(it.id) }, editable) { coordinateThreads(project, ed.selectedFolder()!!.id) },
                 FolderAction("Make Folder a Plan", null, on { it is Folder && ed.canAddPlan() }, editable, ed::addPlan),
                 FolderAction("Remove Plan", null, on { it is Folder && it.plan != null }, { editable() && ed.canRemovePlan() }, ed::removePlan),
                 FolderAction("Bind Directory...", null, on { it is Folder }, editable, ed::bindDirectory),

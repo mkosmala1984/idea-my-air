@@ -20,7 +20,7 @@ import dev.myair.claude.SessionStatus
 import dev.myair.editor.CLAUDE_ORANGE
 import dev.myair.editor.UNREAD_BLUE
 import dev.myair.editor.projectColor
-import dev.myair.editor.sessionIcon
+import dev.myair.planview.sessionIcon
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -664,7 +664,7 @@ class InboxPanel(
         val topRow = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             isOpaque = false
             alignmentX = Component.LEFT_ALIGNMENT
-            add(JBLabel(density().grow(sessionIcon(live?.status, isUnread(session)))).apply {
+            add(JBLabel(density().grow(sessionIcon(session.id, live?.status, isUnread(session)))).apply {
                 verticalAlignment = SwingConstants.TOP
             }, BorderLayout.WEST)
             add(JBLabel(session.title).apply {

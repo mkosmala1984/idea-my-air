@@ -1,5 +1,7 @@
 package dev.myair.service
 
+import dev.myair.store.PlanManagers
+import dev.myair.planview.FolderMarks
 import dev.myair.schedule.ScheduledRuns
 import dev.myair.store.Homes
 import com.intellij.openapi.Disposable
@@ -91,7 +93,7 @@ class ClaudeSessionsService : Disposable {
         val sessions: List<ClaudeSession> = emptyList(), val live: Map<String, LiveSession> = emptyMap(), val pins: Pins = Pins(),
         val folders: SessionFolders = SessionFolders(), val foldersError: String? = null,
         val heads: Map<Path, Git.Head?> = emptyMap(), val unscanned: List<ClaudeSession> = emptyList(),
-        val broken: Map<Path, String> = emptyMap(),
+        val broken: Map<Path, String> = emptyMap(), val planManagers: PlanManagers = PlanManagers(),
     )
 
     private var state = State()
@@ -225,12 +227,15 @@ class ClaudeSessionsService : Disposable {
         // Together, so a new session in a worktree finds its project among the directories the others ran in.
         val (scanned, unscanned) = inProjects(sessions + unscannedSessions(sessions, live), ::report).partition { it.id in ids }
         val broken = readers.scanners.values.flatMap { it.broken.entries }.associate { it.key to it.value }
-        return Read(began, scanned, live, unscanned, tabHeads(scanned + unscanned, ::report), board.readSeen(), broken)
+        // On its own, as structure.json: an unreadable one hides no session, it only leaves the managers' icons as they were.
+        val planManagers = runCatching { PlanFiles.getInstance().store.read() }
+            .onFailure { report("Cannot read ${PlanFiles.getInstance().store.file}: ${described(it)}", it) }.getOrNull()
+        return Read(began, scanned, live, unscanned, tabHeads(scanned + unscanned, ::report), board.readSeen(), broken, planManagers)
     }
 
     /** Shows what a refresh read, on the EDT. */
     private fun land(result: Read) {
-        val (began, scanned, current, unscanned, heads, diskSeen, broken) = result
+        val (began, scanned, current, unscanned, heads, diskSeen, broken, planManagers) = result
         // Read on the EDT, where updateFolders writes, so a read from before a drop cannot undo it; on its own,
         // so a broken structure.json does not hide the sessions.
         val (read, failure) = try {
@@ -258,7 +263,7 @@ class ClaudeSessionsService : Disposable {
             current, scanned.associateBy { it.id }, Instant.now(),
             ScheduledRuns.getInstance().held(unread) + BotService.getInstance().held(unread) + ProjectsService.getInstance().held(unread),
         )
-        val next = State(scanned, current, pinned, read, error, heads, unscanned, broken)
+        val next = State(scanned, current, pinned, read, error, heads, unscanned, broken, planManagers ?: state.planManagers)
         val recovered = refreshError != null
         refreshError = null
         readAt = began
@@ -383,7 +388,10 @@ class ClaudeSessionsService : Disposable {
         changed()
     }
 
-    private fun changed() = listeners.toList().forEach { it() }
+    private fun changed() {
+        FolderMarks.refresh(this, state.planManagers)
+        listeners.toList().forEach { it() }
+    }
 
     private data class Read(
         val began: Instant,
@@ -393,6 +401,7 @@ class ClaudeSessionsService : Disposable {
         val heads: Map<Path, Git.Head?>,
         val diskSeen: Map<String, Long>,
         val broken: Map<Path, String>,
+        val planManagers: PlanManagers?,
     )
 
     private fun retargetTabs() {

@@ -1,11 +1,11 @@
 package dev.myair.canvasview
 
+import dev.myair.planview.folderTabIcon
 import com.intellij.ide.FileIconProvider
 import com.intellij.openapi.fileEditor.impl.EditorTabTitleProvider
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
-import dev.myair.editor.CANVAS_ICON
 import dev.myair.service.ClaudeSessionsService
 import javax.swing.Icon
 
@@ -15,7 +15,7 @@ class CanvasTabTitleProvider : EditorTabTitleProvider, DumbAware {
         (file as? CanvasVirtualFile)?.let { ClaudeSessionsService.getInstance().folders.find(it.folderId)?.name ?: "Canvas" }
 }
 
-/** A canvas tab has the canvas folder's icon ([CANVAS_ICON]). */
+/** A canvas tab has its folder's icon in the tree. */
 class CanvasFileIconProvider : FileIconProvider, DumbAware {
-    override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? = if (file is CanvasVirtualFile) CANVAS_ICON else null
+    override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? = (file as? CanvasVirtualFile)?.let(::folderTabIcon)
 }

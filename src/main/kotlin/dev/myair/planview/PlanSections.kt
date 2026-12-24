@@ -1,5 +1,11 @@
 package dev.myair.planview
 
+import javax.swing.SwingConstants
+import javax.swing.SwingUtilities
+import javax.swing.JEditorPane
+import java.awt.event.MouseEvent
+import java.awt.event.MouseAdapter
+import java.awt.Cursor
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -110,7 +116,7 @@ private fun PlanPanel.body(section: Section, plan: Plan): List<JComponent> = whe
     Section.CONSTRAINTS -> listOf(sectionText(PlanEdit.Constraints, plan.constraints, "+ Add constraints"))
     Section.QUESTIONS -> questionRows(plan.questions) + addLine(PlanEdit.NewQuestion, "+ Add question")
     Section.DECISIONS -> decisionRows(plan.decisions) + addLine(PlanEdit.NewDecision, "+ Add decision")
-    Section.REQUIREMENTS -> plan.requirements.flatMap(::requirementRows) + addLine(PlanEdit.NewRequirement, "+ Add requirement")
+    Section.REQUIREMENTS -> unprovenFirst(plan.requirements).flatMap(::requirementRows) + addLine(PlanEdit.NewRequirement, "+ Add requirement")
     Section.REVIEW -> listOf(reviewLine(plan)) + plan.review?.blockers.orEmpty().map(::blockerRow) + addLine(PlanEdit.NewBlocker, "+ Add blocker")
 }
 
@@ -317,34 +323,76 @@ private fun separatedEntry(content: JComponent, divider: Boolean): JComponent = 
     add(inner)
 }
 
-/** A requirement's text, then its evidence, dim and read-only. */
+/** A requirement on one line, a click folding its details: the tasks delivering it, how it is evaluated and its evidence, read-only. */
 private fun PlanPanel.requirementRows(r: Requirement): List<JComponent> {
-    val line = itemRow(
-        listOf(glyph(r.status.glyph, r.status.color), commentLabel(r.id)),
-        card { markdown(PlanEdit.Title(r.id), r.text, null) },
-        listOfNotNull(Chip(r.eval.label), r.tasks.takeIf { it.isNotEmpty() }?.let { commentLabel(it.joinToString(" ")) }, buttons(more(
+    val open = folding.open(r)
+    val toggle = { fold(r.id) }
+    val text = card { markdown(PlanEdit.Title(r.id), r.text, null) }
+    UIUtil.findComponentsOfType(text, JEditorPane::class.java).forEach { foldOnClick(it, toggle) }
+    val line = Hover(toggle).apply {
+        border = JBUI.Borders.empty(0, HEAD_INSET)
+        add(atTop(listOf(chevron(open), statusGlyph(r), commentLabel(r.id))), BorderLayout.WEST)
+        add(text)
+        add(atTop(listOfNotNull(commentLabel("no evidence").takeIf { r.evidence.isEmpty() }, buttons(more(
             action("Edit") { openEdit(PlanEdit.Title(r.id)) },
             toggles("Eval", EvalKind.entries, { it.label }, { it == r.eval }) { k -> change { it.editRequirement(folderId, r.id) { x -> x.copy(eval = k) } } },
             action("Delete") { change { it.deleteEntry(folderId, r.id) } },
-        ))),
-        top = true,
-    )
-    if (r.evidence.isEmpty()) return listOf(line)
-    val evidence = card {
-        r.evidence.forEach { item ->
+        )))), BorderLayout.EAST)
+    }
+    return if (open) listOf(line, requirementDetails(r)) else listOf(line)
+}
+
+private fun PlanPanel.requirementDetails(r: Requirement): JComponent {
+    val details = card {
+        row("Eval") { comment(r.eval.label) }
+        if (r.tasks.isNotEmpty()) row("Tasks") { r.tasks.forEach { id -> link(id) { reveal(id) } } }
+        r.evidence.forEachIndexed { i, item ->
             val trace = parseTraceEvidence(item)
-            row {
+            row(if (i == 0) "Evidence" else "") {
                 if (trace != null) {
                     val label = "trace ${trace.session.take(8)}#${trace.event}" + (trace.quote?.let { " — \"$it\"" } ?: "") + " ↗"
                     link(label) { openSessionById(trace.session) }
                 } else {
-                    comment(StringUtil.escapeXmlEntities(item), MAX_LINE_LENGTH_WORD_WRAP)
+                    comment(StringUtil.escapeXmlEntities(item), MAX_LINE_LENGTH_WORD_WRAP).selectable()
                 }
             }
         }
-    }.apply { border = JBUI.Borders.emptyLeft(ID_COLUMN + EVIDENCE_INDENT) }
-    return listOf(line, evidence)
+    }
+    val white = Rounded(PAGE, JBUI.scale(ITEM_ARC), squareTop = false).apply {
+        layout = BorderLayout()
+        border = JBUI.Borders.empty(4, 10)
+        add(details)
+    }
+    return JPanel(BorderLayout()).apply {
+        isOpaque = false
+        border = JBUI.Borders.empty(0, ID_COLUMN, ITEM_GAP, HEAD_INSET)
+        add(white)
+    }
 }
+
+/** [parts] side by side, level with the first line of a text of several beside them. */
+private fun atTop(parts: List<JComponent>) = JPanel(BorderLayout()).apply {
+    isOpaque = false
+    // As far down as a DSL row starts its text.
+    border = JBUI.Borders.emptyTop(ROW_TEXT_INSET)
+    add(group(parts), BorderLayout.NORTH)
+}
+
+/** The glyphs differ in width: a column of one keeps the texts of the requirements in line. */
+private fun statusGlyph(r: Requirement) = glyph(r.status.glyph, r.status.color).apply {
+    horizontalAlignment = SwingConstants.CENTER
+    preferredSize = Dimension(JBUI.scale(14), preferredSize.height)
+    minimumSize = preferredSize
+    maximumSize = preferredSize
+}
+
+/** A click on [text] that selects nothing and hits no link runs [fold]: the text takes the clicks of the row it lies in. */
+private fun foldOnClick(text: JEditorPane, fold: () -> Unit) = text.addMouseListener(object : MouseAdapter() {
+    override fun mouseClicked(e: MouseEvent) {
+        val onLink = text.cursor.type == Cursor.HAND_CURSOR
+        if (SwingUtilities.isLeftMouseButton(e) && text.selectionStart == text.selectionEnd && !onLink) fold()
+    }
+})
 
 /** The review's status, then the commit and date it was set at, in grey. */
 private fun PlanPanel.reviewLine(plan: Plan) = indented(card {
@@ -388,7 +436,6 @@ private fun <T> toggles(name: String, values: List<T>, label: (T) -> String, sel
 
 private val SUCCESS = JBColor.namedColor("Label.successForeground", JBColor(0x368746, 0x50A661))
 
-/** How far evidence lines start right of the requirement's glyph. */
-private const val EVIDENCE_INDENT = 16
 private const val ITEM_ARC = 10
 private const val ITEM_GAP = 6
+private const val ROW_TEXT_INSET = 4

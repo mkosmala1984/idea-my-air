@@ -1,6 +1,5 @@
 package dev.myair.editor
 
-import com.intellij.icons.AllIcons
 import com.intellij.ide.ProjectIconPalette
 import com.intellij.ide.RecentProjectIconHelper
 import com.intellij.openapi.application.ApplicationManager
@@ -71,14 +70,12 @@ val NEEDS_INPUT_AMBER = JBColor(0xF2A50C, 0xF2C55C)
 /** An amber disc with an exclamation mark: a session waiting for input. */
 val NEEDS_INPUT_ICON: Icon = IconLoader.getIcon("/icons/needsInput.svg", SessionStatus::class.java)
 
-/** A review folder: an eye. */
-val REVIEW_ICON: Icon = IconLoader.getIcon("/icons/review.svg", SessionStatus::class.java)
-
-/** A canvas folder and its tab: the platform's web icon, distinct from a plan's target and a review's eye. */
-val CANVAS_ICON: Icon get() = AllIcons.Toolwindows.WebToolWindow
-
-/** A bot folder and its tab: a robot head icon. */
-val BOT_ICON: Icon = IconLoader.getIcon("/icons/bot.svg", SessionStatus::class.java)
+/** The icons of what opens or makes a folder of a kind, in no state. */
+val PLAN_ICON: Icon get() = folderIcon(FolderKind.PLAN)
+val PROJECT_ICON: Icon get() = folderIcon(FolderKind.PROJECT)
+val REVIEW_ICON: Icon get() = folderIcon(FolderKind.REVIEW)
+val CANVAS_ICON: Icon get() = folderIcon(FolderKind.CANVAS)
+val BOT_ICON: Icon get() = folderIcon(FolderKind.BOT)
 
 /** Claude's orange, as [WORKING_ICON] paints its rays. */
 val CLAUDE_ORANGE = Color(0xD97757)
@@ -120,9 +117,10 @@ val WORKING_ICON: Icon = AnimatedIcon(100, *WORKING_FRAMES.toTypedArray())
  * [WORKING_ICON] while it works, [NEEDS_INPUT_ICON] when it needs input, [UNREAD_SESSION_ICON] when its reply is [unread],
  * else the orange asterisk.
  */
-fun sessionIcon(status: SessionStatus?, unread: Boolean): Icon = when (status) {
-    null -> OFFLINE_SESSION_ICON
-    SessionStatus.WORKING -> WORKING_ICON
-    SessionStatus.NEEDS_INPUT -> NEEDS_INPUT_ICON
-    SessionStatus.IDLE -> if (unread) UNREAD_SESSION_ICON else CLAUDE_ICON
+fun sessionIcon(status: SessionStatus?, unread: Boolean): Icon = when (sessionState(status, unread)) {
+    SessionState.OFFLINE -> OFFLINE_SESSION_ICON
+    SessionState.WORKING -> WORKING_ICON
+    SessionState.NEEDS_INPUT -> NEEDS_INPUT_ICON
+    SessionState.UNREAD -> UNREAD_SESSION_ICON
+    SessionState.IDLE -> CLAUDE_ICON
 }

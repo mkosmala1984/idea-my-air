@@ -1,5 +1,8 @@
 package dev.myair.planview
 
+import javax.swing.Icon
+import dev.myair.editor.folderIcon
+import dev.myair.editor.FolderKind
 import dev.myair.store.ProfileStore
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -28,6 +31,9 @@ import java.util.concurrent.ConcurrentHashMap
  * than opened twice.
  */
 abstract class FolderTabFile(val folderId: String, name: String) : LightVirtualFile(name, FileTypes.PLAIN_TEXT, ""), EditorHistoryManager.OptionallyIncluded {
+    /** Which icon the tab has ([folderTabIcon]). */
+    abstract val kind: FolderKind
+
     init {
         isWritable = false
     }
@@ -38,6 +44,9 @@ abstract class FolderTabFile(val folderId: String, name: String) : LightVirtualF
     // Recent Files would hold this object and reopen it unchecked, as for a session tab.
     override fun isIncludedInEditorHistory(project: Project) = false
 }
+
+/** A folder tab's icon: its kind in the state of the sessions in the folder. */
+fun folderTabIcon(file: FolderTabFile): Icon = folderIcon(file.kind, FolderMarks.state(file.folderId))
 
 /** A folder tab's path names its folder by id alone. */
 fun parseFolderTabPath(path: String): String {

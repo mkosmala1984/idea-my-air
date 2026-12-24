@@ -1,5 +1,6 @@
 package dev.myair.botview
 
+import dev.myair.editor.FolderKind
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
@@ -23,6 +24,8 @@ import java.util.UUID
 
 /** The tab of the bot of folder [folderId], `myair-bot://<folderId>`. */
 class BotVirtualFile(folderId: String) : FolderTabFile(folderId, "Bot") {
+    override val kind get() = FolderKind.BOT
+
     override fun getFileSystem() = BotFileSystem.instance
 }
 

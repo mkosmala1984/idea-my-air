@@ -1,5 +1,6 @@
 package dev.myair.toolwindow
 
+import dev.myair.planview.FolderMarks
 import dev.myair.store.DEFAULT_PROFILE
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.fileTypes.FileTypeManager
@@ -25,7 +26,7 @@ import dev.myair.editor.BOT_ICON
 import dev.myair.editor.CANVAS_ICON
 import dev.myair.canvas.CanvasService
 import dev.myair.editor.projectIcon
-import dev.myair.editor.sessionIcon
+import dev.myair.planview.sessionIcon
 import dev.myair.folders.Folder
 import dev.myair.folders.PlanStatus
 import dev.myair.folders.progress
@@ -111,7 +112,7 @@ private fun SimpleColoredComponent.appendSession(
     iconTextGap = JBUI.scale(density.iconTextGap)
     append(item.title, titleAttributes(live, settled, unread))
     toolTipText = sessionTooltip(item, live, unread, settled, project)
-    icon = density.grow(sessionIcon(live?.status, unread))
+    icon = density.grow(sessionIcon(item.id, live?.status, unread))
     briefCount(item.brief)?.let { append("  $it", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
     if (projectInRow) append("  ${item.cwd.fileName ?: item.cwd}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
 }
@@ -141,12 +142,9 @@ class SessionRenderer(
         toolTipText = null
         when (val item = node.userObject) {
             is Folder -> {
+                val marked = FolderMarks.icon(item)
                 icon = when {
-                    item.plan != null -> d.grow(AllIcons.Nodes.Target)
-                    reviewBlockers(item, ReviewService.getInstance().reviews) != null -> d.grow(REVIEW_ICON)
-                    // The ids on disk: a row is a folder of the structure already, and they need no filtering per paint.
-                    item.id in CanvasService.getInstance().onDiskIds -> d.grow(CANVAS_ICON)
-                    item.id in BotService.getInstance().onDiskIds -> d.grow(BOT_ICON)
+                    marked != null -> d.grow(marked)
                     item.dirs.isNotEmpty() -> projectIcon(Path.of(item.dirs.first()), item.name, d.iconSize)
                     else -> d.grow(AllIcons.Nodes.Folder)
                 }

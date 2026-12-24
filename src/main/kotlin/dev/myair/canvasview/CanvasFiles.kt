@@ -1,5 +1,6 @@
 package dev.myair.canvasview
 
+import dev.myair.editor.FolderKind
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
@@ -26,6 +27,8 @@ import java.util.UUID
 
 /** The tab of the canvas of folder [folderId], `myair-canvas://<folderId>`. */
 class CanvasVirtualFile(folderId: String) : FolderTabFile(folderId, "Canvas") {
+    override val kind get() = FolderKind.CANVAS
+
     override fun getFileSystem() = CanvasFileSystem.instance
 }
 

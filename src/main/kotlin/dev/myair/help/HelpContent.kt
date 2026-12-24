@@ -396,13 +396,14 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         keywords = listOf("plan", "milestone", "task", "requirement", "question", "decision", "constraint", "manager", "turn into plan", "codeshape"),
         bodyHtml = """
             <p>Any folder in <strong>Folders</strong> mode can become a plan folder. <strong>Open Plan</strong> opens a dedicated <code>myair-plan://&lt;folderId&gt;</code> tab with the interactive plan on the left and its <strong>manager session</strong> terminal on the right.</p>
+            <p>The tab lists, from the top: what <strong>needs you</strong>, open questions, the tasks, and then the other sections. The icon of the plan, on its tab, in the tree and in its header, turns while its manager or a task's session works.</p>
             <h2>Plan Sections</h2>
             <ul>
               <li><strong>Ideal state</strong> — Markdown goal description.</li>
               <li><strong>Constraints</strong> — project rules and boundaries.</li>
               <li><strong>Questions</strong> (<code>Q&lt;n&gt;</code>) — open questions answerable directly inline.</li>
               <li><strong>Decisions</strong> (<code>D&lt;n&gt;</code>) — active and revoked design decisions, with clickable links to the originating session.</li>
-              <li><strong>Requirements</strong> (<code>R&lt;n&gt;</code>) — requirements with evaluation mode and evidence-derived status (including clickable <code>trace &lt;session&gt;#&lt;event&gt;</code> links back to session transcripts).</li>
+              <li><strong>Requirements</strong> (<code>R&lt;n&gt;</code>) — requirements with evidence-derived status; a click on one shows its evaluation mode, tasks and evidence (including clickable <code>trace &lt;session&gt;#&lt;event&gt;</code> links back to session transcripts).</li>
               <li><strong>Milestones &amp; Tasks</strong> (<code>M&lt;n&gt;</code>, <code>T&lt;n&gt;</code>) — status, next step, and linked sessions (sessions attach via <code>plan_task</code> in <code>my_air_set_brief</code>).</li>
               <li><strong>Code review</strong> — blockers mirrored from a linked review folder.</li>
             </ul>
@@ -423,7 +424,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
             <ul>
               <li><strong>New Claude Project...</strong> in the folder tree's menu asks for a name, the goal, a directory and who starts threads: the coordinator as it sees fit, or you from its proposals.</li>
               <li><strong>Turn into Claude Project...</strong> on a session's menu makes the session the coordinator of a new plan and asks it to fill the plan from its conversation. The session is started again; its conversation goes on.</li>
-              <li><strong>Coordinate Threads...</strong> on a plan (its menu in the tree, or the plan tab's header) turns an existing plan into one. Its manager is started again and its conversation goes on.</li>
+              <li><strong>Coordinate Threads...</strong> on a plan (its menu in the tree, or the <strong>⋮</strong> menu of the plan tab's header) turns an existing plan into one. Its manager is started again and its conversation goes on.</li>
             </ul>
             <p>Or ask a session for one: it makes the project with <code>my_air_project_create</code> and may become its coordinator. A session that runs already hears of finished threads only after <strong>Restart Coordinator</strong> on the Threads card.</p>
             <h2>From Goal to Result</h2>

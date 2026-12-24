@@ -1,6 +1,7 @@
 package dev.myair.toolwindow
 
-import com.intellij.icons.AllIcons
+import dev.myair.editor.PLAN_ICON
+import dev.myair.editor.PROJECT_ICON
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -122,7 +123,7 @@ fun turnIntoClaudeProject(project: Project, session: ClaudeSession) {
 
 /** On a session's menu, under the same conditions as [TurnIntoPlanAction]: [turnIntoClaudeProject]. */
 class TurnIntoClaudeProjectAction(private val selected: () -> List<ClaudeSession>) :
-    DumbAwareAction("Turn into Claude Project...", TURN_INTO_PROJECT_TOOLTIP, AllIcons.Nodes.Related) {
+    DumbAwareAction("Turn into Claude Project...", TURN_INTO_PROJECT_TOOLTIP, PROJECT_ICON) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) {
         val session = selected().singleOrNull()
@@ -139,7 +140,7 @@ class TurnIntoClaudeProjectAction(private val selected: () -> List<ClaudeSession
  * session's tab closes, so it runs on; a session without one is resumed there, its tab here closed. Not for a session managing a plan already.
  */
 class TurnIntoPlanAction(private val selected: () -> List<ClaudeSession>) :
-    DumbAwareAction("Turn into Plan...", TURN_INTO_PLAN_TOOLTIP, AllIcons.Nodes.Target) {
+    DumbAwareAction("Turn into Plan...", TURN_INTO_PLAN_TOOLTIP, PLAN_ICON) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) {
         val session = selected().singleOrNull()

@@ -1,5 +1,6 @@
 package dev.myair.reviewview
 
+import dev.myair.editor.REVIEW_ICON
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -128,7 +129,7 @@ data class ReviewStart(val dir: Path, val branch: String?, val place: String?)
 
 /** New Review... on the tree's menu, shown where [start] gives the selected row's start, enabled while [enabled] says so. */
 class NewReviewAction(private val start: () -> ReviewStart?, private val enabled: () -> Boolean) :
-    DumbAwareAction("New Review...", "Review a branch in a review folder", AllIcons.Actions.Preview) {
+    DumbAwareAction("New Review...", "Review a branch in a review folder", REVIEW_ICON) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
