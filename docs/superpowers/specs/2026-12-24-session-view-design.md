@@ -1,0 +1,92 @@
+# Session view instead of the terminal
+
+## TL;DR
+
+- **Goal:** a session tab that renders the conversation itself, with its own prompt field, instead of claude's terminal UI.
+- **Approach:** My Air hosts `claude -p` over stream-json, a web page (JCEF) draws the thread, a native Swing composer takes the prompt.
+- **Mockup:** `2026-12-24-session-view-mockup.html` (same folder), with three thread styles.
+- **Decided 2026-12-24:** stream-json; thread style A Document; `mermaid` and `chart` blocks in answers, no full OpenUI. The terminal stays one click away and stays the default until the view proves itself.
+- **Decisions needed:** none.
+- **Risks:** the control protocol is claude's SDK wire format and may change between releases; `/doctor`, `/color`, `/focus` and `/reload-plugins` work only in the terminal.
+- **Out of scope:** plan, review, canvas and bot tabs in the first version, sessions of other programs, the phone app.
+
+**Plan:** my-air/custom-session-viewer
+
+## Engine
+
+| | Stream-json (chosen) | Hidden terminal and transcript |
+|---|---|---|
+| Answer appears | as it is written | whole blocks, once they reach the transcript |
+| Permission or question | structured request, answered by id | read off the screen, answered with key presses |
+| Model, mode, interrupt | control requests with a reply | typed commands and Escape |
+| Switch to the terminal | ends the process, then `claude --resume` | instant |
+| Existing code | new process host | `TranscriptFeed`, `SessionPane.send` and `screenLines` |
+
+Observed with claude 2.1.358 on Windows, model haiku, two runs of one session:
+
+- Text and tool input arrive as partial events (`--include-partial-messages`).
+- A permission prompt and `AskUserQuestion` arrive as `control_request` / `can_use_tool` (with `--permission-prompt-tool stdio`). Allowing, answering and denying work. Suggested permission changes come with the request.
+- `set_model`, `set_permission_mode` and `interrupt` are acknowledged. A message sent while claude worked was taken into the session.
+- `initialize` returns the slash commands and models; `system/init` lists the terminal-only commands.
+- The process registers in `~/.claude/sessions/<pid>.json` as `interactive`, entrypoint `sdk-cli`, with status `busy` and `waiting` and a `waitingFor`, so the session list and attention queue have what they read today.
+- The transcript goes to the usual directory and `--resume` continued it in a second stream-json process.
+
+Not checked: resuming such a session in the terminal UI, image input, background tasks, `/clear` changing the session id, hooks and MCP servers of a real project, a long transcript's rendering speed.
+
+## Parts
+
+- **Host.** One process per session, apart from its tab, as `SessionTerminals` does for terminals. One process per session at a time: switching to the terminal waits for the turn's end or asks first. An unknown control request gets an error response and is shown in the thread; the protocol never answers "allow" by itself.
+- **History.** Opening reads the transcript, then live events continue it. Both feed one turn model, joined by message uuid. The present `TranscriptFeed` keeps tool summaries only, so it needs the tool inputs, results and patches.
+- **Thread.** A page of its own, built as `canvas-web` is, talking to the plugin as `CanvasBridge` does. Only turns near the viewport are in the DOM. Model output is untrusted: no raw HTML, no network, links and files open through the plugin.
+- **Composer.** Swing, reusing `prompt/Composer.kt` and `PastedImages`, so IDE shortcuts, focus and IME work. Enter sends, Shift+Enter breaks the line, Escape interrupts. `/` lists commands, `@` lists files, Ctrl+V pastes an image. While claude works the button queues the message.
+- **Requests.** A permission or question docks above the composer, always in the same place, and stays until answered. The draft in the composer is kept.
+
+## Thread style
+
+- **A Document (chosen).** One reading column; the prompt is a marked heading, the answer plain text. Tool work folds into one line. Suits long answers, diffs and diagrams.
+- **B Chat.** Prompts right, answers in bubbles left. Familiar, but narrows code, tables and diagrams.
+- **C Log.** Full width, a time column, dense. Closest to the console, best for following steps, weakest for reading.
+
+In all three: finished tool work is folded, an error unfolds its step, an edit shows a small diff that opens in the IDE's diff.
+
+## Charts and diagrams
+
+- Claude writes fenced blocks in its ordinary answer: `mermaid` for diagrams, `chart` for bar, line and stat (a small JSON). A block draws when its fence closes. One that does not parse shows its source and the error.
+- A short system prompt text describes both. In the terminal the same blocks stay readable as text.
+- Full OpenUI is possible with the existing canvas library, but its system prompt is 47 kB for every session. Canvas folders remain the place for it.
+
+## Contract between the plugin and the page
+
+One JSON document per call, as `CanvasBridge` does. Names live in one `protocol.json` that tests of both sides check. An unknown message type or field throws on both sides.
+
+A turn:
+
+```
+Turn   { id, prompt: { text, images: n, time } | null, state: "working" | "done" | "interrupted" | "failed",
+         started, ended | null, items: Item[] }
+Item   { kind: "text", id, markdown, streaming }
+       { kind: "tool", id, name, summary, state: "running" | "done" | "error" | "denied",
+         input, result: string | null, truncated, patch: { file, hunks: [{ oldStart, newStart, lines }] } | null }
+       { kind: "notice", id, level: "info" | "error", text }
+```
+
+Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
+
+Plugin to page, `window.mySession.apply(json)`:
+
+- `{ type: "reset", turns, dark, fontSize }` shows a whole thread.
+- `{ type: "turn", turn }` adds the turn or replaces the one of that id.
+- `{ type: "delta", turn, item, text }` appends to a streaming text item.
+- `{ type: "theme", dark, fontSize }`.
+
+Page to plugin, `window.mySessionPost(json)`:
+
+- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `copy { text }`, `scriptError { message }`, each with its `type`.
+
+## Order of work
+
+1. Process host and turn model, with a recorded stream as the test fixture.
+2. Thread page: Markdown, tools, diffs, streaming, long history.
+3. Composer and requests.
+4. Tab integration: switch to the terminal and back, close confirmation, detached sessions, status.
+5. Charts and diagrams.
