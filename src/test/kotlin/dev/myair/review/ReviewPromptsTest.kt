@@ -93,6 +93,7 @@ class ReviewPromptsTest {
     fun `parseJobId reads the id claude prints and throws on other output`() {
         val out = "backgrounded · f2b8ed26\n  claude agents             list sessions\n  claude attach f2b8ed26    open in this terminal\n"
         assertEquals("f2b8ed26", parseJobId(out))
+        assertEquals("f2b8ed26", parseJobId("note: something\r\nbackgrounded · f2b8ed26 · T8 Fix · it\r\n  claude agents\r\n"))
         assertThrows(IllegalStateException::class.java) { parseJobId("backgrounded - f2b8ed26") }
         assertThrows(IllegalStateException::class.java) { parseJobId("") }
     }

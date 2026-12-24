@@ -90,4 +90,16 @@ class BriefReminderTest {
             obj.getAsJsonObject("permissions").getAsJsonArray("deny").map { it.asString },
         )
     }
+
+    @Test
+    fun `a session's hook runs beside the brief reminder on each of its events`() {
+        val waiter = SessionHook(listOf("SessionStart", "UserPromptSubmit"), "wait", rewakes = true, timeoutSeconds = 9)
+        val file = writeSessionSettings(dir, briefs = true, disabledMcpServers = emptyList(), hook = waiter)!!
+        assertTrue(file.fileName.toString().startsWith("session-"))
+        val hooks = JsonParser.parseString(file.readText()).asJsonObject.getAsJsonObject("hooks")
+        val wait = """{"type":"command","command":"wait","asyncRewake":true,"timeout":9}"""
+        assertEquals("""[{"hooks":[$wait]}]""", hooks["SessionStart"].toString())
+        assertEquals(listOf(briefReminderCommand(), "wait"), hooks.getAsJsonArray("UserPromptSubmit").flatMap { it.asJsonObject.getAsJsonArray("hooks") }.map { it.asJsonObject["command"].asString })
+        assertEquals("""{"crossSessionInbound":"accept"}""", sessionSettingsJson(briefs = false, disabledMcpServers = emptyList(), acceptsMessages = true))
+    }
 }
