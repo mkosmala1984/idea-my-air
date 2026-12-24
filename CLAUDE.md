@@ -20,6 +20,12 @@ env $(env | grep -o '^CLAUDE[A-Z_]*' | sed 's/^/-u /') ./gradlew --no-daemon run
 
 Sandbox log: `.intellijPlatform/sandbox/my-air/IU-2026.3/log_runIde/idea.log` (appended across runs). Restart the sandbox after `buildPlugin`; it does not pick up a new build by itself.
 
+Drive the sandbox's UI with `tools/sandbox-ui/ui.sh` (its head lists the commands): it clicks, fills fields, sends prompts to sessions and takes screenshots from inside the sandbox's process, so neither the mouse nor the focus moves, and it loads itself only into a `runIde` IDE.
+
+```bash
+bash tools/sandbox-ui/ui.sh tree w=0; bash tools/sandbox-ui/ui.sh click w=0 text='Open Plan'; bash tools/sandbox-ui/ui.sh shot w=0 file=C:/tmp/ide.png
+```
+
 Tools › Install My Air Build and Restart (`InstallMyAirBuildAction`, shown only in a project with `build/distributions/my-air-*.zip`) installs that zip over the running My Air (`PluginInstaller.installAfterRestart`: the platform's startup script swaps the folder) and restarts the IDE without the platform's own question; it ends every `claude` running in its tabs, so it asks first when one of them works (`ExitConfirmation`).
 
 ## Build setup

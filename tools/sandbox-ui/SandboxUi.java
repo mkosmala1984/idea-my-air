@@ -1,0 +1,352 @@
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import javax.accessibility.Accessible;
+import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JSpinner;
+import javax.swing.JTree;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Graphics2D;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.awt.Toolkit;
+import java.awt.Window;
+import java.awt.event.FocusEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.stream.Stream;
+
+/**
+ * Drives the sandbox IDE from inside its process, so a check neither moves the user's mouse nor takes the focus.
+ * ui.sh loads it into the JVM of `runIde` only; it listens on 127.0.0.1 and ends with that IDE.
+ */
+public class SandboxUi {
+    private static final String HEADER = "X-Sandbox-Ui";
+
+    private record Target(Component component, Point at, String text) {}
+
+    private interface Command {
+        String run(Map<String, String> args) throws Exception;
+    }
+
+    /** Loads this class anew from its jar on every load, so that a changed driver needs no restart of the IDE. */
+    public static class Agent {
+        public static void agentmain(String args) throws Exception {
+            var parts = args.split("=", 2);
+            var loader = new URLClassLoader(new URL[]{new File(parts[1]).toURI().toURL()}, ClassLoader.getPlatformClassLoader());
+            loader.loadClass("SandboxUi").getMethod("start", String.class).invoke(null, parts[0]);
+        }
+    }
+
+    public static void start(String port) throws Exception {
+        if (!System.getProperty("idea.config.path", "").contains("config_runIde")) throw new IllegalStateException("not a sandbox IDE");
+        if (System.getProperties().get("sandbox-ui") instanceof HttpServer earlier) earlier.stop(0);
+        var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), Integer.parseInt(port)), 0);
+        serve(server, "/windows", args -> onEdt(SandboxUi::windows));
+        serve(server, "/tree", args -> onEdt(() -> tree(window(args))));
+        serve(server, "/shot", args -> onEdt(() -> shot(window(args), args.get("file"))));
+        serve(server, "/click", SandboxUi::click);
+        serve(server, "/key", args -> onEdt(() -> key(window(args), args.get("key"))));
+        serve(server, "/type", args -> onEdt(() -> type(window(args), args.get("text"))));
+        serve(server, "/say", SandboxUi::say);
+        serve(server, "/set", args -> onEdt(() -> set(window(args), args)));
+        server.start();
+        System.getProperties().put("sandbox-ui", server);
+    }
+
+    private static void serve(HttpServer server, String path, Command command) {
+        server.createContext(path, exchange -> {
+            String answer;
+            int status = 200;
+            try {
+                // A web page can send a request here, but not this header without asking first.
+                if (exchange.getRequestHeaders().getFirst(HEADER) == null) throw new IllegalArgumentException("no " + HEADER + " header: call it through ui.sh");
+                answer = command.run(arguments(exchange));
+            } catch (Throwable e) {
+                answer = "ERROR " + (e.getCause() == null ? e : e.getCause());
+                status = 400;
+            }
+            var bytes = (answer + "\n").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, bytes.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        });
+    }
+
+    private static Map<String, String> arguments(HttpExchange exchange) {
+        var result = new HashMap<String, String>();
+        var query = exchange.getRequestURI().getRawQuery();
+        if (query == null) return result;
+        for (var pair : query.split("&")) {
+            var parts = pair.split("=", 2);
+            result.put(parts[0], URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
+        }
+        return result;
+    }
+
+    private static <T> T onEdt(Callable<T> work) throws Exception {
+        var task = new FutureTask<>(work);
+        SwingUtilities.invokeLater(task);
+        return task.get(20, TimeUnit.SECONDS);
+    }
+
+    /** Showing windows, the newest last: a dialog or popup is the default target of every command. */
+    private static List<Window> shown() {
+        var result = new ArrayList<Window>();
+        for (var w : Window.getWindows()) if (w.isShowing() && w.getWidth() > 1) result.add(w);
+        return result;
+    }
+
+    private static Window window(Map<String, String> args) {
+        var windows = shown();
+        return windows.get(args.containsKey("w") ? Integer.parseInt(args.get("w")) : windows.size() - 1);
+    }
+
+    private static String windows() {
+        var out = new StringBuilder();
+        var all = shown();
+        for (int i = 0; i < all.size(); i++) {
+            var w = all.get(i);
+            out.append(i).append(' ').append(w.getClass().getSimpleName()).append(' ').append(w.getWidth()).append('x').append(w.getHeight()).append(" '")
+                .append(w instanceof java.awt.Frame f ? f.getTitle() : w instanceof java.awt.Dialog d ? d.getTitle() : "").append("'\n");
+        }
+        return out.toString();
+    }
+
+    /** What the component shows as text: a list or tree gives one target per row, any other component one. */
+    private static List<Target> targets(Component c) {
+        var result = new ArrayList<Target>();
+        if (c instanceof JTree tree) {
+            for (int i = 0; i < tree.getRowCount(); i++) {
+                Rectangle r = tree.getRowBounds(i);
+                var node = tree.getPathForRow(i).getLastPathComponent();
+                var cell = tree.getCellRenderer().getTreeCellRendererComponent(tree, node, false, false, false, i, false);
+                result.add(new Target(tree, new Point(r.x + Math.min(20, r.width / 2), r.y + r.height / 2), described(cell)));
+            }
+        } else if (c instanceof JList<?> list) {
+            rows(list, result);
+        } else {
+            var text = described(c);
+            if (!text.isBlank()) result.add(new Target(c, new Point(c.getWidth() / 2, c.getHeight() / 2), text));
+        }
+        return result;
+    }
+
+    private static <T> void rows(JList<T> list, List<Target> result) {
+        for (int i = 0; i < list.getModel().getSize(); i++) {
+            var value = list.getModel().getElementAt(i);
+            var r = list.getCellBounds(i, i);
+            var cell = list.getCellRenderer().getListCellRendererComponent(list, value, i, false, false);
+            var text = allText(cell);
+            result.add(new Target(list, new Point(r.x + r.width / 2, r.y + r.height / 2), text.isBlank() ? String.valueOf(value) : text));
+        }
+    }
+
+    private static String allText(Component c) {
+        var out = new StringBuilder(described(c));
+        if (c instanceof Container box) for (var child : box.getComponents()) out.append(' ').append(allText(child));
+        return out.toString().strip();
+    }
+
+    private static String described(Component c) {
+        String text = switch (c) {
+            case AbstractButton b -> b.getText();
+            case JLabel l -> l.getText();
+            case JTextComponent t -> t.getText();
+            case JComboBox<?> b -> "[" + b.getSelectedItem() + "]";
+            case JSpinner s -> "[" + s.getValue() + "]";
+            default -> null;
+        };
+        if (text == null || text.isBlank()) text = c instanceof Accessible a && a.getAccessibleContext() != null ? a.getAccessibleContext().getAccessibleName() : null;
+        if (text == null || text.isBlank()) text = c instanceof javax.swing.JComponent j ? j.getToolTipText() : null;
+        return text == null ? "" : text.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").strip();
+    }
+
+    private static void visit(Component c, List<Target> into) {
+        if (!c.isShowing()) return;
+        into.addAll(targets(c));
+        if (c instanceof Container box) for (var child : box.getComponents()) visit(child, into);
+    }
+
+    private static List<Target> targetsIn(Window window) {
+        var result = new ArrayList<Target>();
+        for (var child : window.getComponents()) visit(child, result);
+        return result;
+    }
+
+    private static String tree(Window window) {
+        var out = new StringBuilder();
+        for (var t : targetsIn(window)) {
+            var at = SwingUtilities.convertPoint(t.component, t.at, window);
+            var text = t.text.length() > 160 ? t.text.substring(0, 160) + "..." : t.text;
+            out.append(at.x).append(',').append(at.y).append(' ').append(t.component.getClass().getSimpleName()).append(t.component.isEnabled() ? "" : " (disabled)").append(" | ").append(text).append('\n');
+        }
+        return out.toString();
+    }
+
+    private static String shot(Window window, String file) throws Exception {
+        var image = new BufferedImage(window.getWidth(), window.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        window.paintAll(g);
+        g.dispose();
+        ImageIO.write(image, "png", new File(file));
+        return image.getWidth() + "x" + image.getHeight();
+    }
+
+    /** text=<exact, else contained> [nth=0] or x=,y= in the window; button=right, count=2. The click is posted: a dialog it opens does not block the answer. */
+    private static String click(Map<String, String> args) throws Exception {
+        var target = onEdt(() -> listening(find(window(args), args)));
+        boolean right = "right".equals(args.get("button"));
+        int count = Integer.parseInt(args.getOrDefault("count", "1"));
+        var queue = Toolkit.getDefaultToolkit().getSystemEventQueue();
+        int button = right ? MouseEvent.BUTTON3 : MouseEvent.BUTTON1;
+        int mask = right ? InputEvent.BUTTON3_DOWN_MASK : InputEvent.BUTTON1_DOWN_MASK;
+        var screen = onEdt(() -> {
+            // A popup's list takes its choice from the selection, which it moves only with a real mouse.
+            if (!right && target.component instanceof JList<?> list) list.setSelectedIndex(list.locationToIndex(target.at));
+            return target.component.getLocationOnScreen();
+        });
+        for (int type : new int[]{MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_MOVED}) queue.postEvent(event(target, screen, type, 0, 0, MouseEvent.NOBUTTON, false));
+        for (int n = 1; n <= count; n++) {
+            queue.postEvent(event(target, screen, MouseEvent.MOUSE_PRESSED, mask, n, button, false));
+            queue.postEvent(event(target, screen, MouseEvent.MOUSE_RELEASED, 0, n, button, right));
+            queue.postEvent(event(target, screen, MouseEvent.MOUSE_CLICKED, 0, n, button, false));
+        }
+        return "clicked " + target.component.getClass().getSimpleName() + " '" + target.text + "'";
+    }
+
+    /** The component a real click there reaches: the nearest one up that listens to the mouse. */
+    private static Target listening(Target t) {
+        Component c = t.component;
+        while (c.getMouseListeners().length == 0 && c.getParent() != null && !(c.getParent() instanceof Window)) c = c.getParent();
+        return new Target(c, SwingUtilities.convertPoint(t.component, t.at, c), t.text);
+    }
+
+    private static MouseEvent event(Target t, Point screen, int type, int modifiers, int count, int button, boolean popup) {
+        return new MouseEvent(t.component, type, System.currentTimeMillis(), modifiers, t.at.x, t.at.y, screen.x + t.at.x, screen.y + t.at.y, count, popup, button);
+    }
+
+    private static Target find(Window window, Map<String, String> args) {
+        if (args.containsKey("x")) {
+            int x = Integer.parseInt(args.get("x")), y = Integer.parseInt(args.get("y"));
+            var c = SwingUtilities.getDeepestComponentAt(window, x, y);
+            return new Target(c, SwingUtilities.convertPoint(window, x, y, c), described(c));
+        }
+        var text = args.get("text");
+        var all = targetsIn(window);
+        var hits = all.stream().filter(t -> t.text.equals(text)).toList();
+        if (hits.isEmpty()) hits = all.stream().filter(t -> t.text.contains(text)).toList();
+        int nth = Integer.parseInt(args.getOrDefault("nth", "0"));
+        if (nth >= hits.size()) throw new IllegalArgumentException("'" + text + "' is shown " + hits.size() + " times");
+        var hit = hits.get(nth);
+        if (hit.component instanceof javax.swing.JComponent j) j.scrollRectToVisible(new Rectangle(hit.at.x, hit.at.y, 1, 1));
+        return hit;
+    }
+
+    /** key=<VK_ name without the prefix>, such as ESCAPE or ENTER, to what has the window's focus. */
+    private static String key(Window window, String name) throws Exception {
+        int code = KeyEvent.class.getField("VK_" + name).getInt(null);
+        char typed = code == KeyEvent.VK_ENTER || code == KeyEvent.VK_ESCAPE || code == KeyEvent.VK_DELETE ? (char) code : KeyEvent.CHAR_UNDEFINED;
+        return keys(window, to -> List.of(keyEvent(to, KeyEvent.KEY_PRESSED, code, typed), keyEvent(to, KeyEvent.KEY_RELEASED, code, typed)));
+    }
+
+    /** Types text into what has the window's focus, such as a session's terminal clicked before. */
+    private static String type(Window window, String text) {
+        // With no press before it, the terminal takes a typed character for the rest of the key it handled last.
+        return keys(window, to -> text.chars().boxed().flatMap(c -> {
+            int code = KeyEvent.getExtendedKeyCodeForChar(c);
+            char typed = (char) c.intValue();
+            return Stream.of(keyEvent(to, KeyEvent.KEY_PRESSED, code, typed), keyEvent(to, KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, typed), keyEvent(to, KeyEvent.KEY_RELEASED, code, typed));
+        }).toList());
+    }
+
+    private static KeyEvent keyEvent(Component to, int type, int code, char c) {
+        return new KeyEvent(to, type, System.currentTimeMillis(), 0, code, c);
+    }
+
+    /** Java drops keys sent to a window that is not the active one, so the component is told it has the focus while it gets them. */
+    private static String keys(Window window, Function<Component, List<KeyEvent>> events) {
+        Component to = window.getMostRecentFocusOwner() == null ? window : window.getMostRecentFocusOwner();
+        boolean inactive = !to.isFocusOwner();
+        if (inactive) for (var l : to.getFocusListeners()) l.focusGained(new FocusEvent(to, FocusEvent.FOCUS_GAINED));
+        var queue = Toolkit.getDefaultToolkit().getSystemEventQueue();
+        events.apply(to).forEach(queue::postEvent);
+        if (inactive) SwingUtilities.invokeLater(() -> {
+            for (var l : to.getFocusListeners()) l.focusLost(new FocusEvent(to, FocusEvent.FOCUS_LOST));
+        });
+        return "sent to " + to.getClass().getSimpleName() + (inactive ? ", window inactive" : "");
+    }
+
+    /** session=<id> of a session open in a tab, text=<a prompt>; with no text it presses Enter there. Goes the way of My Air's remote access. */
+    private static String say(Map<String, String> args) throws Exception {
+        var ofPlugin = onEdt(() -> shown().stream().map(SandboxUi::myAir).filter(Objects::nonNull).findFirst().orElseThrow(() -> new IllegalStateException("no window shows a part of My Air")));
+        var type = ofPlugin.getClass().getClassLoader().loadClass("dev.myair.remote.RemoteService");
+        var companion = type.getField("Companion").get(null);
+        var service = companion.getClass().getMethod("getInstance").invoke(companion);
+        var text = args.get("text");
+        return String.valueOf(type.getMethod(text == null ? "sendKeys" : "reply", String.class, String.class).invoke(service, args.get("session"), text == null ? "\r" : text));
+    }
+
+    private static Component myAir(Component c) {
+        if (c.getClass().getName().startsWith("dev.myair.")) return c;
+        if (c instanceof Container box) for (var child : box.getComponents()) {
+            var found = myAir(child);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    /** nth=<number of the text field, combo box or spinner in the window> value=<text, item or number>. */
+    private static String set(Window window, Map<String, String> args) {
+        var fields = new ArrayList<Component>();
+        fields(window, fields);
+        var field = fields.get(Integer.parseInt(args.get("nth")));
+        var value = args.get("value");
+        switch (field) {
+            case JTextComponent t -> t.setText(value);
+            case JSpinner s -> s.setValue(Integer.parseInt(value));
+            case JComboBox<?> b -> {
+                for (int i = 0; i < b.getItemCount(); i++) if (String.valueOf(b.getItemAt(i)).equals(value)) {
+                    b.setSelectedIndex(i);
+                    return "selected " + value;
+                }
+                if (!b.isEditable()) throw new IllegalArgumentException("no item '" + value + "'");
+                b.setSelectedItem(value);
+            }
+            default -> throw new IllegalStateException("no field: " + field);
+        }
+        return "set " + field.getClass().getSimpleName();
+    }
+
+    private static void fields(Component c, List<Component> into) {
+        if (!c.isShowing()) return;
+        if (c instanceof JTextComponent t && t.isEditable() || c instanceof JSpinner || c instanceof JComboBox<?>) into.add(c);
+        else if (c instanceof Container box) for (var child : box.getComponents()) fields(child, into);
+    }
+}
