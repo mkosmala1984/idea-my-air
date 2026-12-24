@@ -455,6 +455,105 @@ async function appearance() {
   await close();
 }
 
+/** Steps of the work line and the user's message, where a long text beside them or a small room could break them. */
+async function lines() {
+  const { page, errors, close } = await open("t=light&stream=0", { width: 1200, height: 900 });
+  // The user's font here comes from the IDE, so a browser may lack it; Consolas is as wide and in every Windows.
+  const mono = await page.evaluate(() => {
+    const wide = (family) => { const c = document.createElement("canvas").getContext("2d"); c.font = `40px ${family}`; return c.measureText("iiii").width; };
+    return Math.abs(wide('"JetBrains Mono", serif') - wide("serif")) > 1 ? "JetBrains Mono" : "Consolas";
+  });
+  const fonts = [["default", {}], ["mono", { fontFamily: mono, fontSize: 16, width: 928 }], ["large", { fontSize: 36, width: 2088 }]];
+  for (const width of [1200, 500]) for (const [font, change] of fonts) {
+    await page.setViewportSize({ width, height: 900 });
+    const steps = await page.evaluate(async (change) => {
+      const time = new Date().toISOString();
+      const long = "R=E:/dev/projects/personal/my-air git -C $R status --short; git -C $R log --oneline -20 ".repeat(4);
+      const tool = (id, name, state, summary = long, patch = null) => ({ kind: "tool", id, name, summary, state, input: { command: long }, result: "x", truncated: false, patch });
+      const patch = { file: `C:/a/${"VeryLongNameOfAClass".repeat(8)}.kt`, hunks: [{ oldStart: 1, newStart: 1, lines: Array.from({ length: 12 }, () => "+a") }] };
+      const items = [tool("a", "Bash", "done"), tool("b", "Bash", "denied"), tool("c", "mcp__idea__my_air_set_brief", "running"), tool("d", "mcp__server__" + "a_very_long_name_".repeat(12), "denied"),
+        tool("e", "Bash", "error"), tool("f", "Edit", "done", "short", patch)];
+      send({ type: "reset", dark: false, look: look(change), turns: [{ id: "s", prompt: null, state: "done", started: time, ended: time, items }] });
+      await frame(); await frame();
+      document.querySelector(".work > .fold").click();
+      await frame(); await frame();
+      const oneLine = (e) => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size === 1; };
+      const row = document.querySelector(".work .step .fold").clientWidth;
+      const steps = [...document.querySelectorAll(".step")].map((step) => {
+        const fold = step.querySelector(".fold"), name = step.querySelector("b"), mark = step.querySelector(".mark"), summary = step.querySelector(".summary");
+        const cut = name.scrollWidth > name.clientWidth;
+        const inside = (e) => e.getBoundingClientRect().right <= fold.getBoundingClientRect().right + 0.5;
+        const ok = oneLine(name) && oneLine(summary) && fold.getBoundingClientRect().height < parseFloat(getComputedStyle(fold).lineHeight) * 1.5 &&
+          inside(summary) && (!mark || inside(mark) && mark.scrollWidth <= mark.clientWidth && oneLine(mark)) && (!cut || name.clientWidth >= row * 0.4) && name.title === name.textContent;
+        return { name: name.textContent.slice(0, 27), ok, cut, width: name.clientWidth };
+      });
+      const counts = [...document.querySelectorAll(".fig-head .added, .fig-head .removed")].every(oneLine);
+      return { steps, counts, sideways: scroller().scrollWidth - scroller().clientWidth };
+    }, change);
+    check(`${width} ${font}: a step is one line, its name whole up to half of it, its state in sight`,
+      steps.steps.length === 7 && steps.steps.every((s) => s.ok) && !steps.steps[0].cut && steps.steps[3].cut && steps.counts && steps.sideways === 0, steps);
+    if (font === "mono") await shot(page, `lines-steps-${width}`);
+  }
+
+  for (const width of [1200, 320]) for (const [font, change] of [...fonts, ["small", { fontSize: 8, width: 464 }]]) for (const promptStyle of ["block", "bubble", "plain"]) {
+    await page.setViewportSize({ width, height: 900 });
+    const prompts = await page.evaluate(async ([change, promptStyle]) => {
+      const time = new Date().toISOString();
+      const turn = (id, text, markdown, images = 0) => ({ id, prompt: { text, images, time }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", markdown, streaming: false }] });
+      const words = "words that fill the line up to its very end ".repeat(6);
+      send({ type: "reset", dark: false, look: look({ promptColor: "#223344", ...change, promptStyle }), turns: [turn("a", "tak", words, 12), turn("b", "tak", `${words}\n\n\`\`\`\n${words}\n\`\`\``, 12), turn("c", "tak", "end")] });
+      await frame(); await frame();
+      scroller().scrollTop = 0;
+      await frame();
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const turns = [...document.querySelectorAll(".turn")];
+      return turns.map((turn, i) => {
+        const box = turn.querySelector(".prompt").getBoundingClientRect(), time = turn.querySelector("time");
+        const meta = time.parentElement.getBoundingClientRect();
+        const before = i ? Math.max(...[...turns[i - 1].children].map((e) => e.getBoundingClientRect().bottom)) : scroller().getBoundingClientRect().top + scroller().scrollTop * -1;
+        return {
+          lines: (box.height - (turn.querySelector(".prompt-text").getBoundingClientRect().height)) / rem, text: turn.querySelector(".prompt-text").getBoundingClientRect().height / rem,
+          above: meta.bottom <= box.top, clear: meta.top - before, right: Math.abs(meta.right - box.right), left: meta.left,
+          between: i ? (box.top - turns[i - 1].getBoundingClientRect().bottom) / rem : 0, color: getComputedStyle(time).color,
+        };
+      });
+    }, [change, promptStyle]);
+    check(`${width} ${font} ${promptStyle}: a word is a block of one line, its time above it in the room between turns`,
+      prompts.length === 3 && prompts.every((p) => Math.abs(p.text - 1.6) < 0.05 && Math.abs(p.lines - (promptStyle === "plain" ? 0 : 1.2)) < 0.05 && p.above && p.clear > 0 && p.right < 1 && p.left >= 0 && Math.abs(p.between) < 0.05 && p.color === "rgb(100, 104, 116)"),
+      prompts.map((p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, typeof v === "number" ? Math.round(v * 100) / 100 : v]))));
+  }
+
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const cut = await page.evaluate(async () => {
+    const time = new Date().toISOString();
+    const state = () => { const text = document.querySelector(".prompt-text"), more = document.querySelector(".prompt .more"); return { cut: text.scrollHeight > text.clientHeight + 1, more: more?.textContent ?? null, under: !more || more.getBoundingClientRect().top >= text.getBoundingClientRect().bottom, faded: getComputedStyle(text).maskImage !== "none" }; };
+    send({ type: "reset", dark: false, look: look({ width: null }), turns: [{ id: "l", prompt: { text: "word ".repeat(300), images: 0, time }, state: "done", started: time, ended: time, items: [] }] });
+    await frame(); await frame();
+    const wide = state();
+    send({ type: "theme", dark: false, look: look({ width: 400 }) });
+    await frame(); await frame();
+    const narrow = state();
+    document.querySelector(".prompt .more")?.click();
+    await frame(); await frame();
+    return { wide, narrow, opened: state() };
+  });
+  const is = (s, cut, more) => s.cut === cut && s.more === more && s.under && s.faded === cut;
+  check("Show all stands under a message that is cut, and only there", is(cut.wide, false, null) && is(cut.narrow, true, "Show all") && is(cut.opened, false, "Show less"), cut);
+
+  await page.setViewportSize({ width: 1000, height: 620 });
+  for (const [theme, dark] of [["light", false], ["dark", true]]) for (const promptStyle of ["block", "bubble", "plain"]) {
+    await page.evaluate(async ([dark, promptStyle, mono]) => {
+      const time = new Date().toISOString();
+      const turn = (id, text, images, markdown) => ({ id, prompt: { text, images, time }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", markdown, streaming: false }] });
+      send({ type: "reset", dark, look: look({ promptStyle, fontFamily: mono, fontSize: 16, width: 928 }), turns: [turn("a", "Why is the list slow?", 2, "It reads every transcript first, which takes four seconds on a cold cache, and only then shows what it kept from the last run, right up to the end of the line."), turn("b", "tak", 0, "Done:\n\n```kotlin\nval cached = readCache()\n```"), turn("c", "push", 0, "Pushed.")] });
+      await frame(); await frame(); scroller().scrollTop = 0; await frame();
+    }, [dark, promptStyle, mono]);
+    await shot(page, `lines-prompt-${theme}-${promptStyle}`);
+  }
+  check("lines: no errors", errors.length === 0, errors);
+  await close();
+}
+
 const longThread = () => long("500 turns", false);
 const longThreadWithFigures = () => long("500 turns with figures", true);
 
@@ -586,7 +685,7 @@ async function keyboard() {
   await close();
 }
 
-const parts = { looks, appearance, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+const parts = { looks, appearance, lines, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

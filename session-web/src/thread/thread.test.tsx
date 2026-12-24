@@ -100,7 +100,8 @@ describe("a turn", () => {
     page.reset(turn([], { id: "a", prompt: { text: "**x** <b>", images: 2, time: TIME } }), turn([], { id: "b", prompt: null }));
     expect(page.root.querySelectorAll(".prompt")).toHaveLength(1);
     expect(page.root.querySelector(".prompt-text")!.innerHTML).toBe("**x** &lt;b&gt;");
-    expect(page.root.querySelector(".prompt-foot")!.textContent).toContain("2 images");
+    expect(page.root.querySelector(".prompt-meta")!.textContent).toContain("2 images");
+    expect(page.root.querySelector(".prompt-meta + .prompt-text")).not.toBeNull();
   });
 
   it("looks the same watched to its end as read back", () => {
