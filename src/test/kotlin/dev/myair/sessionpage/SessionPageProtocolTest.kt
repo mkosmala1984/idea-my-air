@@ -41,6 +41,7 @@ class SessionPageProtocolTest {
         "enlarged" to """{"type":"enlarged","open":true}""" to PageRequest.Enlarged(true),
         "interrupt" to """{"type":"interrupt"}""" to PageRequest.Interrupt,
         "scriptError" to """{"type":"scriptError","message":"m"}""" to PageRequest.ScriptError("m"),
+        "ended" to """{"type":"ended","message":"m"}""" to PageRequest.Ended("m"),
     )
 
     @Test

@@ -671,7 +671,8 @@ async function prose() {
 /** Selected text goes to the plugin by itself. The page only posts it, so nothing here comes near a clipboard. */
 async function selecting() {
   const { page, errors, close } = await open("t=light&stream=0", { width: 1000, height: 1200 });
-  const time = new Date().toISOString();
+  // Not the time of the day: at 22 it would be found where the table's 22 is looked for.
+  const time = new Date(2026, 0, 1, 14, 5).toISOString();
   const answer = "First words of the answer.\n\nSecond paragraph here.\n\n```kotlin\nfun a() {\n    b()\n}\n```\n\n| Name | Size |\n|---|---|\n| one | 11 |\n| two | 22 |\n\nLast line of it.";
   const patch = { file: "C:/a/Some.kt", hunks: [{ oldStart: 41, newStart: 41, lines: [" same", "-old", "+new"] }] };
   const tool = { kind: "tool", id: "e", name: "Edit", summary: "Some.kt", state: "done", input: { file_path: "C:/a/Some.kt" }, result: "result one\n  result two", truncated: false, patch };
@@ -1129,7 +1130,54 @@ async function dragging() {
   await close();
 }
 
-const parts = { looks, appearance, dragging, lines, prose, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+/** Threads whose drawn turns are near the edge of what is drawn, at many heights of the page. */
+async function measuring() {
+  const { page, errors, close } = await open("t=dark&stream=0", { width: 900, height: 700 });
+  await page.evaluate(() => {
+    const time = new Date().toISOString();
+    // Turns that begin with something that has a margin of its own: a text, a notice, a list, a heading, a diff, tool work.
+    const starts = ["An answer that begins the turn.", "- a list\n- of points", "# A heading", "> a quote", "```kt\nval a = 1\n```", "| a | b |\n|---|---|\n| 1 | 2 |"];
+    const tool = { kind: "tool", id: "t", name: "Edit", summary: "a.kt", state: "done", input: {}, result: "ok", truncated: false, patch: { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["-a", "+b"] }] } };
+    const items = (i) => i % 8 === 6 ? [tool] : i % 8 === 7 ? [{ kind: "notice", id: "n", level: "info", text: "A notice" }] : [{ kind: "text", id: "a", streaming: false, markdown: `${starts[i % 8]}\n\n${"Words of an answer. ".repeat(i * 7 % 90)}` }];
+    window.unprompted = (count) => Array.from({ length: count }, (_, i) => ({ id: `u${i}`, prompt: i % 5 ? null : { text: `Prompt ${i}`, images: 0, time }, state: "done", started: time, ended: time, items: items(i) }));
+    send({ type: "reset", dark: true, look: look(), turns: unprompted(8) });
+  });
+  const room = await page.evaluate(async () => {
+    await frame(); await frame();
+    const turns = [...document.querySelectorAll(".turn")];
+    const { top } = turns[0].getBoundingClientRect();
+    return { turns: turns.length, sum: turns.reduce((sum, t) => sum + t.getBoundingClientRect().height, 0), taken: turns.at(-1).getBoundingClientRect().bottom - top };
+  });
+  check("the turns take as much room together as each measured alone", room.turns === 8 && Math.abs(room.sum - room.taken) < 0.5, room);
+
+  let opened = 0;
+  for (let height = 600; height < 1000; height += 9) {
+    await page.setViewportSize({ width: 900, height });
+    const alive = await page.evaluate(async () => {
+      send({ type: "reset", dark: true, look: look({ fontSize: 18 }), turns: unprompted(60) });
+      await frame(); await frame();
+      for (let y = 0; y < 8 && document.querySelector(".turn"); y++) { scroller().scrollTop -= 1100; await frame(); }
+      for (let y = 0; y < 8 && document.querySelector(".turn"); y++) { scroller().scrollTop += 1100; await frame(); }
+      return !!document.querySelector(".turn") && left() <= 2;
+    });
+    if (!alive) break;
+    opened++;
+  }
+  check("a thread with turns without a prompt opens and scrolls at any height of the page", opened === 45 && errors.length === 0, { opened, errors, posted: await page.evaluate(() => posted.filter((m) => m.type === "ended").length) });
+  if (opened === 45) {
+    // An error no part of the thread catches.
+    await page.evaluate(async () => {
+      Element.prototype.getBoundingClientRect = () => { throw new Error("made up"); };
+      send({ type: "turn", turn: live("More") });
+      await frame(); await frame();
+    });
+    const said = await page.evaluate(() => posted.filter((m) => m.type === "ended").map((m) => m.message.split("\n")[0]));
+    check("a page that lost its thread says so once", said.length === 1 && said[0] === "Error: made up", said);
+  }
+  await close();
+}
+
+const parts = { looks, measuring, appearance, dragging, lines, prose, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

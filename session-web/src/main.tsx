@@ -8,8 +8,8 @@ import { showSample } from "./sample";
 
 const store = new ThreadStore();
 const bridge = installBridge(window, (message) => receive(store, message));
-// React reports what no Guard caught here and then takes the page down; the plugin must hear of it.
-createRoot(document.getElementById("root")!, { onUncaughtError: (error) => bridge.report(error) }).render(<App store={store} bridge={bridge} />);
+// What no Guard caught comes here after React has taken the thread down; the plugin says so and offers a new page.
+createRoot(document.getElementById("root")!, { onUncaughtError: (error) => bridge.end(error) }).render(<App store={store} bridge={bridge} />);
 
 // A plain browser opens the built file or the dev server. JCEF serves loadHTML from file:///jbcefbrowser/ or the address
 // the plugin gives.

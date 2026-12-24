@@ -51,7 +51,9 @@ export type PageMessage =
   | { type: "enlarged"; open: boolean }
   /** Escape was pressed in the page and nothing there took it. */
   | { type: "interrupt" }
-  | { type: "scriptError"; message: string };
+  | { type: "scriptError"; message: string }
+  /** An error left the page without the thread; only a new page shows it again. */
+  | { type: "ended"; message: string };
 
 type Fields = Record<string, unknown>;
 
@@ -168,9 +170,8 @@ function checkLook(value: unknown) {
   if (look.width !== null) within(1, 20000, look.width, "look.width");
 }
 
-/** The message in [json]; throws on anything the contract does not name. */
-export function parseMessage(json: string): PluginMessage {
-  const value: unknown = JSON.parse(json);
+/** [value] as a message; throws on anything the contract does not name. */
+export function checkMessage(value: unknown): PluginMessage {
   const message = tagged(value, "message", "type", contract.toPage);
   if (message.type === "reset") unique(list(message.turns, "reset.turns").map((t, i) => checkTurn(t, `reset.turns[${i}]`)), "reset.turns");
   if (message.type === "turn") checkTurn(message.turn, "turn.turn");

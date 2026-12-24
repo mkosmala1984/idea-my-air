@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { installBridge } from "./bridge";
-import { parseMessage, type PageMessage, type PluginMessage } from "./protocol";
+import { checkMessage, type PageMessage, type PluginMessage } from "./protocol";
 import { sampleTurns, streamTurn } from "./sample";
 import { PLAIN_LOOK, reduce, type Thread, type ThreadMessage } from "./store";
 import { text, tool, turn } from "./testing";
 
 const EMPTY: Thread = { epoch: 0, turns: [], dark: false, look: PLAIN_LOOK };
-const parse = (value: unknown) => parseMessage(JSON.stringify(value));
+const parse = (value: unknown) => checkMessage(JSON.parse(JSON.stringify(value)));
 
 describe("what the plugin sends", () => {
   it("is taken when it is as the contract says", () => {
@@ -94,5 +94,26 @@ describe("the bridge", () => {
     bridge.report(thrown);
     expect(posted).toHaveLength(1);
     expect(posted[0]).toMatchObject({ type: "scriptError", message: expect.stringContaining("nonsense") });
+  });
+
+  it("reports an error of the page's scripts, and not that sizes changed while they were told of", () => {
+    const { win, posted, connect } = page();
+    connect();
+    win.dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." }));
+    win.dispatchEvent(new ErrorEvent("error", { message: "Script error." }));
+    expect(posted).toEqual([{ type: "scriptError", message: "Script error." }]);
+  });
+
+  it("says that it ended when it cannot show the thread it is given", () => {
+    const { win, posted, bridge, connect } = page();
+    connect();
+    let thrown: unknown;
+    try {
+      win.mySession.apply('{"type":"reset","turns":3,"dark":false,"look":{}}');
+    } catch (error) {
+      thrown = error;
+    }
+    bridge.report(thrown);
+    expect(posted).toEqual([{ type: "ended", message: expect.stringContaining("reset.turns is not a list") }]);
   });
 });

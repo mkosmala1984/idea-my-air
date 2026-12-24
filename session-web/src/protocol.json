@@ -16,7 +16,8 @@
     "copy": ["text"],
     "enlarged": ["open"],
     "interrupt": [],
-    "scriptError": ["message"]
+    "scriptError": ["message"],
+    "ended": ["message"]
   },
   "look": ["fontFamily", "fontSize", "textColor", "codeFamily", "codeColor", "promptStyle", "promptColor", "promptBold", "promptMarkdown", "width", "copySelection"],
   "promptStyles": ["block", "bubble", "plain"],

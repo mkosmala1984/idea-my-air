@@ -19,6 +19,19 @@ export function rangeAt(heights: readonly number[], top: number, bottom: number)
   return { first, last };
 }
 
+/**
+ * The turns to draw after [was] when measuring them has shown that [next] are the ones in sight. Turns only join, and at
+ * least as many as were drawn, up to all [count]: so whatever heights come out, measuring ends after a few rounds.
+ */
+export function widened(was: Range, next: Range, count: number): Range {
+  if (next.first >= was.first && next.last <= was.last) return was;
+  const drawn = was.last - was.first + 1;
+  return {
+    first: next.first < was.first ? Math.max(0, Math.min(next.first, was.first - drawn)) : was.first,
+    last: next.last > was.last ? Math.min(count - 1, Math.max(next.last, was.last + drawn)) : was.last,
+  };
+}
+
 export type Part = { turn: number } | { gap: number; after: number };
 
 /** The page from top to bottom: the turns of [ranges] and between them gaps as high as the turns left out. */

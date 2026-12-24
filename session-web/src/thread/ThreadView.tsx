@@ -7,7 +7,7 @@ import { Folds, FoldsContext } from "./folds";
 import { KeepPlace } from "./KeepPlace";
 import { watchScrollbars } from "./scrollbars";
 import { TurnView } from "./TurnView";
-import { estimate, parts, rangeAt, type Range } from "./window";
+import { estimate, parts, rangeAt, widened, type Range } from "./window";
 
 /** How far beyond the viewport turns are drawn, so a scroll finds them ready. */
 const OVERSCAN = 1000;
@@ -37,6 +37,10 @@ export function ThreadView({ thread }: { thread: Thread }) {
   const [range, setRange] = useState<Range>({ first: Math.max(0, turns.length - 3), last: turns.length - 1 });
   const [pins, setPins] = useState<{ selection: [string, string] | null; focus: string | null }>({ selection: null, focus: null });
   const [away, setAway] = useState(false);
+  /** What is drawn now, and whether that is what [settle] asked for last: then it goes on measuring instead of starting anew. */
+  const shown = useRef({ range, away });
+  shown.current = { range, away };
+  const measuring = useRef(false);
   const [folds] = useState(() => new Folds(() => (atEnd.current = false)));
 
   if (resizesTurns(measured.current, look)) heights.current = new Map();
@@ -61,7 +65,10 @@ export function ThreadView({ thread }: { thread: Thread }) {
     atEnd.current = true;
   }
 
-  /** Takes the drawn turns' heights, follows the end and draws the turns the viewport came to. */
+  /**
+   * Takes the drawn turns' heights, follows the end and draws the turns the viewport came to. Turns drawn for the first time
+   * have other heights than estimated, so it runs again after its own change, and then only adds turns ([widened]).
+   */
   const settle = useCallback(() => {
     const el = scroller.current!;
     if (el.clientWidth !== lastSize.current.width && !atEnd.current) keep.current!.restore();
@@ -71,8 +78,14 @@ export function ThreadView({ thread }: { thread: Thread }) {
     else if (distance() <= 2) atEnd.current = true;
     lastTop.current = el.scrollTop;
     const next = rangeAt(latest.current(), el.scrollTop - OVERSCAN, el.scrollTop + el.clientHeight + OVERSCAN);
-    setRange((was) => (was.first === next.first && was.last === next.last ? was : next));
-    setAway(!atEnd.current && distance() > NEAR_END);
+    const was = shown.current;
+    const range = measuring.current ? widened(was.range, next, latest.current().length) : next;
+    const away = !atEnd.current && distance() > NEAR_END;
+    measuring.current = range.first !== was.range.first || range.last !== was.range.last || away !== was.away;
+    if (measuring.current) {
+      setRange(range);
+      setAway(away);
+    }
     keep.current!.note();
   }, []);
 

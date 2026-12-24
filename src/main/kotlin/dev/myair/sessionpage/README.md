@@ -23,6 +23,7 @@ shows it. How it fits together is in `docs/internals/session-view.md`, "The tab"
 ## Invariants
 
 - The page is not trusted: every message is parsed strictly, and one that does not fit the contract is reported.
+- A page that lost the thread (`PageRequest.Ended`, or its process died) is closed and replaced only on the user's Show Again; the process and `SessionInput` do not depend on it.
 - The page opens nothing by itself; a web address must be http(s), a file must exist on this machine.
 - The host's listener runs under the host's lock, so nothing here waits for the page or the EDT there.
 
