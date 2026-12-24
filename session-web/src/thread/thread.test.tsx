@@ -2,6 +2,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openPage, text, TIME, tool, turn, type Page } from "../testing";
 import { sampleTurns } from "../sample";
+import { PLAIN_LOOK } from "../store";
 import { rowsOf } from "./DiffView";
 import { parts, rangeAt } from "./window";
 import { clock, duration } from "./work";
@@ -124,9 +125,33 @@ describe("a turn", () => {
 
 it("follows the theme and font size it is given", () => {
   page.reset();
-  page.apply({ type: "theme", dark: true, fontSize: 17 });
+  page.apply({ type: "theme", dark: true, look: { ...PLAIN_LOOK, fontSize: 17 } });
   expect(document.documentElement.dataset.theme).toBe("dark");
   expect(document.documentElement.style.fontSize).toBe("17px");
+});
+
+describe("the look the user set", () => {
+  const root = document.documentElement;
+
+  it("goes into the page, and back to the page's own when it is taken away", () => {
+    page.reset(turn([]));
+    page.apply({ type: "theme", dark: false, look: { ...PLAIN_LOOK, fontFamily: "Georgia", textColor: "#112233", promptColor: "#ffeecc", promptStyle: "bubble", promptBold: true, width: null } });
+    expect(root.style.getPropertyValue("--family")).toMatch(/^"Georgia", /);
+    expect(["--ink", "--prompt-ground", "--width"].map((name) => root.style.getPropertyValue(name))).toEqual(["#112233", "#ffeecc", "100vw"]);
+    expect(root.dataset).toMatchObject({ prompt: "bubble", promptWeight: "bold", promptGround: "own" });
+    page.apply({ type: "theme", dark: false, look: PLAIN_LOOK });
+    expect(["--family", "--ink", "--prompt-ground", "--width"].map((name) => root.style.getPropertyValue(name))).toEqual(["", "", "", "812px"]);
+    expect(root.dataset).toMatchObject({ prompt: "block", promptWeight: "normal", promptGround: "theme" });
+  });
+
+  it("shows a prompt as Markdown when asked to, with no HTML of its own", () => {
+    page.reset(turn([], { prompt: { text: "**x** <b>y</b>\nnext", images: 0, time: TIME } }));
+    page.apply({ type: "theme", dark: false, look: { ...PLAIN_LOOK, promptMarkdown: true } });
+    const prompt = page.root.querySelector(".prompt-text")!;
+    expect(prompt.querySelector("strong")!.textContent).toBe("x");
+    expect(prompt.querySelector("b")).toBeNull();
+    expect(prompt.textContent).toBe("x <b>y</b>\nnext");
+  });
 });
 
 it("keeps selected text selected while the answer grows", () => {

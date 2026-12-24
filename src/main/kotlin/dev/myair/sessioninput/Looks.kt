@@ -4,8 +4,10 @@ import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBTextArea
+import com.intellij.util.messages.Topic
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.myair.MyAirSettings
 import java.awt.Color
 import java.awt.Component
 import java.awt.Container
@@ -19,21 +21,63 @@ import javax.swing.SwingUtilities
 import javax.swing.text.DefaultCaret
 
 /**
- * The looks the thread, the prompt field and the requests share. The page's `.thread` in `session.css` has the same
- * width and margin, in `rem`, which is [fontSize].
+ * The looks the thread, the prompt field and the requests share, as [MyAirSettings.appearance] has them. The page gets the
+ * same width in pixels, and its `.thread` in `session.css` has the same margin, in `rem`, which is [fontSize].
  */
 object SessionLooks {
-    /** The widest the column gets, in font sizes, its margins included. */
-    const val WIDTH_EM = 58f
-
     /** The margin left and right of the column, in font sizes. */
     const val MARGIN_EM = 1.5f
+
+    private val appearance get() = MyAirSettings.getInstance().appearance
+
+    /** The IDE's own, for a session whose font the user did not choose. */
+    val ideFont: Font get() = JBUI.Fonts.label().biggerOn(1f)
 
     /** The size of the conversation's text and of the message field, in pixels. */
     val fontSize: Int get() = font.size
 
-    val font: Font get() = JBUI.Fonts.label().biggerOn(1f)
+    val font: Font get() {
+        val looks = appearance
+        val own = ideFont
+        val size = looks.fontSize ?: own.size
+        return looks.fontFamily?.let { UIUtil.getFontWithFallback(it, Font.PLAIN, size) } ?: if (size == own.size) own else own.deriveFont(size.toFloat())
+    }
+    val boldFont: Font get() = font.deriveFont(Font.BOLD)
+
+    /** The colour of the message being written, which follows the theme and the settings by itself. */
+    val textColor: Color = JBColor.lazy { appearance.text.of(!JBColor.isBright())?.color ?: UIUtil.getTextAreaForeground() }
+
+    /** The width of the column in a tab [available] pixels wide. */
+    fun columnWidth(available: Int): Int = minOf(available, appearance.columnWidth(fontSize) ?: available)
+
     val monoFont: Font get() = Font(EditorColorsManager.getInstance().globalScheme.editorFontName, Font.PLAIN, fontSize - 1)
+}
+
+/** Hears on the EDT that [MyAirSettings.appearance] changed. */
+fun interface SessionAppearanceListener {
+    fun appearanceChanged()
+
+    companion object {
+        @Topic.AppLevel
+        val TOPIC = Topic(SessionAppearanceListener::class.java, Topic.BroadcastDirection.NONE)
+    }
+}
+
+private const val FONT = "dev.myair.sessioninput.font"
+
+/** Gives the component [font], and again whenever [refreshFonts] finds it. */
+internal fun <T : JComponent> T.inFont(font: () -> Font): T = apply {
+    putClientProperty(FONT, font)
+    this.font = font()
+}
+
+/** Gives everything in [root] that is [inFont] its font as it is now, and lays [root] out for it. */
+internal fun refreshFonts(root: Component) {
+    @Suppress("UNCHECKED_CAST")
+    ((root as? JComponent)?.getClientProperty(FONT) as (() -> Font)?)?.let { root.font = it() }
+    if (root is Container) root.components.forEach(::refreshFonts)
+    root.revalidate()
+    root.repaint()
 }
 
 internal val ASK = JBColor(0xFFF6E0, 0x3A3221)
@@ -53,7 +97,7 @@ internal class ColumnLayout : LayoutManager {
 
     private fun column(parent: Container): Pair<Int, Int> {
         val margin = (SessionLooks.fontSize * SessionLooks.MARGIN_EM).toInt()
-        val width = minOf(parent.width, (SessionLooks.fontSize * SessionLooks.WIDTH_EM).toInt())
+        val width = SessionLooks.columnWidth(parent.width)
         return (parent.width - width) / 2 + margin to maxOf(0, width - 2 * margin)
     }
 
@@ -61,7 +105,7 @@ internal class ColumnLayout : LayoutManager {
         val child = parent.getComponent(0)
         val insets = parent.insets
         asked = child.preferredSize.height
-        return Dimension((SessionLooks.fontSize * SessionLooks.WIDTH_EM).toInt(), child.preferredSize.height + insets.top + insets.bottom)
+        return Dimension(SessionLooks.columnWidth(Int.MAX_VALUE).let { if (it == Int.MAX_VALUE) parent.width else it }, child.preferredSize.height + insets.top + insets.bottom)
     }
 
     override fun minimumLayoutSize(parent: Container) = Dimension(0, preferredLayoutSize(parent).height)
@@ -100,8 +144,7 @@ internal class ColumnLayout : LayoutManager {
 }
 
 /** Text of claude's shown as it is: it wraps, may be selected and is never read as HTML, as a label's would be. */
-internal fun wrapped(text: String, font: Font = SessionLooks.font, color: Color = UIUtil.getLabelForeground()) = JBTextArea(text).apply {
-    this.font = font
+internal fun wrapped(text: String, font: () -> Font = SessionLooks::font, color: Color = UIUtil.getLabelForeground()) = JBTextArea(text).inFont(font).apply {
     foreground = color
     isEditable = false
     isOpaque = false

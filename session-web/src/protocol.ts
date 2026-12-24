@@ -19,11 +19,21 @@ export interface Turn {
   started: string; ended: string | null; items: Item[];
 }
 
+/** How the thread looks, in one theme; null is the page's own font, its theme's colour and the whole width. */
+export interface Look {
+  fontFamily: string | null;
+  /** In CSS pixels, as [width] is: that of the column with its margins. */
+  fontSize: number;
+  textColor: string | null;
+  promptStyle: "block" | "bubble" | "plain"; promptColor: string | null; promptBold: boolean; promptMarkdown: boolean;
+  width: number | null;
+}
+
 export type PluginMessage =
-  | { type: "reset"; turns: Turn[]; dark: boolean; fontSize: number }
+  | { type: "reset"; turns: Turn[]; dark: boolean; look: Look }
   | { type: "turn"; turn: Turn }
   | { type: "delta"; turn: string; item: string; text: string }
-  | { type: "theme"; dark: boolean; fontSize: number }
+  | { type: "theme"; dark: boolean; look: Look }
   /** Escape was pressed beside the page while it shows an enlarged diagram. */
   | { type: "closeEnlarged" };
 
@@ -132,6 +142,28 @@ function checkTurn(value: unknown, where: string): string {
   return turn.id as string;
 }
 
+/** Nothing that could end a quoted name in a style; the plugin checks the same (Appearance.kt). */
+const FAMILY = /^[\p{L}\p{N} ._&'()+,-]{1,100}$/u;
+const COLOR = /^#[0-9a-f]{6}$/;
+
+function within(low: number, high: number, value: unknown, where: string) {
+  if (typeof value !== "number" || !(value >= low && value <= high)) fail(where, `is not a number from ${low} to ${high}`);
+}
+
+function matching(pattern: RegExp, value: unknown, where: string) {
+  if (typeof value !== "string" || !pattern.test(value)) fail(where, `is not allowed: ${JSON.stringify(value)}`);
+}
+
+function checkLook(value: unknown) {
+  const look = record(value, "look", contract.look);
+  if (look.fontFamily !== null) matching(FAMILY, look.fontFamily, "look.fontFamily");
+  within(1, 200, look.fontSize, "look.fontSize");
+  for (const name of ["textColor", "promptColor"]) if (look[name] !== null) matching(COLOR, look[name], `look.${name}`);
+  oneOf(contract.promptStyles, look.promptStyle, "look.promptStyle");
+  for (const name of ["promptBold", "promptMarkdown"]) is("boolean", look[name], `look.${name}`);
+  if (look.width !== null) within(1, 20000, look.width, "look.width");
+}
+
 /** The message in [json]; throws on anything the contract does not name. */
 export function parseMessage(json: string): PluginMessage {
   const value: unknown = JSON.parse(json);
@@ -141,7 +173,7 @@ export function parseMessage(json: string): PluginMessage {
   if (message.type === "delta") for (const name of contract.toPage.delta) is("string", message[name], `delta.${name}`);
   if ("dark" in message) {
     is("boolean", message.dark, "dark");
-    if (typeof message.fontSize !== "number" || !(message.fontSize > 0)) fail("fontSize", "is not a positive number");
+    checkLook(message.look);
   }
   return value as PluginMessage;
 }

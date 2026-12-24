@@ -13,7 +13,6 @@ import dev.myair.sessionview.Question
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.FlowLayout
-import java.awt.Font
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import javax.swing.JPanel
@@ -90,7 +89,7 @@ internal class QuestionCard(
         private val options: List<JToggleButton> = question.options.indices.map { i ->
             (if (question.multiSelect) JBCheckBox() else JBRadioButton()).plainText().apply {
                 isOpaque = false
-                font = SessionLooks.font
+                inFont(SessionLooks::font)
                 addActionListener { pick(index, i); update() }
             }
         }
@@ -113,10 +112,10 @@ internal class QuestionCard(
         init {
             isOpaque = false
             val several = if (question.multiSelect) "  (choose any number)" else ""
-            add(wrapped(question.text + several, SessionLooks.font.deriveFont(Font.BOLD)))
+            add(wrapped(question.text + several, SessionLooks::boldFont))
             question.options.forEachIndexed { i, option ->
                 add(options[i])
-                if (option.description.isNotBlank()) add(wrapped(option.description, JBUI.Fonts.label(), MUTED).apply {
+                if (option.description.isNotBlank()) add(wrapped(option.description, { JBUI.Fonts.label() }, MUTED).apply {
                     border = JBUI.Borders.emptyLeft(26)
                     isFocusable = false
                     onButtonClick { pick(index, i) }

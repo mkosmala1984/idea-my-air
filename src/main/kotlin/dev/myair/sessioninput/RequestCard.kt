@@ -9,7 +9,6 @@ import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
-import java.awt.Font
 import java.awt.KeyboardFocusManager
 import java.awt.Rectangle
 import java.awt.event.InputEvent
@@ -32,7 +31,7 @@ internal abstract class RequestCard(title: String, private val leave: () -> Unit
     private var waited = false
     private val arming = Timer(ARMING_MS) { waited = true; update() }.apply { isRepeats = false }
     private var others = 0
-    protected val title = wrapped(title, SessionLooks.font.deriveFont(Font.BOLD))
+    protected val title = wrapped(title, SessionLooks::boldFont)
 
     /** The request may be answered now. */
     protected val armed: Boolean get() = waited && isReady()

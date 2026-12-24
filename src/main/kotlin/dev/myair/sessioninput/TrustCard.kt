@@ -5,7 +5,6 @@ import com.intellij.util.ui.JBUI
 import dev.myair.prompt.Rounded
 import java.awt.BorderLayout
 import java.awt.FlowLayout
-import java.awt.Font
 import java.nio.file.Path
 import javax.swing.JPanel
 
@@ -26,7 +25,7 @@ class TrustCard(folder: Path, dir: Path, trust: () -> Unit, openInTerminal: () -
         add(Rounded(ASK, JBUI.scale(14), squareTop = false, ASK_LINE).apply {
             layout = BorderLayout(0, JBUI.scale(8))
             border = JBUI.Borders.empty(10, 14)
-            add(wrapped(trustQuestion(folder, dir), SessionLooks.font.deriveFont(Font.BOLD)), BorderLayout.NORTH)
+            add(wrapped(trustQuestion(folder, dir), SessionLooks::boldFont), BorderLayout.NORTH)
             add(wrapped(TRUST_MEANING), BorderLayout.CENTER)
             add(clear(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
                 add(button("Trust and Start", tooltip = "My Air remembers it for this folder") { trust() })
@@ -34,4 +33,7 @@ class TrustCard(folder: Path, dir: Path, trust: () -> Unit, openInTerminal: () -
             }, BorderLayout.SOUTH)
         })
     }
+
+    /** As [SessionInput.refreshLooks]. */
+    fun refreshLooks() = refreshFonts(this)
 }

@@ -74,10 +74,20 @@ Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their lead
 
 Plugin to page, `window.mySession.apply(json)`:
 
-- `{ type: "reset", turns, dark, fontSize }` shows a whole thread.
+- `{ type: "reset", turns, dark, look }` shows a whole thread.
 - `{ type: "turn", turn }` adds the turn or replaces the one of that id.
 - `{ type: "delta", turn, item, text }` appends to a streaming text item.
-- `{ type: "theme", dark, fontSize }`.
+- `{ type: "theme", dark, look }` changes the theme or the look; the line being read stays where it is.
+
+How the thread looks, set by the user and resolved by the plugin for the one theme:
+
+```
+Look   { fontFamily: string | null, fontSize, textColor: "#rrggbb" | null,
+         promptStyle: "block" | "bubble" | "plain", promptColor: "#rrggbb" | null, promptBold, promptMarkdown,
+         width: number | null }
+```
+
+`fontSize` and `width` are CSS pixels, `width` that of the column with its margins; null is the page's own font, the theme's colour, the whole page. Both sides check every value (a family's characters, a colour's form, a number's range), and the page puts none of them into a style as raw text.
 
 Page to plugin, `window.mySessionPost(json)`:
 

@@ -45,6 +45,7 @@ async function open(hash, viewport = { width: 1200, height: 900 }) {
     window.drawn = async () => { while (document.querySelector('[aria-label="Code, mermaid"]')) await frame(); await frame(); };
     // A diagram is in a shadow tree of its own.
     window.drawings = (within = document) => [...within.querySelectorAll(".picture")].map((e) => e.shadowRoot.querySelector("svg"));
+    window.look = (changes) => ({ fontFamily: null, fontSize: 14, textColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812, ...changes });
     window.send = (message) => mySession.apply(JSON.stringify(message));
   });
   await page.goto(`${PAGE}#${hash}`);
@@ -169,7 +170,7 @@ async function hostile() {
 async function figures() {
   const inThread = (page, list) => page.evaluate(async (list) => {
     const time = new Date().toISOString();
-    send({ type: "reset", dark: document.documentElement.dataset.theme === "dark", fontSize: 14, turns: list.map((markdown, i) => ({ id: `f${i}`, prompt: null, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", streaming: false, markdown }] })) });
+    send({ type: "reset", dark: document.documentElement.dataset.theme === "dark", look: look(), turns: list.map((markdown, i) => ({ id: `f${i}`, prompt: null, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", streaming: false, markdown }] })) });
     await frame(); await frame(); await drawn();
   }, list);
   const mermaid = (code) => `\`\`\`mermaid\n${code}\n\`\`\``;
@@ -329,7 +330,7 @@ async function figures() {
     const themed = await page.evaluate(async (dark) => {
       const svg = () => drawings().at(-1);
       const was = svg().id;
-      send({ type: "theme", dark, fontSize: 14 });
+      send({ type: "theme", dark, look: look() });
       let source = 0;
       for (let i = 0; i < 200 && svg().id === was; i++) { await frame(); if (document.querySelector('[aria-label="Code, mermaid"]')) source++; }
       return { redrawn: svg().id !== was, source, fill: getComputedStyle(svg().querySelector(".node rect")).fill };
@@ -338,6 +339,75 @@ async function figures() {
     check(`${theme} ${width}: figures, no errors`, errors.length === 0, errors);
     await close();
   }
+}
+
+/** Changes of the look: the line being read stays, the column never leaves the page, and each form of the user's messages. */
+async function appearance() {
+  const { page, errors, close } = await open("t=light&stream=0&turns=500", { width: 1200, height: 900 });
+  const place = await page.evaluate(async () => {
+    const text = (i) => Array.from({ length: 140 }, (_, n) => `w${i}x${n}`).join(" ");
+    const time = new Date().toISOString();
+    send({ type: "reset", dark: false, look: look(), turns: Array.from({ length: 300 }, (_, i) => ({ id: `m${i}`, prompt: { text: `**Prompt** ${i}\nand more`, images: 0, time }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", streaming: false, markdown: `${text(i)}\n\n${"- item\n".repeat(i % 20)}` }] })) });
+    await frame(); await frame();
+    scroller().scrollTop = scroller().scrollHeight * 0.5;
+    for (let i = 0; i < 5; i++) await frame();
+    // In the middle of a paragraph, three lines down.
+    const mid = [...document.querySelectorAll(".md p")].find((p) => p.getBoundingClientRect().top > 0);
+    scroller().scrollTop += mid.getBoundingClientRect().top + 60;
+    for (let i = 0; i < 5; i++) await frame();
+    const caret = document.caretPositionFromPoint(400, 12);
+    const top = () => { const r = document.createRange(); r.setStart(caret.offsetNode, caret.offset); r.setEnd(caret.offsetNode, caret.offset + 1); return r.getBoundingClientRect().top; };
+    const start = top();
+    const moved = {};
+    const steps = { larger: { fontSize: 17 }, largest: { fontSize: 24 }, wide: { fontSize: 24, width: null }, narrow: { fontSize: 14, width: 616 }, bubble: { width: 616, promptStyle: "bubble", promptBold: true }, markdown: { width: 616, promptMarkdown: true }, serif: { fontFamily: "Georgia" }, back: {} };
+    for (const [name, change] of Object.entries(steps)) {
+      send({ type: "theme", dark: false, look: look(change) });
+      let worst = 0;
+      for (let i = 0; i < 12; i++) { await frame(); worst = caret.offsetNode.isConnected ? Math.max(worst, Math.abs(top() - start)) : 9999; }
+      moved[name] = Math.round(worst * 10) / 10;
+    }
+    return { start, moved };
+  });
+  check("a change of size, width, font or prompt keeps the line being read", Object.values(place.moved).every((px) => px <= 2), place);
+
+  const steps = await page.evaluate(async () => {
+    const line = () => { const c = document.caretPositionFromPoint(400, 12); return [c.offsetNode.data?.slice(0, 8), c.offset]; };
+    const before = line();
+    for (const size of [15, 16, 17, 18, 19, 20, 19, 18, 17, 16, 15, 14]) { send({ type: "theme", dark: false, look: look({ fontSize: size }) }); for (let i = 0; i < 4; i++) await frame(); }
+    return { before, after: line() };
+  });
+  check("sizes up and down again end at the same line", JSON.stringify(steps.before) === JSON.stringify(steps.after), steps);
+
+  const end = await page.evaluate(async () => {
+    scroller().scrollTop = scroller().scrollHeight; await frame(); await frame();
+    const lefts = [];
+    for (const change of [{ fontSize: 22 }, { width: null }, {}]) { send({ type: "theme", dark: false, look: look(change) }); for (let i = 0; i < 5; i++) await frame(); lefts.push(left()); }
+    return lefts;
+  });
+  check("a reader at the end stays at the end through a change", end.every((px) => px <= 2), end);
+
+  for (const width of [1200, 500]) {
+    await page.setViewportSize({ width, height: 900 });
+    const columns = await page.evaluate(async () => {
+      const out = {};
+      for (const [name, wide] of [["616", 616], ["812", 812], ["4000", 4000], ["whole", null]]) {
+        send({ type: "theme", dark: false, look: look({ width: wide }) });
+        await frame(); await frame();
+        const box = document.querySelector(".turn").getBoundingClientRect();
+        out[name] = { width: Math.round(box.width + 42), even: Math.abs(box.left - (innerWidth - box.right)) < 0.2, sideways: scroller().scrollWidth - scroller().clientWidth };
+      }
+      return out;
+    });
+    const wanted = { 616: 616, 812: 812, 4000: 4000, whole: 4000 };
+    check(`${width}: the column is as wide as set, centred and never wider than the page`, Object.entries(columns).every(([name, c]) => c.width === Math.min(wanted[name], width) && c.even && c.sideways === 0), columns);
+  }
+  await page.setViewportSize({ width: 1000, height: 700 });
+  for (const [theme, dark, own] of [["light", false, "#fff2cc"], ["dark", true, "#4a3b12"]]) for (const style of ["block", "bubble", "plain"]) {
+    await page.evaluate(async ([dark, style, own]) => { send({ type: "theme", dark, look: look({ promptStyle: style, promptMarkdown: true, promptColor: own, fontFamily: "Georgia", fontSize: 16 }) }); await frame(); scroller().scrollTop = 0; await frame(); }, [dark, style, own]);
+    await shot(page, `appearance-${theme}-${style}`);
+  }
+  check("appearance: no errors", errors.length === 0, errors);
+  await close();
 }
 
 const longThread = () => long("500 turns", false);
@@ -355,7 +425,7 @@ async function long(name, figures) {
     const time = new Date().toISOString();
     const thread = Array.from({ length: 500 }, (_, i) => ({ id: `m${i}`, prompt: { text: `Prompt ${i + 1}`, images: 0, time }, state: "done", started: time, ended: time,
       items: [{ kind: "text", id: "a", streaming: false, markdown: `${text}\n\n${figure(i)}${"- item\n".repeat(i % 30)}\n\`\`\`kotlin\n${"val a = 1\n".repeat((i * 7) % 40)}\`\`\`\n\n${text}` }] }));
-    const json = JSON.stringify({ type: "reset", turns: thread, dark: false, fontSize: 14 });
+    const json = JSON.stringify({ type: "reset", turns: thread, dark: false, look: look() });
     const from = performance.now();
     mySession.apply(json);
     await frame(); await frame();
@@ -471,7 +541,7 @@ async function keyboard() {
   await close();
 }
 
-const parts = { looks, streaming, survival, hostile, figures, longThread, longThreadWithFigures, keyboard };
+const parts = { looks, appearance, streaming, survival, hostile, figures, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

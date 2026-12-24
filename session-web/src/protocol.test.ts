@@ -2,24 +2,31 @@ import { describe, expect, it } from "vitest";
 import { installBridge } from "./bridge";
 import { parseMessage, type PageMessage, type PluginMessage } from "./protocol";
 import { sampleTurns, streamTurn } from "./sample";
-import { reduce, type Thread, type ThreadMessage } from "./store";
+import { PLAIN_LOOK, reduce, type Thread, type ThreadMessage } from "./store";
 import { text, tool, turn } from "./testing";
 
-const EMPTY: Thread = { epoch: 0, turns: [], dark: false, fontSize: 14 };
+const EMPTY: Thread = { epoch: 0, turns: [], dark: false, look: PLAIN_LOOK };
 const parse = (value: unknown) => parseMessage(JSON.stringify(value));
 
 describe("what the plugin sends", () => {
   it("is taken when it is as the contract says", () => {
-    expect(() => parse({ type: "reset", turns: sampleTurns(), dark: true, fontSize: 13 })).not.toThrow();
-    expect(() => parse({ type: "theme", dark: true, fontSize: 13 })).not.toThrow();
+    expect(() => parse({ type: "reset", turns: sampleTurns(), dark: true, look: PLAIN_LOOK })).not.toThrow();
+    expect(() => parse({ type: "theme", dark: true, look: PLAIN_LOOK })).not.toThrow();
   });
 
   const whole = turn([tool("a", "Read")]);
   it.each<[string, unknown, RegExp]>([
     ["an unknown type", { type: "clear" }, /unknown type "clear"/],
     ["an inherited name as type", { type: "toString" }, /unknown type/],
-    ["an unknown field", { type: "theme", dark: true, fontSize: 13, zoom: 2 }, /unknown field zoom/],
-    ["a missing field", { type: "theme", dark: true }, /no field fontSize/],
+    ["an unknown field", { type: "theme", dark: true, look: PLAIN_LOOK, zoom: 2 }, /unknown field zoom/],
+    ["a missing field", { type: "theme", dark: true }, /no field look/],
+    ["a look without its size", { type: "theme", dark: true, look: { ...PLAIN_LOOK, fontSize: undefined } }, /no field fontSize/],
+    ["a font that would end its style", { type: "theme", dark: true, look: { ...PLAIN_LOOK, fontFamily: 'x"; } body { display: none' } }, /fontFamily is not allowed/],
+    ["a color that is more than one", { type: "theme", dark: true, look: { ...PLAIN_LOOK, textColor: "url(https://x.dev)" } }, /textColor is not allowed/],
+    ["a color of a message that is a name", { type: "theme", dark: true, look: { ...PLAIN_LOOK, promptColor: "red" } }, /promptColor is not allowed/],
+    ["a size that is a string", { type: "theme", dark: true, look: { ...PLAIN_LOOK, fontSize: "14px" } }, /fontSize is not a number/],
+    ["a width of nothing", { type: "theme", dark: true, look: { ...PLAIN_LOOK, width: 0 } }, /width is not a number/],
+    ["an unknown style of messages", { type: "theme", dark: true, look: { ...PLAIN_LOOK, promptStyle: "card" } }, /promptStyle is unknown/],
     ["an unknown field of a turn", { type: "turn", turn: { ...whole, model: "opus" } }, /unknown field model/],
     ["an unknown item kind", { type: "turn", turn: { ...whole, items: [{ kind: "image", id: "x" }] } }, /unknown kind "image"/],
     ["an unknown tool state", { type: "turn", turn: turn([{ ...tool("a", "Read"), state: "queued" as never }]) }, /state is unknown/],

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActionsContext } from "./actions";
 import { DarkContext, isEnlarged } from "./figures";
 import type { Bridge } from "./bridge";
@@ -15,11 +15,6 @@ export function App({ store, bridge }: { store: ThreadStore; bridge: Bridge }) {
   const [news, setNews] = useState("");
   const announce = useCallback((text: string) => setNews(text), []);
   const actions = useMemo(() => ({ ...bridge, announce }), [bridge, announce]);
-
-  useLayoutEffect(() => {
-    document.documentElement.dataset.theme = thread.dark ? "dark" : "light";
-    document.documentElement.style.fontSize = `${thread.fontSize}px`;
-  }, [thread.dark, thread.fontSize]);
 
   // A screen reader hears when a turn starts and ends, not every word of it.
   const last = thread.turns.at(-1);

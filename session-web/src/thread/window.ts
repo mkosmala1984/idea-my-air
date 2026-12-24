@@ -40,10 +40,10 @@ export function parts(heights: readonly number[], ranges: readonly Range[]): Par
   return out;
 }
 
-/** About how high [turn] will be, for a page [width] wide at [fontSize]; only the scrollbar shows the error. */
+/** About how high [turn] will be, in a column [width] wide at [fontSize]; only the scrollbar shows the error. */
 export function estimate(turn: Turn, width: number, fontSize: number): number {
   const line = fontSize * 1.6;
-  const perLine = Math.max(20, Math.min(width - 44, fontSize * 58) / (fontSize * 0.5));
+  const perLine = Math.max(20, (width - fontSize * 3) / (fontSize * 0.5));
   const lines = (text: string) => text.split("\n").reduce((n, l) => n + (l === "" ? 0.6 : Math.ceil(l.length / perLine)), 0);
   let height = fontSize * 2.6;
   if (turn.prompt) height += fontSize * 3.5 + Math.min(14, lines(turn.prompt.text)) * line;

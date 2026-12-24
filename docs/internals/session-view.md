@@ -99,7 +99,7 @@ A rewind followed by nothing, whose claude was then killed, leaves no trace in t
 - **Settings outlive the process.** Model, effort and mode belong to a process of claude, so what the user changed with the chips goes as flags to the next one (`SettingChips.flags`): a switch to the terminal must not turn "Ask" back into the user's default mode. Nothing keeps them over an IDE restart, as for a terminal.
 - **Requests** wait in `RequestQueue` and show one at a time. A card never takes the focus by itself; Alt+Up moves there and Alt+Down or Escape back. The number keys answer a permission and choose options; Enter sends the answers of questions, and on a permission does nothing but in the reason field, where it denies. For 500 ms after a card appears nothing in it answers, so a double click or a key meant for the card before cannot allow the next. A permission can be answered only once what it would do is shown: an edit or write is compared with the file as it is, read off the EDT. Input the card does not draw is listed, and a suggested change this build has no words for is shown as its JSON.
 - **Denying** sends claude who denied and the reason: a bare "no" was taken for a broken tool.
-- **Width:** `SessionLooks.WIDTH_EM` and `MARGIN_EM`, in font sizes, are those of `.thread` in the page's `session.css`, whose `rem` is the `fontSize` it gets: send it `SessionLooks.fontSize`.
+- **Width:** `SessionLooks.columnWidth` is the `width` the page gets, and `MARGIN_EM` the margin of `.thread` in its `session.css`; see [The look](#the-look).
 - Text of claude's never reaches a Swing label or tooltip as HTML (`plainText()`, `wrapped()`).
 
 To try it: `runIde`, then Tools › Try Session Input, which only the sandbox has. So is Tools › Paste Stand-in Image: from then on Ctrl+V in a message field pastes a drawn image and leaves the clipboard of the machine alone. That holds only in an active window: in an inactive one Swing pastes by itself, so `ui.sh key` refuses Ctrl+V there; `ui.sh drop` gives an image without a clipboard.
@@ -136,6 +136,18 @@ A session tab has a look, `SessionLook`: `TERMINAL` (the default) or `VIEW`. Set
 `SessionPage` holds `session/index.html` in JCEF. After the page's `ready` it gets the whole thread, taken under the host's lock (`SessionHost.withTurns`), so no change is lost or doubled; later changes are gathered for 30 ms (`PageQueue`). The page reaches nothing by itself: navigation and popups are refused, links go through the plugin, `openUrl` takes http(s) only and `openFile` only an existing file of this machine. A reader above the end stays there while an answer grows; a new prompt brings the end back. `openDiff` takes the edit back in the current file, or shows the edited parts alone when the file has changed there since.
 
 `ui.sh say session=<id> text='...'` sends a message to a session shown this way too.
+
+### The look
+
+One `SessionAppearance` (`sessioninput/Appearance.kt`) for all session views: font family, size and text colour, the user's messages (block, bubble or plain, background, bold, Markdown) and the width. Colours are set per theme. The defaults follow the IDE: its label font one pixel larger, the theme's colours, 58 font sizes of width.
+
+- **Where it is set:** Settings › Tools › My Air › Session View, where a choice shows in the open tabs at once and stays with Apply, or the header button (Terminal Font while the tab is in the terminal; also in the tab menu and Tools), which keeps every choice at once. The size also with Ctrl+wheel, when the IDE changes font sizes with it, and with the shortcuts of the editor's font size actions, the global ones included; they change it for all session views and keep it.
+- **Stored** in `myAir.xml` as one JSON text (`sessionAppearance`) of what differs from the defaults. One that cannot be read is an IDE error at the start, the views take the defaults, and the editor of the look says why above its button Reset to Defaults; only a choice of the user's there replaces it, a size shortcut does not.
+- **How it gets out:** `MyAirSettings` publishes `SessionAppearanceListener.TOPIC`; each `SessionView` gives its Swing parts their fonts anew (`refreshFonts`, for what was made with `inFont`) and sends the page a `theme`. The column's width is one number for both: `SessionAppearance.columnWidth`, cut to the tab on each side.
+- **The place being read:** `KeepPlace.tsx` notes the first line in sight before the change and scrolls it back after it, since the browser's own anchoring gives up when margins change. It keeps to the same letter through several changes, or each step would go up a little. Heights measured before are forgotten, as they no longer hold.
+- **Contrast** below 4.5:1, of the text on the page and on the messages' background, is warned of and allowed.
+- **Fonts offered** are those the browser finds too: the ones only the IDE's runtime brings (Inter, JetBrains Mono) are left out unless installed in Windows. Code keeps its font, at nine tenths of the size. Diagrams keep theirs too and scale with it.
+- A size or width in pixels does not follow the IDE's zoom; the defaults do.
 
 ## Checking against the real claude
 

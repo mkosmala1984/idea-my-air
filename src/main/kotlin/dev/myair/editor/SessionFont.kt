@@ -16,6 +16,7 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.FontInfo
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import dev.myair.sessioninput.showAppearancePopup
 import org.jetbrains.plugins.terminal.TerminalColumnSpacing
 import org.jetbrains.plugins.terminal.TerminalFontSettingsService
 import org.jetbrains.plugins.terminal.TerminalFontSize
@@ -412,33 +413,45 @@ fun showSessionFontPopup(anchor: Component?, dataContext: DataContext? = null) {
     }
 }
 
-/** Header button in a session tab to change terminal font, size and spacing with live preview. */
+private const val APPEARANCE = "Session View Appearance..."
+private const val APPEARANCE_DESCRIPTION = "Change the font, the look of your messages and the width of every session view"
+
+/** Header button in a session tab: the font of the terminal, or of a thread everything about its look, both with live preview. */
 internal class SessionFontHeaderAction(private val pane: SessionPane) :
     DumbAwareAction("Terminal Font", "Change terminal font family, size and spacing with live preview", AllIcons.Actions.MatchCase) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
-        // The thread has no terminal font.
-        e.presentation.isEnabled = !pane.showsThread
+        e.presentation.text = if (pane.showsThread) APPEARANCE else "Terminal Font"
+        if (pane.showsThread) {
+            e.presentation.description = APPEARANCE_DESCRIPTION
+            return
+        }
         val current = currentTerminalFont()
         e.presentation.description = "Terminal font: ${current.family} ${formatFontSize(current.size)} (click to change)"
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-        showSessionFontPopup(e.inputEvent?.component, e.dataContext)
+        if (pane.showsThread) showAppearancePopup(e.inputEvent?.component ?: pane.component)
+        else showSessionFontPopup(e.inputEvent?.component, e.dataContext)
     }
 }
 
-/** Opens the live terminal font popup from any session, plan, review or canvas tab's menu or ToolsMenu. */
+/** As the header's button, from any session, plan, review or canvas tab's menu or ToolsMenu. */
 class SessionFontPopupAction :
     DumbAwareAction("Terminal Font...", "Change terminal font family, size and spacing with live preview", AllIcons.Actions.MatchCase) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
-        e.presentation.isEnabledAndVisible = sessionPaneOf(e)?.showsThread == false
+        val pane = sessionPaneOf(e)
+        e.presentation.isEnabledAndVisible = pane != null
+        e.presentation.text = if (pane?.showsThread == true) APPEARANCE else "Terminal Font..."
+        e.presentation.description = if (pane?.showsThread == true) APPEARANCE_DESCRIPTION else templatePresentation.description
     }
 
     override fun actionPerformed(e: AnActionEvent) {
+        val pane = sessionPaneOf(e)
+        if (pane?.showsThread == true) return showAppearancePopup(pane.component)
         showSessionFontPopup(e.inputEvent?.component, e.dataContext)
     }
 }

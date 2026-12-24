@@ -5,11 +5,14 @@ import { App } from "./App";
 import { installBridge } from "./bridge";
 import type { Item, PageMessage, PluginMessage, ToolItem, Turn } from "./protocol";
 import { receive } from "./receive";
-import { ThreadStore } from "./store";
+import { PLAIN_LOOK, ThreadStore } from "./store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // jsdom lays nothing out, so there is nothing to observe either.
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+
+// Nor is there anything at a point.
+document.caretPositionFromPoint ??= () => null;
 
 export interface Page {
   root: HTMLElement;
@@ -40,7 +43,7 @@ export function openPage(): Page {
   };
   return {
     root: element, posted, apply, button,
-    reset: (...turns) => apply({ type: "reset", turns, dark: false, fontSize: 14 }),
+    reset: (...turns) => apply({ type: "reset", turns, dark: false, look: PLAIN_LOOK }),
     click: (name) => act(() => button(name).click()),
     close: () => {
       act(() => root.unmount());

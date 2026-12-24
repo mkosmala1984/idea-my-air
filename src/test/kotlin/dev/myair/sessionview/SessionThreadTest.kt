@@ -346,10 +346,10 @@ class SessionThreadTest {
              "patch":{"file":"f","hunks":[{"oldStart":3,"newStart":4,"lines":[" a","+b"]}]}},
             {"kind":"tool","id":"d","name":"Bash","summary":"","state":"running","input":{},"result":null,"truncated":false,"patch":null},
             {"kind":"notice","id":"e","level":"info","text":"n"}]}}"""
-        val sent = pageMessage(ThreadChange.TurnChanged(turn), dark = true, fontSize = 13).toString()
+        val sent = pageMessage(ThreadChange.TurnChanged(turn), dark = true, look = json("fontSize" to 13)).toString()
         assertEquals(JsonParser.parseString(expected), JsonParser.parseString(sent))
-        assertEquals("""{"type":"reset","turns":[],"dark":true,"fontSize":13}""", pageMessage(ThreadChange.Reset(emptyList()), true, 13).toString())
-        assertEquals("""{"type":"delta","turn":"t","item":"a","text":"<b>"}""", pageMessage(ThreadChange.Delta("t", "a", "<b>"), true, 13).toString())
+        assertEquals("""{"type":"reset","turns":[],"dark":true,"look":{"fontSize":13}}""", pageMessage(ThreadChange.Reset(emptyList()), true, json("fontSize" to 13)).toString())
+        assertEquals("""{"type":"delta","turn":"t","item":"a","text":"<b>"}""", pageMessage(ThreadChange.Delta("t", "a", "<b>"), true, json()).toString())
     }
 
     @Test fun `a long result is cut`() {

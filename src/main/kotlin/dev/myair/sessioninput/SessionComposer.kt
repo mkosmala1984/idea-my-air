@@ -71,7 +71,8 @@ internal class SessionComposer(
     private val edited: () -> Unit, parent: Disposable,
 ) : JPanel(VerticalLayout(JBUI.scale(4))) {
     val field = JBTextArea().apply {
-        font = SessionLooks.font
+        inFont(SessionLooks::font)
+        foreground = SessionLooks.textColor
         lineWrap = true
         wrapStyleWord = true
         isOpaque = false
@@ -118,7 +119,7 @@ internal class SessionComposer(
 
     private val waiting = clear(VerticalLayout(JBUI.scale(2))).apply { border = JBUI.Borders.empty(0, 14, 2, 14) }
     private val thumbnails = clear(WrapLayout(FlowLayout.LEFT, JBUI.scale(8), JBUI.scale(4)))
-    private val status = wrapped("", JBUI.Fonts.smallFont(), MUTED).apply { border = JBUI.Borders.empty(0, 14); isFocusable = false }
+    private val status = wrapped("", { JBUI.Fonts.smallFont() }, MUTED).apply { border = JBUI.Borders.empty(0, 14); isFocusable = false }
     private val stopButton = button("Stop", tooltip = "Interrupt Claude (Escape)") { stop() }
     private val sendButton: JButton = button("Send", primary = true) { submit() }
     private val card = Rounded(CARD, JBUI.scale(16), squareTop = false)
