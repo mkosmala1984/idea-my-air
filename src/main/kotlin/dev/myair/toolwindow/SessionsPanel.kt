@@ -498,7 +498,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
                     NewCanvasAction({ target.selectionPath?.let(::targetFolder) }, showFolderActions, editable),
                     NewBotAction({ target.selectionPath?.let(::targetFolder) }, showFolderActions, editable),
                     openInIdeaAction(openD), openInTerminalAction(openD), Separator.getInstance(),
-                    pinAction(service, sessions), settleAction(service, sessions), Separator.getInstance(), OpenInAnotherDirectoryAction(sessions), CopySessionReferenceAction(sessions), DistillContinueAction(sessions), SameSettingsAction(sessions), SaveAsPresetAction(sessions), ShowChangesVsBaseAction(sessions), TurnIntoPlanAction(sessions), AddCanvasAction(sessions),
+                    pinAction(service, sessions), settleAction(service, sessions), Separator.getInstance(), OpenInAnotherDirectoryAction(sessions), CopySessionReferenceAction(sessions), DistillContinueAction(sessions), SameSettingsAction(sessions), SaveAsPresetAction(sessions), ShowChangesVsBaseAction(sessions), TurnIntoPlanAction(sessions), TurnIntoClaudeProjectAction(sessions), AddCanvasAction(sessions),
                     Separator.getInstance(), nf, rn, del, Separator.getInstance(), *plans.toTypedArray(),
                 ),
                 "ClaudeSessionsPopup",
@@ -522,7 +522,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         remove.registerCustomShortcutSet(CommonShortcuts.getDelete(), pinned)
         val inList = { pinned.selectedValuesList }
         val pinnedPopup = DefaultActionGroup(
-            pinAction(service, inList), settleAction(service, inList), remove, Separator.getInstance(), OpenInAnotherDirectoryAction(inList), CopySessionReferenceAction(inList), DistillContinueAction(inList), SameSettingsAction(inList), SaveAsPresetAction(inList), ShowChangesVsBaseAction(inList), TurnIntoPlanAction(inList), AddCanvasAction(inList),
+            pinAction(service, inList), settleAction(service, inList), remove, Separator.getInstance(), OpenInAnotherDirectoryAction(inList), CopySessionReferenceAction(inList), DistillContinueAction(inList), SameSettingsAction(inList), SaveAsPresetAction(inList), ShowChangesVsBaseAction(inList), TurnIntoPlanAction(inList), TurnIntoClaudeProjectAction(inList), AddCanvasAction(inList),
         )
         pinned.addMouseListener(object : PopupHandler() {
             override fun invokePopup(comp: Component, x: Int, y: Int) {
@@ -718,7 +718,7 @@ class SessionsPanel(private val project: Project, toolWindow: ToolWindow) : Simp
         val group = DefaultActionGroup(
             pinAction(service, single), settleAction(service, single), remove, Separator.getInstance(),
             OpenInAnotherDirectoryAction(single), CopySessionReferenceAction(single), DistillContinueAction(single), SameSettingsAction(single), SaveAsPresetAction(single), ShowChangesVsBaseAction(single),
-            TurnIntoPlanAction(single), AddCanvasAction(single),
+            TurnIntoPlanAction(single), TurnIntoClaudeProjectAction(single), AddCanvasAction(single),
         )
         ActionManager.getInstance().createActionPopupMenu("ClaudePinnedPopup", group).component.show(comp, x, y)
     }

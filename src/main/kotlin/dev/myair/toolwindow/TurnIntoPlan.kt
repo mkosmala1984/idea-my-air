@@ -6,6 +6,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import dev.myair.claude.ClaudeSession
 import dev.myair.folders.ChangeSource
 import dev.myair.folders.Plan
@@ -14,7 +15,14 @@ import dev.myair.planview.PlanFiles
 import dev.myair.planview.PlanOpener
 import dev.myair.planview.PlanEditor
 import dev.myair.editor.planPrompt
+import dev.myair.editor.SessionTerminals
 import dev.myair.editor.turnIntoPlanMessage
+import dev.myair.editor.turnIntoProjectMessage
+import dev.myair.planview.TurnIntoProjectDialog
+import dev.myair.planview.restartAsCoordinator
+import dev.myair.planview.restartProblem
+import dev.myair.projects.ProjectsService
+import dev.myair.store.ClaudeProject
 import dev.myair.MyAirSettings
 import dev.myair.review.ReviewService
 import dev.myair.folders.inReviewOrCanvas
@@ -77,6 +85,52 @@ fun turnIntoPlan(project: Project, session: ClaudeSession) {
     // The plan tab's pane holds the process now, so closing the session's tab leaves it running; a tab not started yet
     // would start a second one when selected. A detached process has no tab to close.
     tab?.let { FileEditorManager.getInstance(it.project).closeFile(it.file) }
+}
+
+const val TURN_INTO_PROJECT_TOOLTIP = "A new plan in this session's folder, whose tasks this session hands to threads"
+
+/**
+ * Turns [session] into a new Claude project, a plan folder where the session shows, with the session as its coordinator. claude
+ * reads hooks only when it starts, so the session is started again in the plan tab; its conversation goes on.
+ */
+fun turnIntoClaudeProject(project: Project, session: ClaudeSession) {
+    val service = ClaudeSessionsService.getInstance()
+    check(canTurn(service.folders, session)) { "session ${session.id} lies in a plan, review or canvas, or manages a review or canvas" }
+    fun problem() = restartProblem("The session", session.id, sessionTabAndProcess(session.id).second)
+    problem()?.let { return Messages.showErrorDialog(project, it, "Turn into Claude Project") }
+    val parentId = service.folders.placeOf(session)
+    val interrupts = sessionTabAndProcess(session.id).second?.let(SessionTerminals.getInstance()::wouldInterrupt) == true
+    val note = "The session becomes the coordinator of a new plan: it hands the plan's tasks to threads, sessions working at the same time. " +
+        (if (interrupts) "It works now; it is started again, which interrupts its turn. " else "It is started again. ") + "Its conversation goes on."
+    val (name, start) = TurnIntoProjectDialog(project, parentId, session.title, note).ask() ?: return
+    // It may have moved or ended while the dialog was open.
+    problem()?.let { return Messages.showErrorDialog(project, it, "Turn into Claude Project") }
+    val (tab, running) = sessionTabAndProcess(session.id)
+    val folderId = UUID.randomUUID().toString()
+    val projects = ProjectsService.getInstance()
+    projects.create(folderId, ClaudeProject(start = start))
+    service.updateFolders(ChangeSource.UI) { it.createFolder(parentId, folderId, name, plan = Plan()).assign(session.id, folderId) }
+    val folders = service.folders
+    val folder = checkNotNull(folders.find(folderId))
+    val message = turnIntoProjectMessage(
+        folder, planPrompt(folders, folder, null, MyAirSettings.getInstance().briefs, manager = true), checkNotNull(projects.coordinatorPrompt(folderId)),
+    )
+    PlanFiles.getInstance().adopt(folderId, PlanManager(session.id, running?.cwd ?: session.cwd, running?.project ?: session.project, running?.profile?.name ?: session.profile), running, emptyList())
+    restartAsCoordinator(project, folderId) { message }
+    tab?.let { FileEditorManager.getInstance(it.project).closeFile(it.file) }
+}
+
+/** On a session's menu, under the same conditions as [TurnIntoPlanAction]: [turnIntoClaudeProject]. */
+class TurnIntoClaudeProjectAction(private val selected: () -> List<ClaudeSession>) :
+    DumbAwareAction("Turn into Claude Project...", TURN_INTO_PROJECT_TOOLTIP, AllIcons.Nodes.Related) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        val session = selected().singleOrNull()
+        e.presentation.isVisible = session != null
+        e.presentation.isEnabled = session != null && canTurnIntoPlan(session)
+    }
+
+    override fun actionPerformed(e: AnActionEvent) = turnIntoClaudeProject(e.project!!, selected().single())
 }
 
 /**

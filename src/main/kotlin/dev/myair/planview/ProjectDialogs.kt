@@ -91,6 +91,31 @@ class ProjectSettingsDialog(project: Project, dialogTitle: String, private val s
     }
 }
 
+/** Asks for the name of the Claude project, a plan folder under [parentId], that a session titled [sessionTitle] becomes, and who starts its threads. */
+class TurnIntoProjectDialog(project: Project, private val parentId: String?, sessionTitle: String, private val note: String) : DialogWrapper(project) {
+    private var name = sessionTitle
+    private var start = ThreadStartMode.AUTO
+
+    init {
+        title = "Turn into Claude Project"
+        setOKButtonText("Turn")
+        init()
+    }
+
+    override fun createCenterPanel() = panel {
+        row { comment(note, MAX_LINE_LENGTH_WORD_WRAP) }
+        row("Name:") {
+            textField().bindText(::name).align(AlignX.FILL).focused().validationOnApply {
+                folderNameProblem(ClaudeSessionsService.getInstance().folders, parentId, it.text, null)?.let(::error)
+            }
+        }
+        startModeRows(::start)
+    }
+
+    /** The name and start mode entered, or null when cancelled. */
+    fun ask(): Pair<String, ThreadStartMode>? = if (showAndGet()) name.trim() to start else null
+}
+
 /** What New Claude Project... asks for. */
 data class NewClaudeProject(val name: String, val goal: String?, val dir: Path, val start: ThreadStartMode)
 

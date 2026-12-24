@@ -422,8 +422,10 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
             <h2>Getting One</h2>
             <ul>
               <li><strong>New Claude Project...</strong> in the folder tree's menu asks for a name, the goal, a directory and who starts threads: the coordinator as it sees fit, or you from its proposals.</li>
+              <li><strong>Turn into Claude Project...</strong> on a session's menu makes the session the coordinator of a new plan and asks it to fill the plan from its conversation. The session is started again; its conversation goes on.</li>
               <li><strong>Coordinate Threads...</strong> on a plan (its menu in the tree, or the plan tab's header) turns an existing plan into one. Its manager is started again and its conversation goes on.</li>
             </ul>
+            <p>Or ask a session for one: it makes the project with <code>my_air_project_create</code> and may become its coordinator. A session that runs already hears of finished threads only after <strong>Restart Coordinator</strong> on the Threads card.</p>
             <h2>From Goal to Result</h2>
             <ol>
               <li>Tell the coordinator, in the terminal beside the plan, what you want done. It writes the tasks into the plan and starts threads on them, or leaves them under <strong>Suggested</strong> when the project is set to propose.</li>
@@ -595,6 +597,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <tr><td><code>my_air_folders_get</code> / <code>apply</code></td><td>Read and atomically edit the folder tree and file sessions.</td></tr>
               <tr><td><code>my_air_plan_get</code> / <code>apply</code></td><td>Read and atomically update milestones, tasks, requirements, questions, decisions, and constraints.</td></tr>
               <tr><td><code>my_air_plan_set_manager</code></td><td>Assign a session as a plan's manager.</td></tr>
+              <tr><td><code>my_air_project_create</code></td><td>Make a Claude project, in a new folder or from an existing plan.</td></tr>
               <tr><td><code>my_air_project_get</code> / <code>apply</code></td><td>Read a Claude project's settings, threads and memory; change settings, keep or drop notes, pause, resume, stop a thread.</td></tr>
               <tr><td><code>my_air_thread_start</code></td><td>Start a thread on a plan task, or wake the one it has.</td></tr>
               <tr><td><code>my_air_history_list</code> / <code>restore</code></td><td>List and restore snapshots of previous structure or plan changes.</td></tr>

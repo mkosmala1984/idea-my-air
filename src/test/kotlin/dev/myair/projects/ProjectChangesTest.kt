@@ -24,6 +24,17 @@ class ProjectChangesTest {
     }
 
     @Test
+    fun `a new project has the settings given and the defaults for the rest`() {
+        assertEquals(ClaudeProject(), ProjectChanges.newProject("{}"))
+        assertEquals(ClaudeProject(start = ThreadStartMode.PROPOSE, base = "main"), ProjectChanges.newProject("""{"start":"propose","base":"main"}"""))
+        fun refused(settings: String) = assertThrows(IllegalArgumentException::class.java) { ProjectChanges.newProject(settings) }.message
+        assertEquals("maxThreads must be in 1..10, was 11", refused("""{"maxThreads":11}"""))
+        assertEquals("unknown field(s) [threads]", refused("""{"threads":3}"""))
+        assertEquals("unknown field(s) [op]", refused("""{"op":"pause"}"""))
+        assertEquals("settings must be a JSON object", refused("[]"))
+    }
+
+    @Test
     fun `pause and resume change only that`() {
         assertEquals(before.copy(paused = true), edited("""[{"op":"pause"}]"""))
         assertEquals(before, edited("""[{"op":"pause"},{"op":"resume"}]"""))
