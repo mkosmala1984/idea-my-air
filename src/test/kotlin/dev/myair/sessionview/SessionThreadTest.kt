@@ -217,6 +217,58 @@ class SessionThreadTest {
         assertEquals(1, problems.size)
     }
 
+    private fun notices(turn: Turn) = turn.items.filterIsInstance<NoticeItem>().map { it.text }
+
+    @Test fun `changing model, effort or mode of an idle claude starts no work`() {
+        val thread = thread()
+        val replies = Recording("settings-idle").outputs().count { it.string("type") == "control_response" }
+        assertTrue(replies > 12, "$replies")
+        var idle = true
+        Recording("settings-idle").play(thread, until = { line ->
+            when (line.string("type")) {
+                "command_lifecycle" -> if (line.string("state") == "started") idle = false
+                "result" -> idle = true
+            }
+            assertEquals(!idle, thread.working, line.toString().take(200))
+            false
+        })
+        for (turns in listOf(thread.turns, history("settings-idle"))) {
+            assertEquals(listOf("Say only: one.", "Say only: two."), turns.map { it.prompt?.text })
+            assertEquals(listOf("Set model to sonnet (claude-sonnet-5-6)", "Set model to haiku (claude-haiku-5-5)"), notices(turns[0]))
+            assertEquals(emptyList(), notices(turns[1]))
+        }
+    }
+
+    @Test fun `a model changed while claude works is told after the turn, which goes on`() {
+        val thread = thread()
+        Recording("settings-working").play(thread, until = { "local_command_run" in it.toString() })
+        assertTrue(thread.working)
+        for (turns in listOf(live("settings-working"), history("settings-working"))) {
+            assertEquals(listOf("Run `sleep 6", "Say only: th"), turns.map { it.prompt!!.text.take(12) })
+            assertEquals(listOf(true, false, true, true), turns[0].items.map { it !is TextItem })
+            assertEquals(listOf("Set model to claude-haiku-4-5-20251001", "Set model to haiku (claude-haiku-5-5)"), notices(turns[0]))
+        }
+    }
+
+    @Test fun `a command answered without the model is a finished turn with its output`() {
+        for (turns in listOf(live("commands"), history("commands"))) {
+            val outputs = turns.filter { it.prompt!!.text.startsWith("/") }.associate { it.prompt!!.text to (it.items.single() as TextItem).markdown }
+            assertContains(outputs.getValue("/context"), "## Context Usage")
+            assertContains(outputs.getValue("/model sonnet"), "Set model to")
+            assertContains(outputs.getValue("/effort low"), "Set effort level to low")
+            assertTrue(turns.all { it.state == TurnState.DONE })
+        }
+    }
+
+    @Test fun `output of an idle claude is shown and leaves it idle`() {
+        val thread = thread()
+        fun event(json: String) = thread.event(JsonParser.parseString(json).asJsonObject)
+        event("""{"type":"user","uuid":"u","isReplay":true,"message":{"role":"user","content":"<local-command-stdout>Done so</local-command-stdout>"}}""")
+        event("""{"type":"assistant","uuid":"a","message":{"id":"m","model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}""")
+        assertFalse(thread.working)
+        assertEquals(listOf(TurnState.DONE to "Done so"), thread.turns.map { it.state to (it.items.single() as TextItem).markdown })
+    }
+
     @Test fun `images count and need no text`() = assertEquals(listOf(1 to false, 1 to true), live("image").map { it.prompt!!.images to it.prompt!!.text.isEmpty() })
 
     @Test fun `an API error fails the turn`() {

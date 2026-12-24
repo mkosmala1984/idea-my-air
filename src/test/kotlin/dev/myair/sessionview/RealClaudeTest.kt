@@ -15,6 +15,7 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -100,8 +101,10 @@ class RealClaudeTest {
             host.process.interrupt().get(5, TimeUnit.SECONDS)
         }
         assertEquals(TurnState.INTERRUPTED, interrupted.state)
-        log("mode ${host.process.setPermissionMode("acceptEdits").get()}, model ${host.process.setModel("haiku").get()}")
+        log("mode ${host.process.setPermissionMode("acceptEdits").get()}, model ${host.process.setModel("sonnet").get()}, then ${host.process.setModel("haiku").get()}")
         Thread.sleep(200)
+        assertFalse(host.working, "a changed model is no work")
+        assertEquals(2, host.turns.last().items.filterIsInstance<NoticeItem>().count { it.text.startsWith("Set model to") })
         log("registry after the turn: ${registry(host.process.pid)}")
 
         // Closed while a command runs: neither may outlive it.
