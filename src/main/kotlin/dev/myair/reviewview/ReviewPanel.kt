@@ -111,7 +111,7 @@ import javax.swing.JPanel
  * cards Summary, Explanation, Reviewers, Findings and Questions, each folding on a click on its head. Texts are edited
  * in place from the menus only ([ReviewEdit]); every change goes through [ReviewService.update] by id. [ReviewEditor]
  * hands it the review on every change; a card is built again only when what it shows changed.
- * [pane] is the manager's terminal, [managerRuns] whether its process runs, which Publish and Post to PR need.
+ * [pane] is the manager's session, [managerRuns] whether its process runs, which Publish and Post to PR need.
  */
 class ReviewPanel(
     private val project: Project, private val folderId: String, parent: Disposable, private val pane: () -> SessionPane?, private val managerRuns: () -> Boolean,
@@ -676,7 +676,7 @@ class ReviewPanel(
         render()
     }
 
-    private fun send(text: String) = check(checkNotNull(pane()) { "the review has no manager pane" }.send(text)) { "the manager's terminal shows no process" }
+    private fun send(text: String) = check(checkNotNull(pane()) { "the review has no manager pane" }.send(text)) { "the manager's session shows no process" }
 
     private fun openArea(edit: ReviewEdit) = open?.takeIf { it.edit == edit }?.component
 

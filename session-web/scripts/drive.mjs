@@ -1076,7 +1076,60 @@ async function keyboard() {
   await close();
 }
 
-const parts = { looks, appearance, lines, prose, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+/** The divider of a folder's tab dragged: the page gets other widths and heights, step by step. */
+async function dragging() {
+  const { page, errors, close } = await open("t=light&stream=0", { width: 900, height: 800 });
+  await page.evaluate(async () => {
+    const time = new Date().toISOString();
+    const text = (i) => Array.from({ length: 160 }, (_, n) => `w${i}x${n}`).join(" ");
+    send({ type: "reset", dark: false, look: look(), turns: Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, prompt: { text: `Prompt ${i}`, images: 0, time }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", streaming: false, markdown: `${text(i)}\n\n${"- item\n".repeat(i % 20)}` }] })) });
+    await frame(); await frame();
+    scroller().scrollTop = scroller().scrollHeight * 0.5;
+    for (let i = 0; i < 5; i++) await frame();
+    const mid = [...document.querySelectorAll(".md p")].find((p) => p.getBoundingClientRect().top > 0);
+    scroller().scrollTop += mid.getBoundingClientRect().top + 90;
+    for (let i = 0; i < 5; i++) await frame();
+    // The letter the page itself goes by: another one of the line may come to stand in the line before or after.
+    const thread = document.querySelector(".thread").getBoundingClientRect();
+    const caret = document.caretPositionFromPoint(thread.left + thread.width / 4, 12);
+    window.lineTop = () => { const r = document.createRange(); r.setStart(caret.offsetNode, caret.offset); r.setEnd(caret.offsetNode, caret.offset + 1); return caret.offsetNode.isConnected ? r.getBoundingClientRect().top : 9999; };
+    window.lineStart = lineTop();
+  });
+  const moved = {};
+  const drag = async (name, sizes) => {
+    let worst = 0;
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      worst = Math.max(worst, await page.evaluate(async () => { await frame(); await frame(); return Math.abs(lineTop() - lineStart); }));
+    }
+    moved[name] = Math.round(worst * 10) / 10;
+  };
+  await drag("narrower", Array.from({ length: 25 }, (_, i) => [900 - i * 23, 800]));
+  await drag("lower", Array.from({ length: 12 }, (_, i) => [348, 800 - i * 60]));
+  await drag("back", Array.from({ length: 25 }, (_, i) => [348 + i * 23, 140 + i * 27]));
+  await drag("at once", [[360, 800], [900, 300], [420, 800]]);
+  check("the line being read stays while the divider beside or above the page is dragged", Object.values(moved).every((px) => px <= 2), moved);
+
+  const end = [];
+  await page.evaluate(async () => { scroller().scrollTop = scroller().scrollHeight; await frame(); await frame(); });
+  for (const [width, height] of [[380, 800], [380, 120], [900, 700]]) {
+    await page.setViewportSize({ width, height });
+    end.push(await page.evaluate(async () => { for (let i = 0; i < 4; i++) await frame(); return left(); }));
+  }
+  // As when a font has just loaded: the text above got lower and the text in sight higher, before the page settled.
+  end.push(await page.evaluate(async () => {
+    const [above, last] = [...document.querySelectorAll(".turn")].slice(-2);
+    above.style.marginTop = "-4px";
+    last.style.paddingBottom = "24px";
+    scroller().scrollTop -= 2;
+    for (let i = 0; i < 6; i++) await frame();
+    return left();
+  }));
+  check("a reader at the end stays there while the divider is dragged or a font loads", end.every((px) => px <= 2) && errors.length === 0, { end, errors });
+  await close();
+}
+
+const parts = { looks, appearance, dragging, lines, prose, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

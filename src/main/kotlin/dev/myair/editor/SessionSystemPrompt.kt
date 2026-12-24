@@ -47,6 +47,10 @@ val figuresPrompt: String by lazy {
         .use { String(it.readAllBytes(), Charsets.UTF_8) }.trim()
 }
 
+/** What a session's prompt file holds: the prompt of its [folder], and after it, in the view, the figures; null for nothing. */
+fun sessionPrompt(folder: String?, look: SessionLook): String? =
+    listOfNotNull(folder, figuresPrompt.takeIf { look == SessionLook.VIEW }).joinToString("\n\n").ifEmpty { null }
+
 /** A new session's place in a plan, chosen where it was started: the plan folder it is filed in, and the task if one. */
 data class PlanStart(val folderId: String, val taskId: String?)
 

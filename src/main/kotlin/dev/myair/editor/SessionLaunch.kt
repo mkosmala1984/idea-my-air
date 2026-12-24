@@ -49,6 +49,10 @@ fun relaunch(first: SessionLaunch, sessionId: String, hasTranscript: Boolean): S
     else -> first.copy(start = SessionStart.New(sessionId), prompt = null)
 }
 
+/** [launch] in a terminal, which takes one message on its command line, with [messages] sent before it started. */
+fun withMessages(launch: SessionLaunch, messages: List<String>): SessionLaunch =
+    if (messages.isEmpty()) launch else launch.copy(prompt = (listOfNotNull(launch.prompt) + messages).joinToString("\n\n"))
+
 /** The transcript a session goes on in: `--resume` from another folder copies it there, and the copy written last counts. */
 fun transcriptOf(sessionId: String, claudeHome: Path): Path? = transcripts(sessionId, claudeHome).maxByOrNull { it.toFile().lastModified() }
 

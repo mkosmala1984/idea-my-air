@@ -88,4 +88,11 @@ class SessionLaunchTest {
         assertNull(terminalMode(screen("❯ auto mode on")))
         assertNull(terminalMode(screen("Do you want to proceed?")))
     }
+
+    @Test
+    fun `messages sent before the terminal started follow the first one on its command line`() {
+        assertEquals(first, withMessages(first, emptyList()))
+        assertEquals("-- say \"hi\"\nnow\n\nand\n\nthen", withMessages(first, listOf("and", "then")).prompt)
+        assertEquals(listOf("--resume", "s1", "--", "and"), withMessages(SessionLaunch(SessionStart.Resume("s1"), emptyList(), null), listOf("and")).args)
+    }
 }

@@ -167,7 +167,7 @@
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
     <action id="dev.myair.ToggleCanvasPanel" class="dev.myair.canvasview.ToggleCanvasPanelAction" text="Show Canvas Panel"
-            description="Show or hide the canvas page beside the manager's terminal">
+            description="Show or hide the canvas page beside the manager's session">
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
@@ -176,8 +176,8 @@
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
-    <action id="dev.myair.StackCanvasPanel" class="dev.myair.canvasview.StackCanvasPanelAction" text="Canvas Above Terminal"
-            description="Show the canvas page above the manager's terminal instead of beside it">
+    <action id="dev.myair.StackCanvasPanel" class="dev.myair.canvasview.StackCanvasPanelAction" text="Canvas Above Session"
+            description="Show the canvas page above the manager's session instead of beside it">
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>

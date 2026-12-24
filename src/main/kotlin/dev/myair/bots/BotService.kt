@@ -21,6 +21,7 @@ import dev.myair.actions.ownBranch
 import dev.myair.actions.rememberBase
 import dev.myair.botview.BotOpener
 import dev.myair.claude.ClaudeHomeWatcher
+import dev.myair.MyAirSettings
 import dev.myair.editor.ClaudeSessionVirtualFile
 import dev.myair.editor.SessionTerminals
 import dev.myair.editor.projectBase
@@ -91,6 +92,9 @@ class BotService(private val scope: CoroutineScope) : Disposable {
 
     /** This IDE's bot-run sessions that have not written their first message yet. */
     private val pending = ConcurrentHashMap.newKeySet<String>()
+
+    /** When a run here was last seen waiting for the user to trust its folder, which stops the time it has to start. */
+    private val waited = ConcurrentHashMap<String, Instant>()
 
     /** Trigger context remembered per run session id so `SessionTerminals` includes it in `botRunPrompt`. */
     private val runContext = ConcurrentHashMap<String, Pair<String, BotTrigger?>>()
@@ -340,8 +344,15 @@ class BotService(private val scope: CoroutineScope) : Disposable {
         for (record in active) {
             val own = record.ide == pid && record.ideStart == ideStart
             val file = runFiles[record.session]
-            val verdict = botVerdict(record, own, ideAlive(record.ide, record.ideStart), record.session in written, file != null, sessions.readAt) ?: continue
+            // Nothing starts before the user trusts the folder, so the time to start counts from the answer.
+            if (file != null && terminals.waitsForTrust(file)) {
+                waited[record.session] = Instant.now()
+                continue
+            }
+            val since = waited[record.session]?.let { record.copy(startedAt = it) } ?: record
+            val verdict = botVerdict(since, own, ideAlive(record.ide, record.ideStart), record.session in written, file != null, sessions.readAt) ?: continue
             pending.remove(record.session)
+            waited.remove(record.session)
             when (verdict) {
                 Verdict.Ran -> records.update(record.copy(state = BotRunState.RAN))
                 is Verdict.Failed -> {
@@ -468,6 +479,7 @@ class BotService(private val scope: CoroutineScope) : Disposable {
                     title = title,
                     claudeArgs = bot.claudeArgs(sessionId, effectivePrompt),
                     disabledMcpServers = bot.disabledMcpServers,
+                    look = MyAirSettings.getInstance().sessionLook,
                 )
                 SessionTerminals.getInstance().startDetached(file, checkNotNull(prep.project))
                 runFiles[sessionId] = file

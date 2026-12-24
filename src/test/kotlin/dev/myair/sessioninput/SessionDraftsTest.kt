@@ -33,6 +33,17 @@ class SessionDraftsTest {
     }
 
     @Test
+    fun `messages not sent after all stand in front of the draft kept for the session`() {
+        drafts.write("a", Draft("half a thought", listOf(image("x.png", 1))))
+        drafts.putBack("a", listOf(UserMessage("first", emptyList()), UserMessage("second", emptyList())))
+        val read = drafts.read("a")!!
+        assertEquals("first\nsecond\nhalf a thought", read.text)
+        assertEquals(listOf("x.png"), read.images.map { it.name })
+        drafts.putBack("b", listOf(UserMessage("alone", emptyList())))
+        assertEquals("alone", drafts.read("b")!!.text)
+    }
+
+    @Test
     fun `a removed image goes, and a sent message leaves nothing on the disk`() {
         drafts.write("a", Draft("x", listOf(image("1", 1), image("2", 2))))
         drafts.write("a", Draft("x", listOf(image("2", 2))))

@@ -178,4 +178,12 @@ class SessionSystemPromptTest {
         val message = turnIntoProjectMessage(folder, planPrompt(structure, folder, null, briefs = true, manager = true), "\n## Coordinating threads\n")
         listOf("from this conversation", "## Coordinating threads", "start none before I answer").forEach { assertTrue(it in message, it) }
     }
+
+    @Test
+    fun `a manager's own prompt comes first and the figures after it, in the session view only`() {
+        assertEquals("You manage the plan.\n\n$figuresPrompt", sessionPrompt("You manage the plan.", SessionLook.VIEW))
+        assertEquals("You manage the plan.", sessionPrompt("You manage the plan.", SessionLook.TERMINAL))
+        assertEquals(figuresPrompt, sessionPrompt(null, SessionLook.VIEW))
+        assertEquals(null, sessionPrompt(null, SessionLook.TERMINAL))
+    }
 }
