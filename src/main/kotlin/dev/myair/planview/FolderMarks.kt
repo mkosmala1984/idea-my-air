@@ -1,5 +1,6 @@
 package dev.myair.planview
 
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.project.ProjectManager
 import dev.myair.bots.BotService
@@ -29,8 +30,12 @@ fun folderKind(folder: Folder): FolderKind? = when {
     else -> null
 }
 
-/** Whether the plan of folder [folderId] is a Claude project. */
-fun planKind(folderId: String) = if (folderId in ProjectsService.getInstance().onDiskIds) FolderKind.PROJECT else FolderKind.PLAN
+/**
+ * Whether the plan of folder [folderId] is a Claude project. The platform asks for the icon of a restored tab on a background
+ * thread, maybe before there is a [ProjectsService], which only the EDT may make: a plan until then.
+ */
+fun planKind(folderId: String) =
+    if (folderId in ApplicationManager.getApplication().getServiceIfCreated(ProjectsService::class.java)?.onDiskIds.orEmpty()) FolderKind.PROJECT else FolderKind.PLAN
 
 /**
  * The state of every folder of [structure]: the one that matters most among [running], the sessions with a process, that
