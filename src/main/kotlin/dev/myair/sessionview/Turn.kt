@@ -1,0 +1,80 @@
+package dev.myair.sessionview
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import java.time.Instant
+
+enum class TurnState(val wire: String) { WORKING("working"), DONE("done"), INTERRUPTED("interrupted"), FAILED("failed") }
+
+enum class ToolState(val wire: String) { RUNNING("running"), DONE("done"), ERROR("error"), DENIED("denied") }
+
+enum class NoticeLevel(val wire: String) { INFO("info"), ERROR("error") }
+
+data class Prompt(val text: String, val images: Int, val time: Instant)
+
+/** [prompt] is null for a turn no message of the user started, e.g. one a finished background task woke. */
+data class Turn(
+    val id: String, val prompt: Prompt?, val state: TurnState, val started: Instant, val ended: Instant?, val items: List<Item>,
+)
+
+sealed interface Item {
+    val id: String
+}
+
+data class TextItem(override val id: String, val markdown: String, val streaming: Boolean) : Item
+
+/** [input] is empty while claude still writes it. [result] is cut at [MAX_RESULT_CHARS] characters, and then [truncated]. */
+data class ToolItem(
+    override val id: String, val name: String, val summary: String, val state: ToolState, val input: JsonObject,
+    val result: String? = null, val truncated: Boolean = false, val patch: Patch? = null,
+) : Item
+
+data class NoticeItem(override val id: String, val level: NoticeLevel, val text: String) : Item
+
+data class Patch(val file: String, val hunks: List<Hunk>)
+
+/** [lines] keep their leading ` `, `+` or `-`. */
+data class Hunk(val oldStart: Int, val newStart: Int, val lines: List<String>)
+
+const val MAX_RESULT_CHARS = 20_000
+
+/** What the page has to be told after an event, in order. */
+sealed interface ThreadChange {
+    data class Reset(val turns: List<Turn>) : ThreadChange
+    data class TurnChanged(val turn: Turn) : ThreadChange
+    data class Delta(val turn: String, val item: String, val text: String) : ThreadChange
+}
+
+/** The `window.mySession.apply` message of [change]; [dark] and [fontSize] are the page's looks, sent with a whole thread only. */
+fun pageMessage(change: ThreadChange, dark: Boolean, fontSize: Int): JsonObject = when (change) {
+    is ThreadChange.Reset -> json("type" to "reset", "turns" to change.turns.map(::turnJson).toJsonArray(), "dark" to dark, "fontSize" to fontSize)
+    is ThreadChange.TurnChanged -> json("type" to "turn", "turn" to turnJson(change.turn))
+    is ThreadChange.Delta -> json("type" to "delta", "turn" to change.turn, "item" to change.item, "text" to change.text)
+}
+
+fun turnJson(turn: Turn): JsonObject = json(
+    "id" to turn.id,
+    "prompt" to turn.prompt?.let { json("text" to it.text, "images" to it.images, "time" to it.time.toString()) },
+    "state" to turn.state.wire,
+    "started" to turn.started.toString(),
+    "ended" to turn.ended?.toString(),
+    "items" to turn.items.map(::itemJson).toJsonArray(),
+)
+
+private fun itemJson(item: Item): JsonObject = when (item) {
+    is TextItem -> json("kind" to "text", "id" to item.id, "markdown" to item.markdown, "streaming" to item.streaming)
+    is ToolItem -> json(
+        "kind" to "tool", "id" to item.id, "name" to item.name, "summary" to item.summary, "state" to item.state.wire, "input" to item.input,
+        "result" to item.result, "truncated" to item.truncated, "patch" to item.patch?.let(::patchJson),
+    )
+    is NoticeItem -> json("kind" to "notice", "id" to item.id, "level" to item.level.wire, "text" to item.text)
+}
+
+private fun patchJson(patch: Patch): JsonObject = json(
+    "file" to patch.file,
+    "hunks" to patch.hunks.map { hunk ->
+        json("oldStart" to hunk.oldStart, "newStart" to hunk.newStart, "lines" to JsonArray().apply { hunk.lines.forEach(::add) })
+    }.toJsonArray(),
+)
+
+private fun List<JsonObject>.toJsonArray() = JsonArray(size).also { forEach(it::add) }

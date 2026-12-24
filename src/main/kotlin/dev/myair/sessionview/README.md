@@ -1,0 +1,35 @@
+# sessionview
+
+## Overview
+
+A session My Air runs itself, without a terminal: the host of one `claude -p` over stream-json and the thread of turns
+the session view's page draws. No UI and no IDE services here. The protocol and what claude was seen to do are in
+`docs/internals/session-view.md`; the contract with the page in `docs/superpowers/specs/2026-12-24-session-view-design.md`.
+
+## Interface
+
+- `SessionHost.kt`: `SessionHost(listener, onProblem)`, the entry point: `load(transcript)`, `start(command, dir, env)`,
+  `send(text, images)`, `close(grace)`, `turns`, `working`, `queued`, `process`; `SessionHost.Listener`
+  (`changed`, `requested`, `requestWithdrawn`, `info`, `ended`), called under the host's lock.
+- `SessionProcess.kt`: `SessionProcess(command, dir, env, listener, onProblem)`: `start`, `send`, `interrupt`,
+  `setModel`, `setPermissionMode`, `allow`, `answer`, `deny`, `close`, `ended`, `pid`; `SessionProcess.Listener`,
+  `ProcessEnd`, `ControlRequestFailed`, `streamEnv(profile)`.
+- `ControlProtocol.kt`: `SessionStart` (`New`, `Resume`), `streamArgs(start, extra)`, `ImageAttachment`,
+  `SessionCapabilities`, `SlashCommand`, `ModelChoice`, `SessionInfo`, `PermissionRequest`, `Question`,
+  `QuestionOption`; the protocol's JSON (`ControlProtocol`, internal).
+- `SessionThread.kt`: `SessionThread(onProblem, now)`: `load(file)`, `sent`, `event(line)`, `notice`, `processEnded`,
+  `turns`, `working`, `queued`.
+- `Turn.kt`: `Turn`, `Prompt`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,
+  `pageMessage(change, dark, fontSize)`, `turnJson(turn)`, `MAX_RESULT_CHARS`.
+- `UserText.kt`, `Json.kt`: internal helpers.
+
+## Invariants
+
+- A permission is granted only by `allow` or `answer`; an unknown or unreadable control request gets an error response.
+- Live events and the transcript give a turn and an item the same id.
+- The session may be started elsewhere only once `close` completes. The caller checks that no other process runs the
+  session before `start`.
+
+## Verification
+
+- Run: `./gradlew test --tests 'dev.myair.sessionview.*'`; against the real claude see `docs/internals/session-view.md`.
