@@ -22,11 +22,13 @@ Sandbox log: `.intellijPlatform/sandbox/my-air/IU-2026.3/log_runIde/idea.log` (a
 
 The sandbox reads and writes your real `~/.my-air` and lists the sessions of `~/.claude`. `-PsandboxHome=<dir>` gives it a home of its own, to be filled with the `structure.json`, `plans/` and so on that a check needs (`<dir>/.claude/sessions` and `/projects` must exist); an entry in `<dir>/.claude/sessions/<n>.json` with the pid and `procStart` of any running process shows a session in any status. The `claude` started in its tabs still uses the real home.
 
-Drive the sandbox's UI with `tools/sandbox-ui/ui.sh` (its head lists the commands): it clicks, fills fields, sends prompts to sessions and takes screenshots from inside the sandbox's process, so neither the mouse nor the focus moves, and it loads itself only into a `runIde` IDE.
+Drive the sandbox's UI with `tools/sandbox-ui/ui.sh` (its head lists the commands): it clicks, fills fields, sends prompts to sessions and takes screenshots from inside the sandbox's process, so neither the mouse nor the focus moves, and it loads itself only into the `runIde` IDE of its own worktree, so sandboxes of several worktrees do not get in each other's way.
 
 ```bash
 bash tools/sandbox-ui/ui.sh tree w=0; bash tools/sandbox-ui/ui.sh click w=0 text='Open Plan'; bash tools/sandbox-ui/ui.sh shot w=0 file=C:/tmp/ide.png
 ```
+
+`ui.sh action id=<action id>` runs an action, `drop` gives a file to a text field, `theme` and `size` change the looks. What a check needs and users must not get goes into the plugin only under the system property `myair.sandbox`, which `runIde` alone sets, as Tools › Try Session Input does (`sessioninput/SandboxSessionInput.kt`: the session view's bottom part on a real session of haiku in the project's directory).
 
 The two JCEF pages are npm projects built into the plugin's resources, and the built file is committed: `canvas-web/` (canvas frames) and `session-web/` (a session's thread, `src/main/resources/session/index.html`; its contract with the plugin is `session-web/src/protocol.json`). After a change in one:
 
@@ -57,7 +59,7 @@ All state is read from files `claude` writes; the plugin talks to a `claude` pro
 
 ## How the pieces fit
 
-Packages under `dev.myair`, by feature: `claude` (reading `claude`'s files: `ClaudeSession`, scanner, registry, watcher), `store` (files in `~/.my-air` and `writeAtomically`), `folders` (folder model, `structure.json` store and history, MCP change lists), `mcp` (the toolset and its queries and JSON), `service` (`ClaudeSessionsService`, the taskbar board, tab re-targeting), `editor` (session tabs and `ClaudeSessionOpener`), `tabs` (finding tabs and windows, cross-IDE sync), `actions` (menu actions, worktrees, `Git`), `toolwindow` (the Claude Sessions panel), `prompt` (the new-session panel of the empty editor area), `planview` (the plan tab), `projects` (Claude projects: a plan's coordinator and its threads), `review` and `reviewview` (review folders and their tab), `canvas` and `canvasview` (canvas folders and their webview), `projects` (Claude projects: a plan whose manager runs its tasks as threads), `bots` and `botview` (autonomous bot folders, `SOUL.md`/`MEMORY.md`, triggers, `BotEditor`), `schedule` (scheduled tasks), `sessionview` (a session run over stream-json: its process and its thread), `dashboard`, `search`, `branchdiff`. Each package has a `README.md` with its own notes. Tests sit in the package of what they test. Classes named in `plugin.xml` and `my-air-mcp.xml` are found at runtime only, so a move must update them.
+Packages under `dev.myair`, by feature: `claude` (reading `claude`'s files: `ClaudeSession`, scanner, registry, watcher), `store` (files in `~/.my-air` and `writeAtomically`), `folders` (folder model, `structure.json` store and history, MCP change lists), `mcp` (the toolset and its queries and JSON), `service` (`ClaudeSessionsService`, the taskbar board, tab re-targeting), `editor` (session tabs and `ClaudeSessionOpener`), `tabs` (finding tabs and windows, cross-IDE sync), `actions` (menu actions, worktrees, `Git`), `toolwindow` (the Claude Sessions panel), `prompt` (the new-session panel of the empty editor area), `planview` (the plan tab), `projects` (Claude projects: a plan's coordinator and its threads), `review` and `reviewview` (review folders and their tab), `canvas` and `canvasview` (canvas folders and their webview), `projects` (Claude projects: a plan whose manager runs its tasks as threads), `bots` and `botview` (autonomous bot folders, `SOUL.md`/`MEMORY.md`, triggers, `BotEditor`), `schedule` (scheduled tasks), `sessionview` (a session run over stream-json: its process and its thread), `sessioninput` (the bottom of its view: the message field and the requests claude waits on), `dashboard`, `search`, `branchdiff`. Each package has a `README.md` with its own notes. Tests sit in the package of what they test. Classes named in `plugin.xml` and `my-air-mcp.xml` are found at runtime only, so a move must update them.
 
 `ClaudeHomeWatcher` feeds `ClaudeSessionsService` (application service), which refreshes on file events plus every 60 s, holds the session list and live statuses, re-targets open tabs by pid (`retarget`) and notifies the tool-window panels.
 
@@ -68,7 +70,7 @@ Feature internals live in `docs/internals/`; read the one for the area you are c
 | Watcher, terminal-backed session tabs, `ClaudeSessionOpener`, `TabsSync`, close confirmations | [sessions-and-tabs.md](docs/internals/sessions-and-tabs.md) |
 | New sessions in worktrees, session configurations (`presets.json`), the composer (`PromptPanel`) | [new-sessions.md](docs/internals/new-sessions.md) |
 | Session tree and pinned list, Session Context, Branch Diff integration | [session-ui.md](docs/internals/session-ui.md) |
-| Session view: the stream-json process, its protocol, the thread of turns | [session-view.md](docs/internals/session-view.md) |
+| Session view: the stream-json process, its protocol, the thread of turns, the message field and the requests | [session-view.md](docs/internals/session-view.md) |
 | Plan folders (`structure.json` v3-5), plan tab, plan managers | [plans.md](docs/internals/plans.md) |
 | Claude projects: a plan whose manager runs threads (`projects/`), reports, waking, memory | [projects.md](docs/internals/projects.md) |
 | Review folders, reviewers, `my_air_review_*` tools | [reviews.md](docs/internals/reviews.md) |

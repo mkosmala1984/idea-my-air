@@ -1,0 +1,118 @@
+package dev.myair.sessioninput
+
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.startup.ProjectActivity
+import com.intellij.openapi.ui.FrameWrapper
+import com.intellij.openapi.util.Disposer
+import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.JBTextArea
+import com.intellij.util.ui.JBUI
+import dev.myair.editor.claudeExecutable
+import dev.myair.editor.projectBase
+import dev.myair.sessionview.SessionHost
+import dev.myair.sessionview.SessionStart
+import dev.myair.sessionview.TextItem
+import dev.myair.sessionview.ThreadChange
+import dev.myair.sessionview.ToolItem
+import dev.myair.sessionview.streamArgs
+import dev.myair.sessionview.streamEnv
+import dev.myair.store.DEFAULT_PROFILE
+import dev.myair.store.Profile
+import java.awt.BorderLayout
+import java.awt.FlowLayout
+import java.nio.file.Path
+import java.util.UUID
+import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
+import javax.swing.JPanel
+
+private const val ACTION = "dev.myair.TrySessionInput"
+
+/** Adds Tools › Try Session Input, and only in the sandbox `runIde` starts, whose task sets `myair.sandbox`. */
+internal class SandboxStartup : ProjectActivity {
+    override suspend fun execute(project: Project) {
+        if (!System.getProperty("myair.sandbox").toBoolean()) return
+        val actions = ActionManager.getInstance()
+        synchronized(SandboxStartup::class.java) {
+            if (actions.getAction(ACTION) != null) return
+            val action = TrySessionInputAction()
+            actions.registerAction(ACTION, action)
+            (actions.getAction("ToolsMenu") as DefaultActionGroup).add(action)
+        }
+    }
+}
+
+/** A window with a [SessionInput] on a real session of haiku in the project's directory, its thread told as plain text. */
+private class TrySessionInputAction : DumbAwareAction("Try Session Input") {
+    override fun actionPerformed(e: AnActionEvent) {
+        val project = checkNotNull(e.project)
+        val frame = FrameWrapper(project, title = "Try Session Input")
+        val trial = Trial(projectBase(project), frame)
+        frame.component = trial.panel
+        frame.preferredFocusedComponent = trial.input.focusTarget
+        frame.show()
+        ApplicationManager.getApplication().executeOnPooledThread { trial.start(resume = false) }
+    }
+}
+
+private class Trial(private val dir: Path, parent: Disposable) {
+    private val session = UUID.randomUUID().toString()
+    private val thread = JBTextArea().apply { isEditable = false; lineWrap = true; border = JBUI.Borders.empty(12) }
+    val input = SessionInput(dir, parent)
+    private var host: SessionHost? = null
+    val panel = JPanel(BorderLayout()).apply {
+        preferredSize = JBUI.size(1000, 760)
+        add(clear(FlowLayout(FlowLayout.LEFT)).apply {
+            add(button("End session") { host!!.close() })
+            add(button("Resume session") { host!!.process.ended.thenRun { onEdt { ApplicationManager.getApplication().executeOnPooledThread { start(resume = true) } } } })
+        }, BorderLayout.NORTH)
+        add(JBScrollPane(thread), BorderLayout.CENTER)
+        add(input, BorderLayout.SOUTH)
+    }
+
+    init {
+        Disposer.register(parent) { host?.close() }
+    }
+
+    private fun onEdt(run: () -> Unit) = ApplicationManager.getApplication().invokeLater(run, ModalityState.any())
+
+    fun start(resume: Boolean) {
+        lateinit var started: SessionHost
+        val listener = object : SessionHost.Listener by input {
+            override fun changed(changes: List<ThreadChange>) {
+                input.changed(changes)
+                val text = started.turns.joinToString("\n\n") { turn ->
+                    "> ${turn.prompt?.text} [images ${turn.prompt?.images}] ${turn.state}\n" + turn.items.joinToString("\n") {
+                        when (it) {
+                            is TextItem -> it.markdown
+                            is ToolItem -> "${it.name} ${it.state}: ${it.summary}"
+                            else -> it.toString()
+                        }
+                    }
+                }
+                onEdt { thread.text = text; thread.caretPosition = text.length }
+            }
+
+            // Delegation leaves out what the interface has a body for.
+            override fun modeChanged(mode: String) = input.modeChanged(mode)
+        }
+        started = SessionHost(listener) { problem, cause -> logger<SessionInput>().warn(problem, cause) }
+        host = started
+        ApplicationManager.getApplication().invokeAndWait({ input.attach(started) }, ModalityState.any())
+        // The sandbox may have a home of its own, claude has the user's.
+        if (resume) Path.of(System.getenv("USERPROFILE"), ".claude", "projects").listDirectoryEntries().map { it.resolve("$session.jsonl") }.single { it.exists() }.let(started::load)
+        val start = if (resume) SessionStart.Resume(session) else SessionStart.New(session)
+        val command = listOf(claudeExecutable().path) + streamArgs(start, listOf("--model", "haiku", "--permission-mode", "manual", "--setting-sources", "", "--strict-mcp-config"))
+        started.start(command, dir, streamEnv(Profile(DEFAULT_PROFILE, dir))).whenComplete { capabilities, e ->
+            if (e == null) input.started(capabilities) else input.failed(words(e))
+        }
+    }
+}

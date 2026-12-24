@@ -9,6 +9,7 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JSpinner;
 import javax.swing.JTree;
+import javax.swing.TransferHandler;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import java.awt.Component;
@@ -18,6 +19,8 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.Window;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.Transferable;
 import java.awt.event.FocusEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -71,8 +74,15 @@ public class SandboxUi {
         serve(server, "/tree", args -> onEdt(() -> tree(window(args))));
         serve(server, "/shot", args -> onEdt(() -> shot(window(args), args.get("file"))));
         serve(server, "/click", SandboxUi::click);
-        serve(server, "/key", args -> onEdt(() -> key(window(args), args.get("key"))));
+        serve(server, "/key", args -> onEdt(() -> key(window(args), args.get("key"), args.getOrDefault("mods", ""))));
         serve(server, "/type", args -> onEdt(() -> type(window(args), args.get("text"))));
+        serve(server, "/drop", args -> onEdt(() -> drop(window(args), args)));
+        serve(server, "/action", args -> onEdt(() -> action(window(args), args.get("id"))));
+        serve(server, "/size", args -> onEdt(() -> {
+            window(args).setSize(Integer.parseInt(args.get("width")), Integer.parseInt(args.get("height")));
+            return "sized";
+        }));
+        serve(server, "/theme", args -> onEdt(() -> theme(args.get("name"))));
         serve(server, "/say", SandboxUi::say);
         serve(server, "/set", args -> onEdt(() -> set(window(args), args)));
         server.start();
@@ -280,11 +290,85 @@ public class SandboxUi {
         return hit;
     }
 
-    /** key=<VK_ name without the prefix>, such as ESCAPE or ENTER, to what has the window's focus. */
-    private static String key(Window window, String name) throws Exception {
+    /** key=<VK_ name without the prefix>, such as ESCAPE or ENTER, mods=<alt, ctrl, shift joined by +>, to what has the window's focus. */
+    private static String key(Window window, String name, String mods) throws Exception {
+        int held = 0;
+        for (var mod : mods.split("\\+")) held |= switch (mod) {
+            case "" -> 0;
+            case "alt" -> InputEvent.ALT_DOWN_MASK;
+            case "ctrl" -> InputEvent.CTRL_DOWN_MASK;
+            case "shift" -> InputEvent.SHIFT_DOWN_MASK;
+            default -> throw new IllegalArgumentException("no modifier " + mod);
+        };
+        int modifiers = held;
         int code = KeyEvent.class.getField("VK_" + name).getInt(null);
         char typed = code == KeyEvent.VK_ENTER || code == KeyEvent.VK_ESCAPE || code == KeyEvent.VK_DELETE ? (char) code : KeyEvent.CHAR_UNDEFINED;
-        return keys(window, to -> List.of(keyEvent(to, KeyEvent.KEY_PRESSED, code, typed), keyEvent(to, KeyEvent.KEY_RELEASED, code, typed)));
+        return keys(window, to -> List.of(
+            new KeyEvent(to, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers, code, typed),
+            new KeyEvent(to, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), modifiers, code, typed)));
+    }
+
+    /** file=<path> dropped on the text field nth, as from a file manager: the drop's data only, no mouse and no clipboard. */
+    private static String drop(Window window, Map<String, String> args) {
+        var fields = new ArrayList<Component>();
+        fields(window, fields);
+        var target = (javax.swing.JComponent) fields.get(Integer.parseInt(args.getOrDefault("nth", "0")));
+        var file = new File(args.get("file"));
+        if (!file.exists()) throw new IllegalArgumentException("no file " + file);
+        var data = new Transferable() {
+            public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[]{DataFlavor.javaFileListFlavor}; }
+            public boolean isDataFlavorSupported(DataFlavor flavor) { return DataFlavor.javaFileListFlavor.equals(flavor); }
+            public Object getTransferData(DataFlavor flavor) { return List.of(file); }
+        };
+        var support = new TransferHandler.TransferSupport(target, data);
+        var handler = target.getTransferHandler();
+        if (!handler.canImport(support)) throw new IllegalStateException(target.getClass().getSimpleName() + " does not take files");
+        return "dropped: " + handler.importData(support);
+    }
+
+    /** id=<of an action of the IDE or a plugin>, run as if chosen in a menu of the window. */
+    private static String action(Window window, String id) throws Exception {
+        var type = Class.forName("com.intellij.openapi.actionSystem.ActionManager", true, ideLoader());
+        var actionType = Class.forName("com.intellij.openapi.actionSystem.AnAction", true, ideLoader());
+        var manager = type.getMethod("getInstance").invoke(null);
+        var action = type.getMethod("getAction", String.class).invoke(manager, id);
+        if (action == null) throw new IllegalArgumentException("no action " + id);
+        Component from = window.getMostRecentFocusOwner() == null ? window : window.getMostRecentFocusOwner();
+        type.getMethod("tryToExecute", actionType, InputEvent.class, Component.class, String.class, boolean.class).invoke(manager, action, null, from, "MainMenu", false);
+        return "ran " + id;
+    }
+
+    /** name=<a theme as Settings lists it>, such as Light or Dark; an unknown one answers with the names. */
+    private static String theme(String name) throws Exception {
+        var type = Class.forName("com.intellij.ide.ui.LafManager", true, ideLoader());
+        var manager = type.getMethod("getInstance").invoke(null);
+        var themes = (Iterable<?>) ((kotlinSequence(type.getMethod("getInstalledThemes").invoke(manager))));
+        var names = new ArrayList<String>();
+        for (var theme : themes) {
+            var info = Class.forName("com.intellij.ide.ui.laf.UIThemeLookAndFeelInfo", true, ideLoader());
+            var called = (String) info.getMethod("getName").invoke(theme);
+            names.add(called);
+            if (!called.equals(name)) continue;
+            type.getMethod("setCurrentLookAndFeel", info, boolean.class).invoke(manager, theme, false);
+            type.getMethod("updateUI").invoke(manager);
+            return "theme " + called;
+        }
+        throw new IllegalArgumentException("no theme '" + name + "', there are " + names);
+    }
+
+    private static ClassLoader ideLoader() {
+        return shown().getFirst().getClass().getClassLoader();
+    }
+
+    private static Iterable<?> kotlinSequence(Object sequence) throws Exception {
+        if (sequence instanceof Iterable<?> list) return list;
+        var iterator = (java.util.Iterator<?>) Class.forName("kotlin.sequences.Sequence", true, ideLoader()).getMethod("iterator").invoke(sequence);
+        return () -> cast(iterator);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> java.util.Iterator<T> cast(java.util.Iterator<?> iterator) {
+        return (java.util.Iterator<T>) iterator;
     }
 
     /** Types text into what has the window's focus, such as a session's terminal clicked before. */
@@ -305,6 +389,12 @@ public class SandboxUi {
     private static String keys(Window window, Function<Component, List<KeyEvent>> events) {
         Component to = window.getMostRecentFocusOwner() == null ? window : window.getMostRecentFocusOwner();
         boolean inactive = !to.isFocusOwner();
+        if (inactive && !to.getClass().getName().contains("erminal")) {
+            // Swing's own components take keys only past the focus manager; the IDE's shortcuts do not see these.
+            var focus = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager();
+            events.apply(to).forEach(e -> focus.redispatchEvent(to, e));
+            return "sent to " + to.getClass().getSimpleName() + ", window inactive: IDE shortcuts do not work";
+        }
         if (inactive) for (var l : to.getFocusListeners()) l.focusGained(new FocusEvent(to, FocusEvent.FOCUS_GAINED));
         var queue = Toolkit.getDefaultToolkit().getSystemEventQueue();
         events.apply(to).forEach(queue::postEvent);

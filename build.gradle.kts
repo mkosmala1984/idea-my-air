@@ -61,5 +61,7 @@ tasks.test {
 
 // A sandbox with a home of its own reads and writes no ~/.my-air and lists no session of ~/.claude: ./gradlew runIde -PsandboxHome=C:/tmp/home
 tasks.named<JavaExec>("runIde") {
+    // Tools that only a check needs, such as Try Session Input, exist only with it (sessioninput/SandboxSessionInput.kt).
+    jvmArgs("-Dmyair.sandbox=true")
     providers.gradleProperty("sandboxHome").orNull?.let { jvmArgs("-Duser.home=$it") }
 }

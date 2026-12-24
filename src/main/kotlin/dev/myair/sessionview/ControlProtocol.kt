@@ -24,13 +24,18 @@ fun streamArgs(start: SessionStart, extra: List<String> = emptyList()): List<Str
 
 class ImageAttachment(val mediaType: String, val bytes: ByteArray)
 
+class UserMessage(val text: String, val images: List<ImageAttachment>)
+
 /** What `initialize` answers with: the slash commands and the models. */
 data class SessionCapabilities(val commands: List<SlashCommand>, val models: List<ModelChoice>, val permissionMode: String?)
 
 data class SlashCommand(val name: String, val description: String, val argumentHint: String)
 
-/** [value] is what `set_model` takes. */
-data class ModelChoice(val value: String, val displayName: String, val description: String)
+/** [value] is what `set_model` takes, [resolved] the model's own name, [efforts] the levels it knows: none when it has no effort. */
+data class ModelChoice(val value: String, val displayName: String, val description: String, val resolved: String, val efforts: List<String>)
+
+/** What the session works with now; [effort] is null for a model without one. */
+data class AppliedSettings(val model: String, val effort: String?)
 
 /** What `system/init` says at the start of every turn. [terminalCommands] work only in claude's terminal UI. */
 data class SessionInfo(val sessionId: String, val model: String, val permissionMode: String, val terminalCommands: List<String>)
@@ -96,9 +101,19 @@ internal object ControlProtocol {
 
     fun capabilities(response: JsonObject) = SessionCapabilities(
         response.objects("commands").map { SlashCommand(it.required("name"), it.string("description").orEmpty(), it.string("argumentHint").orEmpty()) },
-        response.objects("models").map { ModelChoice(it.required("value"), it.required("displayName"), it.string("description").orEmpty()) },
+        response.objects("models").map { modelChoice(it) },
         response.string("current_permission_mode"),
     )
+
+    private fun modelChoice(model: JsonObject) = ModelChoice(
+        model.required("value"), model.required("displayName"), model.string("description").orEmpty(), model.required("resolvedModel"),
+        model["supportedEffortLevels"]?.asJsonArray?.map { it.asString }.orEmpty(),
+    )
+
+    fun appliedSettings(response: JsonObject): AppliedSettings {
+        val applied = checkNotNull(response.obj("applied")) { "get_settings without the applied ones: ${response.toString().take(300)}" }
+        return AppliedSettings(applied.required("model"), applied.string("effort"))
+    }
 
     fun sessionInfo(init: JsonObject) = SessionInfo(
         init.required("session_id"), init.required("model"), init.required("permissionMode"),

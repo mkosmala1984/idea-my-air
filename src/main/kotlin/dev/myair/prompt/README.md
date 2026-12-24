@@ -26,8 +26,8 @@ look to name a new worktree branch. The start itself happens in `dev.myair.actio
   - `choiceOf(preset)`, `LastChoice` (the same choices, each nullable, the configuration by name, including `fanOut`), `Draft(text, choice, base)`, `Choice.toLast()`
   - `opening(presets, last, draft)`, `restore(presets, last)`, `branchTag(...)`, `modelLabel(model)`
   - `openingMessage(preset)`, `switchedMessage(text, from, to)`, `projectChoices(own, open, recent, exists)`, `LastChoice.present(exists)`, `dirName(dir)`
-- `PastedImages.kt`: `PASTED_IMAGES` (`~/.my-air/images`), `IMAGES_KEPT` (30 days), `pruneImages(dir, cutoff)`, `pastedMentions(content, dir)`, `mention(path)`.
-- `Composer.kt` (internal): the colours `CARD`, `BAR`, `SEND`, and `row(...)`, `Chip`, `Rounded`, `SendButton`, `choose(chip, items, selected, text, tag, title, search, chosen)` (a chip's list popup).
+- `PastedImages.kt`: `PASTED_IMAGES` (`~/.my-air/images`), `IMAGES_KEPT` (30 days), `pruneImages(dir, cutoff)`, `pastedMentions(content, dir)`, `mention(path)`, `buffered(image)`.
+- `Composer.kt` (internal): the colours `CARD`, `BAR`, `SEND`, and `row(...)`, `Chip`, `Rounded`, `SendButton`, `choose(chip, items, selected, text, tag, title, search, above, chosen)` (a chip's list popup). `sessioninput` uses them too.
 - `Clicks.kt` (internal): `onButtonClick` (a press and release in the component) and `onTextClick` (a press and release in one place of a selectable text), used instead of `mouseClicked`, which AWT leaves out when the pointer moves in between.
 
 ## Invariants

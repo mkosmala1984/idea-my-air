@@ -64,6 +64,7 @@
     <postStartupActivity implementation="dev.myair.bots.BotServiceStartup"/>
     <postStartupActivity implementation="dev.myair.projects.ProjectsServiceStartup"/>
     <postStartupActivity implementation="dev.myair.remote.RemoteStartup"/>
+    <postStartupActivity implementation="dev.myair.sessioninput.SandboxStartup"/>
     <editorEmptyStateComponentProvider implementation="dev.myair.prompt.PromptEmptyState"/>
     <notificationGroup id="My Air" displayType="BALLOON"/>
     <notificationGroup id="My Air Scheduled Tasks" displayType="STICKY_BALLOON"/>

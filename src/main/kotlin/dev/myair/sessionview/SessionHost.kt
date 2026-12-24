@@ -20,12 +20,18 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
 
         /** At the start of every turn. Its session id is another one after `/clear`. */
         fun info(info: SessionInfo)
+
+        /** The permission mode changed within a turn, such as by a permission allowed with its suggestion. */
+        fun modeChanged(mode: String) {}
         fun ended(end: ProcessEnd)
     }
 
     private val lock = Any()
     private val thread = SessionThread(onProblem)
     private var started: SessionProcess? = null
+
+    /** The messages in [queued] with their images, by uuid. */
+    private val waiting = LinkedHashMap<String, UserMessage>()
 
     /** The running process, for its requests, model and mode; throws before [start]. */
     val process: SessionProcess get() = checkNotNull(synchronized(lock) { started }) { "the session has no process" }
@@ -35,6 +41,11 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
 
     /** The texts of messages sent and not taken up by claude yet, oldest first. */
     val queued: List<String> get() = synchronized(lock) { thread.queued.values.map { it.text } }
+
+    /** The messages claude had not taken up when it ended, oldest first: nobody has read them, so they are the user's to keep. */
+    var unread: List<UserMessage> = emptyList()
+        get() = synchronized(lock) { field }
+        private set
 
     /** Shows the transcript of a session no process runs. Reads the whole file, so never on the EDT. */
     fun load(transcript: Path) = synchronized(lock) { listener.changed(listOf(thread.load(transcript))) }
@@ -52,6 +63,7 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
         synchronized(lock) {
             process.send(uuid, text, images)
             thread.sent(uuid, text, images.size, Instant.now())
+            waiting[uuid] = UserMessage(text, images)
         }
         return uuid
     }
@@ -66,7 +78,11 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
     private inner class Events : SessionProcess.Listener {
         override fun event(line: JsonObject) = synchronized(lock) {
             tell(thread.event(line))
-            if (line.string("type") == "system" && line.string("subtype") == "init") listener.info(ControlProtocol.sessionInfo(line))
+            waiting.keys.retainAll(thread.queued.keys)
+            if (line.string("type") == "system") when (line.string("subtype")) {
+                "init" -> listener.info(ControlProtocol.sessionInfo(line))
+                "status" -> line.string("permissionMode")?.let(listener::modeChanged)
+            }
         }
 
         override fun requested(request: PermissionRequest) = synchronized(lock) { listener.requested(request) }
@@ -78,6 +94,8 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
         }
 
         override fun ended(end: ProcessEnd) = synchronized(lock) {
+            unread = waiting.values.toList()
+            waiting.clear()
             val problem = if (end.requested) null else "Claude ended unexpectedly (exit code ${end.exitCode}). ${end.stderr}".trim()
             tell(thread.processEnded("ended-${process.pid}", problem))
             listener.ended(end)

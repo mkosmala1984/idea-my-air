@@ -42,14 +42,22 @@ fun pastedMentions(content: Transferable, dir: Path): List<String>? = when {
 }
 
 /** `@path`, quoted when the path has a space. */
-fun mention(path: Path) = path.toString().let { if (it.any(Char::isWhitespace)) "@\"$it\"" else "@$it" }
+fun mention(path: Path) = mention(path.toString())
+
+fun mention(path: String) = if (path.any(Char::isWhitespace)) "@\"$path\"" else "@$path"
 
 private fun savePng(image: Image, dir: Path): Path {
+    val png = buffered(image)
+    dir.createDirectories()
+    return dir.resolve("${UUID.randomUUID()}.png").also { check(ImageIO.write(png, "png", it.toFile())) { "no PNG writer" } }
+}
+
+/** A pasted [image], whatever its kind, as pixels. */
+fun buffered(image: Image): BufferedImage {
     val width = image.getWidth(null)
     val height = image.getHeight(null)
     check(width > 0 && height > 0) { "pasted image has no size: ${width}x$height" }
     val png = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
     png.createGraphics().apply { drawImage(image, 0, 0, null); dispose() }
-    dir.createDirectories()
-    return dir.resolve("${UUID.randomUUID()}.png").also { check(ImageIO.write(png, "png", it.toFile())) { "no PNG writer" } }
+    return png
 }

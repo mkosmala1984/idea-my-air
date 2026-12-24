@@ -9,13 +9,14 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 ## Interface
 
 - `SessionHost.kt`: `SessionHost(listener, onProblem)`, the entry point: `load(transcript)`, `start(command, dir, env)`,
-  `send(text, images)`, `close(grace)`, `turns`, `working`, `queued`, `process`; `SessionHost.Listener`
-  (`changed`, `requested`, `requestWithdrawn`, `info`, `ended`), called under the host's lock.
+  `send(text, images)`, `close(grace)`, `turns`, `working`, `queued`, `unread` (what claude had not taken up when it
+  ended), `process`; `SessionHost.Listener` (`changed`, `requested`, `requestWithdrawn`, `info`, `modeChanged`, `ended`),
+  called under the host's lock.
 - `SessionProcess.kt`: `SessionProcess(command, dir, env, listener, onProblem)`: `start`, `send`, `interrupt`,
-  `setModel`, `setPermissionMode`, `allow`, `answer`, `deny`, `close`, `ended`, `pid`; `SessionProcess.Listener`,
-  `ProcessEnd`, `ControlRequestFailed`, `streamEnv(profile)`.
-- `ControlProtocol.kt`: `SessionStart` (`New`, `Resume`), `streamArgs(start, extra)`, `ImageAttachment`,
-  `SessionCapabilities`, `SlashCommand`, `ModelChoice`, `SessionInfo`, `PermissionRequest`, `Question`,
+  `setModel`, `setPermissionMode`, `setEffort`, `settings`, `allow`, `answer`, `deny`, `close`, `ended`, `pid`; `SessionProcess.Listener`,
+  `ProcessEnd`, `ControlRequestFailed` (`ClaudeEnded` when the process is gone), `streamEnv(profile)`.
+- `ControlProtocol.kt`: `SessionStart` (`New`, `Resume`), `streamArgs(start, extra)`, `ImageAttachment`, `UserMessage`,
+  `SessionCapabilities`, `SlashCommand`, `ModelChoice`, `AppliedSettings`, `SessionInfo`, `PermissionRequest`, `Question`,
   `QuestionOption`; the protocol's JSON (`ControlProtocol`, internal).
 - `SessionThread.kt`: `SessionThread(onProblem, now)`: `load(file)`, `sent`, `event(line)`, `notice`, `processEnded`,
   `turns`, `working`, `queued`.

@@ -1,6 +1,6 @@
 # Session view: the stream-json process and its thread
 
-`sessionview/` hosts a `claude -p` that speaks stream-json and turns what it says into the thread the session view draws. The design and the contract with the page are in `docs/superpowers/specs/2026-12-24-session-view-design.md`; no tab uses the package yet. Everything below was observed with claude 2.1.358 on Windows. The format is that of claude's Agent SDK, undocumented, and may change with a release.
+`sessionview/` hosts a `claude -p` that speaks stream-json and turns what it says into the thread the session view draws. The design and the contract with the page are in `docs/superpowers/specs/2026-12-24-session-view-design.md`; no tab uses the package yet. The bottom of the view, the message field and the requests, is `sessioninput/`, described at the end. Everything below was observed with claude 2.1.358 on Windows. The format is that of claude's Agent SDK, undocumented, and may change with a release.
 
 ## The process
 
@@ -16,7 +16,7 @@
 
 ```
 {"type":"user","message":{"role":"user","content":"text" | [text and image blocks]},"parent_tool_use_id":null,"uuid":"<ours>"}
-{"type":"control_request","request_id":"<ours>","request":{"subtype":"initialize" | "interrupt" | "set_model" | "set_permission_mode", ...}}
+{"type":"control_request","request_id":"<ours>","request":{"subtype":"initialize" | "interrupt" | "set_model" | "set_permission_mode" | "apply_flag_settings" | "get_settings", ...}}
 {"type":"control_response","response":{"subtype":"success","request_id":"<claude's>","response":{"behavior":"allow","updatedInput":{...},"updatedPermissions":[...]}}}
 {"type":"control_response","response":{"subtype":"success","request_id":"<claude's>","response":{"behavior":"deny","message":"..."}}}
 {"type":"control_response","response":{"subtype":"error","request_id":"<claude's>","error":"..."}}
@@ -24,6 +24,7 @@
 
 - The message's `uuid` becomes that of its transcript line, which is what joins the live thread with the transcript.
 - Images are base64 blocks (`source.type` `base64`), with or without text. A slash command goes as plain text.
+- **Effort** has no request of its own (`set_effort` is refused). `apply_flag_settings` with `{"settings":{"effortLevel":"low"}}` changes it for this session, and claude acknowledges a level it does not know too, changing nothing; `get_settings` answers with `applied` `{model, effort}`, so `setEffort` reads that back. `/effort` in a message works as well.
 - `AskUserQuestion` is answered by allowing it with its input plus `answers`, keyed by the question's text.
 - `updatedPermissions` are entries of the request's `permission_suggestions`, as claude worded them.
 
@@ -31,6 +32,8 @@
 
 - `control_request` / `can_use_tool` asks for a permission (`agent_id` when a subagent asks); `control_cancel_request` withdraws it, as an interrupt does. Any other subtype, and a request that cannot be read, gets an error response and a notice in the thread: nothing is ever allowed without the user. `control_response` answers our requests and also echoes our answers under claude's ids.
 - `system/init` comes at the start of every turn, with the session id, the model, the mode and `terminal_slash_commands` (`doctor`, `color`, `focus`, `reload-plugins`).
+- `system/status` with a `permissionMode` tells a mode changed within a turn, such as by a permission allowed with its suggestion.
+- `set_model` also prints a `user` line with `isReplay` and `local_command_run` (`Set model to ...`). When claude is idle no `result` follows it. The thread takes it for a turn that never ends, so `working` stays true until the next message's turn: to be fixed in `SessionThread`.
 - `command_lifecycle` says of a sent message that it is `queued`, `started`, then `completed` or `cancelled`. `started` is what begins a turn.
 - `stream_event` holds the API's partial events. The whole block follows as an `assistant` line, one per block, before its `content_block_stop`; its uuid is that of the transcript line.
 - `result` ends a turn. Interrupted: subtype `error_during_execution`, `terminal_reason` `aborted_streaming` or `aborted_tools`, after a user line `[Request interrupted by user...]`. An API error is a `result` with subtype `success` and `is_error`, after a `<synthetic>` assistant line with `is_api_error_message`.
@@ -72,6 +75,22 @@ Such a turn starts with an info notice (`Wake.kt`), the same live and from the t
 A rewind in the terminal (Esc Esc, `/rewind`) deletes nothing: the next message gets the line before the rewound one as its `parentUuid`. `rewoundLines` follows the parents from the last line and leaves out a message (a prompt, a wake, a compaction) off that path with everything after it. Being off the path is not enough by itself: results of parallel tools, hook output and the text of skills are side leaves of a talk nobody rewound. At a `compact_boundary`, whose parent is null, it goes on from `logicalParentUuid`, or from the line before when that one was written later. An unknown parent on the path is reported and the thread shown whole.
 
 A rewind followed by nothing, whose claude was then killed, leaves no trace in the tree, and the thread still shows the message; `/exit` writes lines on the new branch.
+
+## The message field and the requests
+
+`SessionInput` (`sessioninput/`) is one Swing component without knowledge of the page or the tab. Whoever holds it gives it each host (`attach`, before the start), what `start` answered (`started`), and passes the host's listener on to it. It outlives hosts, so a draft stays when the session goes to the terminal and back.
+
+- **Sending.** Enter sends, Shift+Enter breaks the line, Escape first closes the list and otherwise interrupts a working turn. The text goes away only when the host took the message. Messages claude had not read when it ended (`SessionHost.unread`) come back in front of the draft, with their images. A message sent to an idle claude is in the queue for a moment; it is shown as queued only after 400 ms.
+- **Lists.** `/` at the start of the message lists the commands of `initialize`; those `init` calls terminal-only are gray and refused, also when typed. `init` comes with the first turn only, so the names are kept in the application property `dev.myair.sessioninput.terminalCommands`; before the first session ever they are not marked. `@` lists what `git ls-files` gives (outside a repository a walk without hidden directories, at most 20 000 files), read on a pool thread anew for each `@`. The list never has the focus.
+- **Images** are attachments, other files `@` mentions. Claude's limits are met before sending: at most 2000 pixels a side and 3.7 MB, as a JPEG when a PNG is heavier. A clipboard that also has text pastes the text (spreadsheets give a picture along).
+- **Up** in an empty field walks back through the prompts of the thread, Down forward; an edited one is a draft and stays.
+- **Chips** show a change once claude took it, and read model and effort again after every turn. The effort chip is disabled, with the reason as its tooltip, for a model without levels.
+- **Requests** wait in `RequestQueue` and show one at a time. A card never takes the focus by itself; Alt+Up moves there and Alt+Down or Escape back. The number keys answer a permission and choose options; Enter sends the answers of questions, and on a permission does nothing but in the reason field, where it denies. For 500 ms after a card appears nothing in it answers, so a double click or a key meant for the card before cannot allow the next. A permission can be answered only once what it would do is shown: an edit or write is compared with the file as it is, read off the EDT. Input the card does not draw is listed, and a suggested change this build has no words for is shown as its JSON.
+- **Denying** sends claude who denied and the reason: a bare "no" was taken for a broken tool.
+- **Width:** `SessionLooks.WIDTH_EM` and `MARGIN_EM`, in font sizes, are those of `.thread` in the page's `session.css`, whose `rem` is the `fontSize` it gets: send it `SessionLooks.fontSize`.
+- Text of claude's never reaches a Swing label or tooltip as HTML (`plainText()`, `wrapped()`).
+
+To try it: `runIde`, then Tools › Try Session Input, which only the sandbox has.
 
 ## Checking against the real claude
 

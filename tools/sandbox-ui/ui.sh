@@ -1,26 +1,33 @@
 #!/usr/bin/env bash
-# Drives the sandbox IDE started by `gradlew runIde`: ui.sh <command> [name=value ...]
+# Drives the sandbox IDE started by `gradlew runIde` in this worktree: ui.sh <command> [name=value ...]
 #   ui.sh windows                          the shown windows with their numbers; without w=<number> a command takes the newest
 #   ui.sh tree                             the texts of a window with their places
 #   ui.sh click text='Pause'               also nth=1, button=right, count=2, drag=40 (pixels to the right), or x=.. y=..
 #   ui.sh set nth=0 value='My project'     a text field, combo box or spinner, counted from 0
 #   ui.sh say session=<id> text='Fix it'   a prompt to a session open in a tab; without text it presses Enter there
 #   ui.sh type text='hello'                into what has the focus
-#   ui.sh key key=ESCAPE
+#   ui.sh key key=ESCAPE                   also mods=alt (ctrl, shift, joined by +)
+#   ui.sh drop file=C:/tmp/a.png           a file dropped on text field nth=0, without the mouse or the clipboard
+#   ui.sh action id=dev.myair.TrySessionInput    an action by its id
+#   ui.sh size width=600 height=700        resizes a window
+#   ui.sh theme name=Light                 switches the theme; an unknown name lists them
 #   ui.sh shot file=C:/tmp/a.png
 #   ui.sh load                             puts a changed SandboxUi.java into the running IDE; the first command does it by itself
 set -euo pipefail
-port=${SANDBOX_UI_PORT:-64398}
 here=$(cd "$(dirname "$0")" && pwd)
+# Without the drive: the IDE writes it in another way.
+worktree=$(cd "$here/../.." && pwd | sed 's|^/[a-zA-Z]/|/|')
+# Sandboxes of other worktrees may run at the same time, each with a port of its own.
+port=${SANDBOX_UI_PORT:-$((64000 + $(echo "$worktree" | cksum | cut -d' ' -f1) % 1000))}
 command=$1; shift
 
 load() {
   local jbr out pid jar
   jbr=$(sed -n 's/^org.gradle.java.installations.paths=//p' "$here/../../gradle.properties" | tr -d '\r')
   pid=$("$jbr/bin/jcmd.exe" -l | tr -d '\r' | grep 'com.intellij.idea.Main' | while read -r id _; do
-    "$jbr/bin/jcmd.exe" "$id" VM.system_properties | grep -q '^idea.config.path=.*config_runIde' && echo "$id" || true
+    "$jbr/bin/jcmd.exe" "$id" VM.system_properties | grep -q "^idea.config.path=.*:$worktree/.*config_runIde" && echo "$id" || true
   done)
-  [ "$(echo "$pid" | grep -c .)" = 1 ] || { echo "expected one sandbox IDE, found: ${pid:-none}" >&2; exit 1; }
+  [ "$(echo "$pid" | grep -c .)" = 1 ] || { echo "expected one sandbox IDE of this worktree, found: ${pid:-none}" >&2; exit 1; }
   out="$here/../../build/sandbox-ui"
   jar="driver-$(date +%s).jar"
   mkdir -p "$out"
