@@ -30,7 +30,7 @@ Drive the sandbox's UI with `tools/sandbox-ui/ui.sh` (its head lists the command
 bash tools/sandbox-ui/ui.sh tree w=0; bash tools/sandbox-ui/ui.sh click w=0 text='Open Plan'; bash tools/sandbox-ui/ui.sh shot w=0 file=C:/tmp/ide.png
 ```
 
-`ui.sh action id=<action id>` runs an action, `drop` gives a file to a text field, `theme` and `size` change the looks. What a check needs and users must not get goes into the plugin only under the system property `myair.sandbox`, which `runIde` alone sets, as Tools › Try Session Input does (`sessioninput/SandboxSessionInput.kt`: the session view's bottom part on a real session of haiku in the project's directory).
+`ui.sh action id=<action id>` runs an action, `wheel` turns the mouse wheel, `drop` gives a file to a text field, `theme` and `size` change the looks. What a check needs and users must not get goes into the plugin only under the system property `myair.sandbox`, which `runIde` alone sets, as Tools › Try Session Input does (`sessioninput/SandboxSessionInput.kt`: the session view's bottom part on a real session of haiku in the project's directory).
 
 The two JCEF pages are npm projects built into the plugin's resources, and the built file is committed: `canvas-web/` (canvas frames) and `session-web/` (a session's thread, `src/main/resources/session/index.html`; its contract with the plugin is `session-web/src/protocol.json`). After a change in one:
 
@@ -39,7 +39,7 @@ cd session-web && npm ci && npm test && npm run build
 npm run drive -- C:/tmp/shots                                # session-web only: checks the built page in a headless Chrome of its own, with screenshots
 ```
 
-`session-web`'s page opened in a browser shows a sample thread; `#t=dark`, `#turns=500`, `#stream=0` and `#size=16` after the address pick a variant.
+`session-web`'s page opened in a browser shows a sample thread; `#t=dark`, `#turns=500`, `#stream=0`, `#size=16`, `#prompt=bubble` and `#markdown=1` after the address pick a variant.
 
 Tools › Install My Air Build and Restart (`InstallMyAirBuildAction`, shown only in a project with `build/distributions/my-air-*.zip`) installs that zip over the running My Air (`PluginInstaller.installAfterRestart`: the platform's startup script swaps the folder) and restarts the IDE without the platform's own question; it ends every `claude` running in its tabs, so it asks first when one of them works (`ExitConfirmation`).
 

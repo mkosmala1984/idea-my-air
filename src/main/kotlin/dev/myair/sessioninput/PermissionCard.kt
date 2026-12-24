@@ -60,7 +60,7 @@ internal class PermissionCard(
     fun show(text: PermissionText) {
         title.text = text.title
         content.removeAll()
-        text.notes.forEach { content.add(wrapped(it, JBUI.Fonts.label(), MUTED)) }
+        text.notes.forEach { content.add(wrapped(it, { JBUI.Fonts.label() }, MUTED)) }
         content.add(body(text.body))
         listenToKeys(content)
         shown = true
@@ -70,9 +70,9 @@ internal class PermissionCard(
     }
 
     private fun body(body: PermissionText.Body): Component = when (body) {
-        is PermissionText.Plain -> framed(wrapped(body.text, if (body.mono) SessionLooks.monoFont else SessionLooks.font))
+        is PermissionText.Plain -> framed(wrapped(body.text, if (body.mono) SessionLooks::monoFont else SessionLooks::font))
         is PermissionText.FileDiff -> clear(VerticalLayout(JBUI.scale(4))).apply {
-            add(wrapped(body.file, SessionLooks.monoFont, MUTED))
+            add(wrapped(body.file, SessionLooks::monoFont, MUTED))
             add(framed(DiffArea(body.lines.ifEmpty { listOf(" No change of the text") })))
         }
     }
@@ -108,7 +108,7 @@ internal class PermissionCard(
 /** The lines of a diff on the colours of what they add and remove. */
 private class DiffArea(private val lines: List<String>) : com.intellij.ui.components.JBTextArea(lines.joinToString("\n")) {
     init {
-        font = SessionLooks.monoFont
+        inFont(SessionLooks::monoFont)
         isEditable = false
         isOpaque = false
         border = JBUI.Borders.empty()

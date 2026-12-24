@@ -9,10 +9,14 @@ in `docs/internals/session-view.md`.
 ## Interface
 
 - `SessionInput.kt`: `SessionInput(dir, session, drafts, settings, parent, escaped)`, a panel and a `SessionHost.Listener`: `attach(host, session)` before the host
-  starts, `started(capabilities, flags)` or `failed(problem)` after, `insert(text)`, `settingsKept`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
+  starts, `started(capabilities, flags)` or `failed(problem)` after, `insert(text)`, `refreshLooks()`, `settingsKept`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
   content, so it goes to the south of a `BorderLayout`.
 - `TrustCard.kt`: `TrustCard`, the question whether to trust a folder, and `trustQuestion(folder, dir)`.
-- `Looks.kt`: `SessionLooks` (`WIDTH_EM`, `MARGIN_EM`, `fontSize`, fonts), shared with the page; colours and small Swing helpers.
+- `Appearance.kt`: `SessionAppearance` (`stored()`, `parse(stored)`, `columnWidth(fontSize)`, `resized(...)`) with `ThemeColor`, `Rgb`, `PromptStyle`,
+  `SessionWidth`: how every session view looks; `contrast(a, b)`, `contrastWarnings(looks)`. Pure; kept by `MyAirSettings`.
+- `AppearanceEditor.kt`: `AppearanceEditor(changed)`, its controls, and `showAppearancePopup(anchor)`.
+- `Looks.kt`: `SessionLooks` (`columnWidth(available)`, `MARGIN_EM`, `fontSize`, `ideFont`, fonts, `textColor`), the look as Swing takes it;
+  `SessionAppearanceListener.TOPIC`; `inFont` and `refreshFonts`, for parts that follow a change; colours and small Swing helpers.
 - Pure, covered by tests:
   - `Completion.kt`: `completionToken(text, caret)`, `completed(...)`, `matchingCommands`, `matchingFiles`, `calledCommand`,
     `withDirectories`, `fileChoice`.
@@ -31,6 +35,7 @@ in `docs/internals/session-view.md`.
 - Nothing is allowed but by a click or a number key in the card, not in its first 500 ms, and not before it shows what
   would be done.
 - The draft and its images are cleared only after the host took the message.
+- A component with a font of `SessionLooks` gets it through `inFont`, or it keeps the old one after a change of the look.
 - `attach` throws while the session before still runs.
 
 ## Side Effects

@@ -2,10 +2,10 @@
   "comment": "The session page's contract with the plugin (docs/superpowers/specs/2026-12-24-session-view-design.md). The page checks what it is given against these names, and the tests of both sides check their code against them; change both sides with it. Every document also has its type or kind.",
   "pageCalls": ["apply"],
   "toPage": {
-    "reset": ["turns", "dark", "fontSize"],
+    "reset": ["turns", "dark", "look"],
     "turn": ["turn"],
     "delta": ["turn", "item", "text"],
-    "theme": ["dark", "fontSize"],
+    "theme": ["dark", "look"],
     "closeEnlarged": []
   },
   "toPlugin": {
@@ -18,6 +18,8 @@
     "interrupt": [],
     "scriptError": ["message"]
   },
+  "look": ["fontFamily", "fontSize", "textColor", "promptStyle", "promptColor", "promptBold", "promptMarkdown", "width"],
+  "promptStyles": ["block", "bubble", "plain"],
   "turn": ["id", "prompt", "state", "started", "ended", "items"],
   "prompt": ["text", "images", "time"],
   "items": {

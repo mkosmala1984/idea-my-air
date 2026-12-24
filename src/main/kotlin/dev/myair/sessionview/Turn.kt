@@ -45,9 +45,9 @@ sealed interface ThreadChange {
     data class Delta(val turn: String, val item: String, val text: String) : ThreadChange
 }
 
-/** The `window.mySession.apply` message of [change]; [dark] and [fontSize] are the page's looks, sent with a whole thread only. */
-fun pageMessage(change: ThreadChange, dark: Boolean, fontSize: Int): JsonObject = when (change) {
-    is ThreadChange.Reset -> json("type" to "reset", "turns" to change.turns.map(::turnJson).toJsonArray(), "dark" to dark, "fontSize" to fontSize)
+/** The `window.mySession.apply` message of [change]; [dark] and [look] are how the page looks, sent with a whole thread only. */
+fun pageMessage(change: ThreadChange, dark: Boolean, look: JsonObject): JsonObject = when (change) {
+    is ThreadChange.Reset -> json("type" to "reset", "turns" to change.turns.map(::turnJson).toJsonArray(), "dark" to dark, "look" to look)
     is ThreadChange.TurnChanged -> json("type" to "turn", "turn" to turnJson(change.turn))
     is ThreadChange.Delta -> json("type" to "delta", "turn" to change.turn, "item" to change.item, "text" to change.text)
 }

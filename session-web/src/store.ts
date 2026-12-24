@@ -1,5 +1,8 @@
 // The thread the page shows, as the plugin's messages leave it. No React here, so tests drive it directly.
-import type { PluginMessage, Turn } from "./protocol";
+import type { Look, PluginMessage, Turn } from "./protocol";
+
+/** The page before the plugin says how it looks, and the plugin's defaults. */
+export const PLAIN_LOOK: Look = { fontFamily: null, fontSize: 14, textColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812 };
 
 /** What changes the thread. */
 export type ThreadMessage = Exclude<PluginMessage, { type: "closeEnlarged" }>;
@@ -9,15 +12,15 @@ export interface Thread {
   epoch: number;
   turns: readonly Turn[];
   dark: boolean;
-  fontSize: number;
+  look: Look;
 }
 
 export function reduce(thread: Thread, message: ThreadMessage): Thread {
   switch (message.type) {
     case "reset":
-      return { epoch: thread.epoch + 1, turns: message.turns, dark: message.dark, fontSize: message.fontSize };
+      return { epoch: thread.epoch + 1, turns: message.turns, dark: message.dark, look: message.look };
     case "theme":
-      return { ...thread, dark: message.dark, fontSize: message.fontSize };
+      return { ...thread, dark: message.dark, look: message.look };
     case "turn": {
       const at = lastIndex(thread.turns, message.turn.id);
       return { ...thread, turns: at < 0 ? [...thread.turns, message.turn] : replaced(thread.turns, at, message.turn) };
@@ -48,7 +51,7 @@ function replaced<T>(list: readonly T[], at: number, value: T): T[] {
 
 /** Holds the thread; listeners hear of any number of changes once per frame ([schedule]). */
 export class ThreadStore {
-  private thread: Thread = { epoch: 0, turns: [], dark: false, fontSize: 14 };
+  private thread: Thread = { epoch: 0, turns: [], dark: false, look: PLAIN_LOOK };
   private listeners = new Set<() => void>();
   private scheduled = false;
   private shown = this.thread;

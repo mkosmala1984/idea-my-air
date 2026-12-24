@@ -202,6 +202,9 @@ class SessionInput(
         show(working = false, queued = emptyList())
     }
 
+    /** Takes the font, size and width the user set just now. */
+    fun refreshLooks() = refreshFonts(this)
+
     /** Moves the focus to the request claude waits for, if any; false when there is none. */
     fun focusRequest(): Boolean {
         val shown = card ?: return false

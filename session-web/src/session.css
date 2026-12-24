@@ -15,7 +15,7 @@
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.6 Inter, "Segoe UI", sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.6 var(--family, Inter, "Segoe UI", sans-serif); }
 #root { position: relative; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mono, code, pre { font-family: var(--mono); font-size: 0.9rem; }
@@ -30,19 +30,29 @@ button:hover { border-color: var(--acc); }
 /* Positioned, or the hidden texts for screen readers scroll the document as well. */
 .scroller { position: relative; height: 100%; overflow: auto; }
 .scroller:focus-visible { outline-offset: -2px; }
-/* Centred in the page, not in what the scrollbar leaves of it: the message field below has no scrollbar and stands on the same lines. */
+/* --width comes with the look (look.ts); the field below gets the same. Centred in the page, not in what the scrollbar leaves of it: the message field below has no scrollbar and stands on the same lines. */
 .thread {
-  --col: min(58rem, 100vw); --left: calc((100vw - var(--col)) / 2);
-  max-width: 58rem; margin-left: var(--left); padding: 1.4rem calc(1.5rem - max(0px, var(--left) + var(--col) - 100%)) 0.6rem 1.5rem;
+  --col: min(var(--width), 100vw); --left: calc((100vw - var(--col)) / 2);
+  max-width: var(--width); margin-left: var(--left); padding: 1.4rem calc(1.5rem - max(0px, var(--left) + var(--col) - 100%)) 0.6rem 1.5rem;
 }
 .turn { overflow-wrap: anywhere; }
 /* The room after a turn: inside it, so its measured height is all it takes, and an element, not padding. With only the
    padding of a turn in sight the browser holds on to that turn's top, and a diagram drawn in it above the reader moves the page. */
 .turn::after { content: ""; display: block; height: 2.4rem; }
 
-.prompt { background: var(--soft); border-left: 3px solid var(--acc); border-radius: 0 6px 6px 0; padding: 0.6rem 1rem 0.45rem; margin-bottom: 1.1rem; }
+/* The user's message as a marked block; the look may make it a bubble or plain text, and bold. */
+.prompt { background: var(--prompt-ground, var(--soft)); border-left: 3px solid var(--acc); border-radius: 0 6px 6px 0; padding: 0.6rem 1rem 0.45rem; margin-bottom: 1.1rem; }
 .prompt-text { white-space: pre-wrap; font-weight: 500; }
 .prompt-text.cut { max-height: 16rem; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
+[data-prompt-weight="bold"] .prompt-text { font-weight: 700; }
+/* What was typed on lines of its own stays there, though Markdown would join them. */
+.prompt-text .md { white-space: normal; }
+.prompt-text .md p, .prompt-text .md li { white-space: pre-line; }
+.prompt-text .md > :last-child { margin-bottom: 0; }
+[data-prompt="bubble"] .prompt { width: fit-content; max-width: 80%; margin-left: auto; border-left: 0; border-radius: 14px 14px 4px 14px; }
+[data-prompt="plain"] .prompt { padding: 0; border: 0; border-radius: 0; background: none; }
+/* The muted colour is made for the theme's own background. */
+[data-prompt-ground="own"]:not([data-prompt="plain"]) .prompt-foot { color: inherit; }
 .prompt-foot { display: flex; gap: 0.8rem; align-items: center; color: var(--mut); font-size: 0.82rem; }
 
 .fold { display: flex; gap: 0.5rem; align-items: baseline; width: 100%; padding: 0.1rem 0; border: 0; text-align: left; white-space: normal; color: inherit; font-size: 1rem; }

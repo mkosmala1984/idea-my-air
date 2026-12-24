@@ -1,6 +1,7 @@
 // The thread a plain browser shows: every kind of item in every state, and an answer that is written while you watch.
 // The address picks a variant: #t=dark, #turns=500 (a long thread), #stream=0 (nothing moves), #size=16.
-import type { Item, PluginMessage, ToolItem, Turn } from "./protocol";
+import type { Item, Look, PluginMessage, ToolItem, Turn } from "./protocol";
+import { PLAIN_LOOK } from "./store";
 
 const MINUTE = 60_000;
 const START = new Date(Date.now() - 40 * MINUTE).getTime();
@@ -236,6 +237,8 @@ export function showSample(win: Window) {
   const theme = options.get("t");
   const dark = theme ? theme === "dark" : win.matchMedia("(prefers-color-scheme: dark)").matches;
   win.mySessionPost ??= (json) => console.info("page to plugin:", json);
-  apply({ type: "reset", turns: count > 0 ? longThread(count) : sampleTurns(), dark, fontSize: Number(options.get("size") ?? 14) });
+  const fontSize = Number(options.get("size") ?? 14);
+  const look: Look = { ...PLAIN_LOOK, fontSize, width: fontSize * 58, promptStyle: (options.get("prompt") ?? "block") as Look["promptStyle"], promptMarkdown: options.get("markdown") === "1" };
+  apply({ type: "reset", turns: count > 0 ? longThread(count) : sampleTurns(), dark, look });
   if (options.get("stream") !== "0") void streamTurn(apply);
 }

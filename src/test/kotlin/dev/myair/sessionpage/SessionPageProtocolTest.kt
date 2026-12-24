@@ -2,6 +2,11 @@ package dev.myair.sessionpage
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.myair.sessioninput.PromptStyle
+import dev.myair.sessioninput.Rgb
+import dev.myair.sessioninput.SessionAppearance
+import dev.myair.sessioninput.SessionWidth
+import dev.myair.sessioninput.ThemeColor
 import dev.myair.sessionview.Hunk
 import dev.myair.sessionview.NoticeItem
 import dev.myair.sessionview.NoticeLevel
@@ -19,6 +24,7 @@ import java.io.File
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The plugin's side of `session-web/src/protocol.json`, which the page's `protocol.test.ts` checks too. */
 class SessionPageProtocolTest {
@@ -64,13 +70,17 @@ class SessionPageProtocolTest {
                 ToolItem("e", "Edit", "s", ToolState.DONE, JsonObject(), patch = Patch("a.kt", listOf(Hunk(1, 1, listOf("+a"))))),
             ),
         )
+        val look = pageLook(SessionAppearance(), true, 14)
         val sent = listOf(
-            pageMessage(ThreadChange.Reset(listOf(turn)), true, 14), pageMessage(ThreadChange.TurnChanged(turn), true, 14),
-            pageMessage(ThreadChange.Delta("t", "a", "x"), true, 14), themeMessage(true, 14), closeEnlargedMessage(),
+            pageMessage(ThreadChange.Reset(listOf(turn)), true, look), pageMessage(ThreadChange.TurnChanged(turn), true, look),
+            pageMessage(ThreadChange.Delta("t", "a", "x"), true, look), themeMessage(true, look), closeEnlargedMessage(),
         ).associateBy { it["type"].asString }
         val expected = table("toPage")
         assertEquals(expected.keySet(), sent.keys)
         for ((type, message) in sent) assertEquals(expected.names(type) + "type", message.keySet(), type)
+
+        assertEquals(contract.names("look"), look.keySet())
+        assertEquals(contract.names("promptStyles"), PromptStyle.entries.map { it.wire }.toSet())
 
         val written = sent.getValue("turn").getAsJsonObject("turn")
         assertEquals(contract.names("turn"), written.keySet())
@@ -84,6 +94,20 @@ class SessionPageProtocolTest {
         assertEquals(contract.names("turnStates"), TurnState.entries.map { it.wire }.toSet())
         assertEquals(contract.names("toolStates"), ToolState.entries.map { it.wire }.toSet())
         assertEquals(contract.names("noticeLevels"), NoticeLevel.entries.map { it.wire }.toSet())
+    }
+
+    @Test
+    fun `the look the page gets has the colours of its theme and the width in pixels, and is as before when nothing is set`() {
+        val plain = """{"fontFamily":null,"fontSize":14,"textColor":null,"promptStyle":"block","promptColor":null,"promptBold":false,"promptMarkdown":false,"width":812}"""
+        assertEquals(JsonParser.parseString(plain), pageLook(SessionAppearance(), true, 14))
+        val looks = SessionAppearance(
+            "Georgia", 16, ThemeColor(Rgb(0x112233), Rgb(0xDDEEFF)), PromptStyle.BUBBLE, ThemeColor(dark = Rgb(0x000102)), promptBold = true, promptMarkdown = true, width = SessionWidth.FULL,
+        )
+        val dark = """{"fontFamily":"Georgia","fontSize":16,"textColor":"#ddeeff","promptStyle":"bubble","promptColor":"#000102","promptBold":true,"promptMarkdown":true,"width":null}"""
+        assertEquals(JsonParser.parseString(dark), pageLook(looks, true, 16))
+        val light = pageLook(looks, false, 16)
+        assertEquals("#112233", light["textColor"].asString)
+        assertTrue(light["promptColor"].isJsonNull)
     }
 
     @Test

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { flushSync } from "react-dom";
 import type { Thread } from "../store";
 import type { Turn } from "../protocol";
+import { LookContext, resizes as resizesTurns } from "../look";
 import { Folds, FoldsContext } from "./folds";
+import { KeepPlace } from "./KeepPlace";
 import { TurnView } from "./TurnView";
 import { estimate, parts, rangeAt, type Range } from "./window";
 
@@ -17,9 +19,11 @@ const NEAR_END = 24;
  * only while the reader is there.
  */
 export function ThreadView({ thread }: { thread: Thread }) {
-  const { turns, fontSize } = thread;
+  const { turns, look } = thread;
   const scroller = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
+  /** The look [heights] were measured in. */
+  const measured = useRef(look);
   const elements = useRef(new Map<string, HTMLElement>());
   /** Whether the reader is at the end, so the page follows it. */
   const atEnd = useRef(true);
@@ -31,8 +35,10 @@ export function ThreadView({ thread }: { thread: Thread }) {
   const [away, setAway] = useState(false);
   const [folds] = useState(() => new Folds(() => (atEnd.current = false)));
 
+  if (resizesTurns(measured.current, look)) heights.current = new Map();
+  measured.current = look;
   const width = scroller.current?.clientWidth ?? innerWidth;
-  const heightOf = (turn: Turn) => heights.current.get(turn.id) ?? estimate(turn, width, fontSize);
+  const heightOf = (turn: Turn) => heights.current.get(turn.id) ?? estimate(turn, Math.min(width, look.width ?? width), look.fontSize);
   const all = turns.map(heightOf);
   /** The heights as measured now, not as they were when last drawn: a smaller text would leave a gap in sight. */
   const latest = useRef(() => all);
@@ -113,6 +119,8 @@ export function ThreadView({ thread }: { thread: Thread }) {
     };
   }, [settle]);
 
+  const currentScroller = useCallback(() => scroller.current!, []);
+
   const jump = () => {
     atEnd.current = true;
     settle();
@@ -131,6 +139,8 @@ export function ThreadView({ thread }: { thread: Thread }) {
   const working = turns.at(-1)?.state === "working";
   return (
     <FoldsContext.Provider value={folds}>
+      <LookContext.Provider value={look}>
+      <KeepPlace dark={thread.dark} look={look} scroller={currentScroller}>
       <div
         ref={scroller}
         className="scroller"
@@ -161,6 +171,8 @@ export function ThreadView({ thread }: { thread: Thread }) {
           })}
         </div>
       </div>
+      </KeepPlace>
+      </LookContext.Provider>
       {away && <button type="button" className="jump" onClick={jump}>Jump to latest <span aria-hidden="true">↓</span></button>}
     </FoldsContext.Provider>
   );

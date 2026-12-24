@@ -3,6 +3,7 @@ package dev.myair.sessionpage
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import dev.myair.sessioninput.SessionAppearance
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.InvalidPathException
@@ -70,10 +71,22 @@ fun applyScript(messages: List<JsonObject>): String {
     return messages.joinToString("\n") { "window.mySession.apply(${gson.toJson(it.toString())});" }
 }
 
-fun themeMessage(dark: Boolean, fontSize: Int) = JsonObject().apply {
+/** The `look` the page gets with a thread and a theme: [looks] with text of [fontSize] pixels, in the colours of one theme. */
+fun pageLook(looks: SessionAppearance, dark: Boolean, fontSize: Int) = JsonObject().apply {
+    addProperty("fontFamily", looks.fontFamily)
+    addProperty("fontSize", fontSize)
+    addProperty("textColor", looks.text.of(dark)?.hex)
+    addProperty("promptStyle", looks.promptStyle.wire)
+    addProperty("promptColor", looks.promptBackground.of(dark)?.hex)
+    addProperty("promptBold", looks.promptBold)
+    addProperty("promptMarkdown", looks.promptMarkdown)
+    addProperty("width", looks.columnWidth(fontSize))
+}
+
+fun themeMessage(dark: Boolean, look: JsonObject) = JsonObject().apply {
     addProperty("type", "theme")
     addProperty("dark", dark)
-    addProperty("fontSize", fontSize)
+    add("look", look)
 }
 
 fun closeEnlargedMessage() = JsonObject().apply { addProperty("type", "closeEnlarged") }

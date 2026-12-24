@@ -1,5 +1,6 @@
-import { Fragment, memo, useEffect, useState } from "react";
+import { Fragment, memo, useContext, useEffect, useState } from "react";
 import type { Item, Prompt, ToolItem, Turn } from "../protocol";
+import { LookContext } from "../look";
 import { Markdown } from "../markdown/Markdown";
 import { DiffView } from "./DiffView";
 import { useFold } from "./folds";
@@ -29,10 +30,13 @@ const LONG_PROMPT = { lines: 14, characters: 1400 };
 function PromptView({ turn, prompt }: { turn: string; prompt: Prompt }) {
   const long = prompt.text.length > LONG_PROMPT.characters || prompt.text.split("\n").length > LONG_PROMPT.lines;
   const [all, toggle] = useFold(`${turn}/prompt`);
+  const { promptMarkdown } = useContext(LookContext);
   return (
     <div className="prompt">
       <h2 className="sr-only">Prompt</h2>
-      <div className={long && !all ? "prompt-text cut" : "prompt-text"}>{prompt.text}</div>
+      <div className={long && !all ? "prompt-text cut" : "prompt-text"}>
+        {promptMarkdown ? <Guard source={prompt.text}><Markdown text={prompt.text} streaming={false} /></Guard> : prompt.text}
+      </div>
       <div className="prompt-foot">
         {long && <button type="button" className="more" aria-expanded={all} onClick={toggle}>{all ? "Show less" : "Show all"}</button>}
         <span className="gap" />

@@ -5,25 +5,36 @@ import com.intellij.diff.chains.SimpleDiffRequestChain
 import com.intellij.diff.editor.ChainDiffVirtualFile
 import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.ide.BrowserUtil
+import com.intellij.ide.IdeEventQueue
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CompositeShortcutSet
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.editor.ex.EditorSettingsExternalizable
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.EditorNotificationPanel
+import dev.myair.MyAirSettings
+import dev.myair.sessioninput.SessionAppearance
+import dev.myair.sessioninput.SessionAppearanceListener
 import dev.myair.sessioninput.SessionDrafts
 import dev.myair.sessioninput.SessionInput
+import dev.myair.sessioninput.SessionLooks
 import dev.myair.sessioninput.TrustCard
+import dev.myair.sessioninput.showAppearancePopup
 import dev.myair.sessioninput.trustQuestion
 import dev.myair.sessionview.PermissionRequest
 import dev.myair.sessionview.ProcessEnd
@@ -36,12 +47,14 @@ import dev.myair.store.Homes
 import dev.myair.store.SessionSettingsStore
 import java.awt.BorderLayout
 import java.awt.datatransfer.StringSelection
+import java.awt.event.MouseWheelEvent
 import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Future
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 
 /** What a [SessionView] needs of the tab that shows it. */
 interface SessionViewTab {
@@ -88,11 +101,55 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** A diagram covers the page, and Escape closes it. */
     private var enlarged = false
 
+    /** The warning on top is the one about [MyAirSettings.appearanceProblem]. */
+    private var lookWarned = false
+
     init {
         add(top, BorderLayout.NORTH)
         add(middle, BorderLayout.CENTER)
         add(bottom, BorderLayout.SOUTH)
         bottom.add(input)
+        ApplicationManager.getApplication().messageBus.connect(this).subscribe(SessionAppearanceListener.TOPIC, SessionAppearanceListener(::restyle))
+        resizeText()
+    }
+
+    private fun restyle() {
+        input.refreshLooks()
+        // The question of trust, when it stands in place of the field.
+        bottom.components.forEach { (it as? TrustCard)?.refreshLooks() }
+        page?.restyle()
+        if (lookWarned && MyAirSettings.getInstance().appearanceProblem == null) hideWarning()
+    }
+
+    /** What changes the size of an editor's or the terminal's text changes that of every session view here. */
+    private fun resizeText() {
+        fun on(vararg ids: String, run: () -> Unit) = object : DumbAwareAction() {
+            override fun actionPerformed(e: AnActionEvent) = run()
+        }.registerCustomShortcutSet(CompositeShortcutSet(*ids.map { ActionManager.getInstance().getAction(it).shortcutSet }.toTypedArray()), this)
+        on("EditorIncreaseFontSize", "EditorIncreaseFontSizeGlobal") { resize(1) }
+        on("EditorDecreaseFontSize", "EditorDecreaseFontSizeGlobal") { resize(-1) }
+        on("EditorResetFontSize", "EditorResetFontSizeGlobal") { change { it.copy(fontSize = null) } }
+        // Ahead of the page and the field, which would take the wheel for a scroll.
+        IdeEventQueue.getInstance().addDispatcher(IdeEventQueue.EventDispatcher { e ->
+            if (e !is MouseWheelEvent || !e.isControlDown || !isShowing || !EditorSettingsExternalizable.getInstance().isWheelFontChangeEnabled) return@EventDispatcher false
+            val under = SwingUtilities.getDeepestComponentAt(e.component, e.x, e.y) ?: return@EventDispatcher false
+            if (!SwingUtilities.isDescendingFrom(under, this)) return@EventDispatcher false
+            if (e.wheelRotation != 0) resize(-e.wheelRotation)
+            true
+        }, this)
+    }
+
+    private fun resize(step: Int) = change { it.resized(SessionLooks.fontSize, step, SessionLooks.ideFont.size) }
+
+    private fun change(to: (SessionAppearance) -> SessionAppearance) {
+        val settings = MyAirSettings.getInstance()
+        // The defaults stand in for it; saving a change of them would lose what the user had.
+        settings.appearanceProblem?.let {
+            warn("The look of the session view cannot be read from the settings: $it", "Appearance..." to { showAppearancePopup(this) }, "Hide" to ::hideWarning)
+            lookWarned = true
+            return
+        }
+        settings.saveAppearance(to(settings.appearance))
     }
 
     val focusTarget: JComponent get() = input.focusTarget
@@ -213,6 +270,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     }
 
     private fun warn(text: String, vararg actions: Pair<String, () -> Unit>) {
+        lookWarned = false
         top.removeAll()
         top.add(EditorNotificationPanel(EditorNotificationPanel.Status.Error).apply {
             this.text = StringUtil.shortenTextWithEllipsis(text.replace(Regex("\\s+"), " "), MAX_WARNING, 0)
@@ -224,6 +282,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     }
 
     private fun hideWarning() {
+        lookWarned = false
         top.removeAll()
         revalidate()
         repaint()

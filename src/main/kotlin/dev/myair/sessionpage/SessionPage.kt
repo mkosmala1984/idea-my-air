@@ -12,6 +12,7 @@ import com.intellij.ui.jcef.JBCefBrowserBase
 import com.intellij.ui.jcef.JBCefJSQuery
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.UIUtil
+import dev.myair.MyAirSettings
 import dev.myair.sessioninput.SessionLooks
 import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.Turn
@@ -32,7 +33,7 @@ import javax.swing.Timer
 /**
  * A session's thread (`session/index.html`, built from `session-web/`) in a JCEF browser. What the page posts arrives at
  * [onRequest] on the EDT; it begins with [PageRequest.Ready], which is answered with [begin], and until then changes are
- * dropped. The page follows the IDE's theme. It makes no request of its own (its Content-Security-Policy), and is never
+ * dropped. The page follows the IDE's theme and, once told by [restyle], the look the user set. It makes no request of its own (its Content-Security-Policy), and is never
  * left: links open only through [PageRequest.OpenUrl]. [onCrash] is told on the EDT when the page's process died.
  */
 class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Unit, private val onCrash: (String) -> Unit) {
@@ -115,7 +116,9 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
             queue.take()
         }
         try {
-            send(changes.map { pageMessage(it, dark(), fontSize()) })
+            val dark = dark()
+            val look = look(dark)
+            send(changes.map { pageMessage(it, dark, look) })
         } catch (e: RuntimeException) {
             // Nobody reads the Future, so an exception would vanish with it.
             thisLogger().error("Cannot show a session's thread", e)
@@ -128,10 +131,11 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
     /** Closes the diagram that covers the page. */
     fun closeEnlarged() = send(listOf(closeEnlargedMessage()))
 
-    private fun restyle() {
+    /** Gives the page the theme and the look as they are now; what is being read stays where it is. */
+    fun restyle() {
         background()
         repaint.restart()
-        if (synchronized(queue) { begun } && !writer.isShutdown) writer.execute { send(listOf(themeMessage(dark(), fontSize()))) }
+        if (synchronized(queue) { begun } && !writer.isShutdown) writer.execute { dark().let { send(listOf(themeMessage(it, look(it)))) } }
     }
 
     private fun send(messages: List<JsonObject>) = run(applyScript(messages))
@@ -152,7 +156,6 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
 
         fun dark() = !JBColor.isBright()
 
-        /** The size of the thread's text in CSS pixels; everything on the page is sized by it. */
-        fun fontSize(): Int = SessionLooks.fontSize
+        private fun look(dark: Boolean) = pageLook(MyAirSettings.getInstance().appearance, dark, SessionLooks.fontSize)
     }
 }

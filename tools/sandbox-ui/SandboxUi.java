@@ -75,6 +75,7 @@ public class SandboxUi {
         serve(server, "/shot", args -> onEdt(() -> shot(window(args), args.get("file"))));
         serve(server, "/click", SandboxUi::click);
         serve(server, "/key", args -> onEdt(() -> key(window(args), args.get("key"), args.getOrDefault("mods", ""))));
+        serve(server, "/wheel", args -> onEdt(() -> wheel(window(args), args)));
         serve(server, "/type", args -> onEdt(() -> type(window(args), args.get("text"))));
         serve(server, "/drop", args -> onEdt(() -> drop(window(args), args)));
         serve(server, "/action", args -> onEdt(() -> action(window(args), args.get("id"))));
@@ -315,6 +316,15 @@ public class SandboxUi {
         return keys(window, to -> List.of(
             scanned(new KeyEvent(to, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers, code, typed)),
             scanned(new KeyEvent(to, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), modifiers, code, typed))));
+    }
+
+    /** turns=<notches, up below 0> of the wheel over x, y of the window, mods as for a key; it goes the way of the real one, through the IDE's queue. */
+    private static String wheel(Window window, Map<String, String> args) {
+        int held = args.getOrDefault("mods", "").equals("ctrl") ? InputEvent.CTRL_DOWN_MASK : 0;
+        int turns = Integer.parseInt(args.get("turns"));
+        Toolkit.getDefaultToolkit().getSystemEventQueue().postEvent(new java.awt.event.MouseWheelEvent(window, MouseEvent.MOUSE_WHEEL, System.currentTimeMillis(), held,
+            Integer.parseInt(args.get("x")), Integer.parseInt(args.get("y")), 0, false, java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, turns));
+        return "turned " + turns;
     }
 
     /** A page in JCEF knows a key by the codes Windows gave it, which only events of the keyboard carry. */

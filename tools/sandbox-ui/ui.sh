@@ -7,6 +7,7 @@
 #   ui.sh say session=<id> text='Fix it'   a prompt to a session open in a tab; without text it presses Enter there
 #   ui.sh type text='hello'                into what has the focus
 #   ui.sh key key=ESCAPE                   also mods=alt (ctrl, shift, joined by +)
+#   ui.sh wheel x=600 y=400 turns=-1 mods=ctrl    the mouse wheel over a place of the window, up below 0
 #   ui.sh drop file=C:/tmp/a.png           a file dropped on text field nth=0, without the mouse or the clipboard
 #   ui.sh action id=dev.myair.TrySessionInput    an action by its id
 #   ui.sh size width=600 height=700        resizes a window
