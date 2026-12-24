@@ -22,6 +22,8 @@ describe("what the plugin sends", () => {
     ["a missing field", { type: "theme", dark: true }, /no field look/],
     ["a look without its size", { type: "theme", dark: true, look: { ...PLAIN_LOOK, fontSize: undefined } }, /no field fontSize/],
     ["a font that would end its style", { type: "theme", dark: true, look: { ...PLAIN_LOOK, fontFamily: 'x"; } body { display: none' } }, /fontFamily is not allowed/],
+    ["a code font that would end its style", { type: "theme", dark: true, look: { ...PLAIN_LOOK, codeFamily: 'x", y' } }, /codeFamily is not allowed/],
+    ["a code color that is a name", { type: "theme", dark: true, look: { ...PLAIN_LOOK, codeColor: "red" } }, /codeColor is not allowed/],
     ["a color that is more than one", { type: "theme", dark: true, look: { ...PLAIN_LOOK, textColor: "url(https://x.dev)" } }, /textColor is not allowed/],
     ["a color of a message that is a name", { type: "theme", dark: true, look: { ...PLAIN_LOOK, promptColor: "red" } }, /promptColor is not allowed/],
     ["a size that is a string", { type: "theme", dark: true, look: { ...PLAIN_LOOK, fontSize: "14px" } }, /fontSize is not a number/],

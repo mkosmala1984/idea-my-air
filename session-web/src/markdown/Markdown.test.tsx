@@ -66,6 +66,23 @@ describe("a link's address", () => {
   ])("%s", (url, message) => expect(linkMessage(url)).toEqual(message));
 });
 
+describe("a link to a file", () => {
+  it.each([
+    ["src/a.ts:4", "ts"], ["src/App.test.TSX", "react"], ["build.gradle.kts", "kotlin"], ["E:/x/Main.java#L3", "java"], ["a.mjs", "js"], ["a.css", "css"], ["a.html", "html"],
+    ["package.json", "json"], ["docs/README.md", "markdown"], ["pom.xml", "xml"], ["run.sh", "shell"], ["a.sql", "sql"], ["a.png", "image"], ["Makefile", "plain"], ["src.ts/LICENSE", "plain"], ["a.constructor", "plain"],
+  ])("%s has the icon of %s before its name", (url, kind) => {
+    show(`[name](${url})`);
+    expect(page.root.querySelector(".md a")!.firstElementChild!.getAttribute("class")).toBe(`file-icon of-${kind}`);
+  });
+
+  it("is copied and read out as its name alone, and a web link has no icon", () => {
+    show("[a.ts](a.ts) and [web](https://x.dev)");
+    expect([...page.root.querySelectorAll(".md a")].map((a) => a.textContent)).toEqual(["a.ts", "web"]);
+    expect(page.root.querySelectorAll(".md svg:not([aria-hidden=true])")).toHaveLength(0);
+    expect(page.root.querySelectorAll(".md svg")).toHaveLength(1);
+  });
+});
+
 describe("Markdown", () => {
   it("draws nested lists, tasks and tables with their alignment", () => {
     show("3. a\n   - b\n     - c\n\n- [x] done\n\n| n |\n|--:|\n| 1 |");

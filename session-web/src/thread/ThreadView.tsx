@@ -5,6 +5,7 @@ import type { Turn } from "../protocol";
 import { LookContext, resizes as resizesTurns } from "../look";
 import { Folds, FoldsContext } from "./folds";
 import { KeepPlace } from "./KeepPlace";
+import { watchScrollbars } from "./scrollbars";
 import { TurnView } from "./TurnView";
 import { estimate, parts, rangeAt, type Range } from "./window";
 
@@ -76,6 +77,8 @@ export function ThreadView({ thread }: { thread: Thread }) {
     resizes.observe(scroller.current!);
     return () => resizes.disconnect();
   }, [resizes]);
+
+  useEffect(() => watchScrollbars(scroller.current!), []);
 
   /** Notes where a scroll came to: up and away from the end leaves it, reaching it again follows it. */
   const scrolled = () => {

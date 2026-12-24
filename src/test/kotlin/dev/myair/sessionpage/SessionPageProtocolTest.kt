@@ -98,15 +98,17 @@ class SessionPageProtocolTest {
 
     @Test
     fun `the look the page gets has the colours of its theme and the width in pixels, and is as before when nothing is set`() {
-        val plain = """{"fontFamily":null,"fontSize":14,"textColor":null,"promptStyle":"block","promptColor":null,"promptBold":false,"promptMarkdown":false,"width":812}"""
+        val plain = """{"fontFamily":null,"fontSize":14,"textColor":null,"codeFamily":null,"codeColor":null,"promptStyle":"block","promptColor":null,"promptBold":false,"promptMarkdown":false,"width":812}"""
         assertEquals(JsonParser.parseString(plain), pageLook(SessionAppearance(), true, 14))
         val looks = SessionAppearance(
             "Georgia", 16, ThemeColor(Rgb(0x112233), Rgb(0xDDEEFF)), PromptStyle.BUBBLE, ThemeColor(dark = Rgb(0x000102)), promptBold = true, promptMarkdown = true, width = SessionWidth.FULL,
+            codeFamily = "Consolas", code = ThemeColor(Rgb(0x445566), Rgb(0xAABBCC)),
         )
-        val dark = """{"fontFamily":"Georgia","fontSize":16,"textColor":"#ddeeff","promptStyle":"bubble","promptColor":"#000102","promptBold":true,"promptMarkdown":true,"width":null}"""
+        val dark = """{"fontFamily":"Georgia","fontSize":16,"textColor":"#ddeeff","codeFamily":"Consolas","codeColor":"#aabbcc","promptStyle":"bubble","promptColor":"#000102","promptBold":true,"promptMarkdown":true,"width":null}"""
         assertEquals(JsonParser.parseString(dark), pageLook(looks, true, 16))
         val light = pageLook(looks, false, 16)
         assertEquals("#112233", light["textColor"].asString)
+        assertEquals("#445566", light["codeColor"].asString)
         assertTrue(light["promptColor"].isJsonNull)
     }
 

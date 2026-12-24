@@ -2,7 +2,7 @@
 import type { Look, PluginMessage, Turn } from "./protocol";
 
 /** The page before the plugin says how it looks, and the plugin's defaults. */
-export const PLAIN_LOOK: Look = { fontFamily: null, fontSize: 14, textColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812 };
+export const PLAIN_LOOK: Look = { fontFamily: null, fontSize: 14, textColor: null, codeFamily: null, codeColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812 };
 
 /** What changes the thread. */
 export type ThreadMessage = Exclude<PluginMessage, { type: "closeEnlarged" }>;

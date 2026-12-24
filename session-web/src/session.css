@@ -1,9 +1,13 @@
+/* Built into the page, for Windows has none (src/fonts/README.md). */
+@font-face { font-family: "JetBrains Mono"; font-weight: 400; font-display: block; src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 700; font-display: block; src: url("./fonts/JetBrainsMono-Bold.woff2") format("woff2"); }
 :root {
   color-scheme: light;
   --bg: #fff; --side: #f7f8fa; --line: #dfe1e5; --ink: #1f2024; --mut: #646874; --acc: #2f6ae0; --soft: #edf3ff; --code: #f2f3f5;
   --ok: #1c7a35; --bad: #c0303a; --warn: #8a5a00; --add: #e3f6e6; --del: #fde7e8; --bad-soft: #fdf1f1;
   --kw: #0033b3; --str: #067d17; --num: #1750eb; --cmt: #6b6f78; --type: #7a3e9d; --fn: #00627a;
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600; --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+  --code-ink: #3e5270; --link: #1d588e;
   --mono: "JetBrains Mono", Consolas, monospace;
 }
 [data-theme="dark"] {
@@ -11,12 +15,29 @@
   --bg: #1e1f22; --side: #2b2d30; --line: #43454a; --ink: #dfe1e5; --mut: #a3a6ae; --acc: #7aa5fb; --soft: #25324d; --code: #2b2d30;
   --ok: #7cc087; --bad: #f58a90; --warn: #e0b35c; --add: #20372a; --del: #452a2d; --bad-soft: #332426;
   --kw: #cf8e6d; --str: #6aab73; --num: #4fb8c4; --cmt: #969aa3; --type: #c993d4; --fn: #6cb4ee;
+  --code-ink: #b3c5e0; --link: #82b4e8;
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.6 var(--family, Inter, "Segoe UI", sans-serif); }
 #root { position: relative; }
+
+/* Scrollbars: a thin thumb without a track, unseen until used. The thread's shows by data-scrolls (scrollbars.ts), those of
+   the boxes inside also under the pointer and with the focus. The browser's own bars in a colour that fades: the strip is
+   always there, so nothing moves. scrollbar-color or scrollbar-width would turn all of this off. */
+@property --thumb { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@media (forced-colors: none) {
+  .scroller, .code, .diff, .result, dd, .table, .diagram { --thumb: transparent; transition: --thumb 0.4s; }
+  .scroller[data-scrolls], :is(.code, .diff, .result, dd, .table, .diagram):is([data-scrolls], :hover, :focus-within) { --thumb: color-mix(in srgb, var(--mut) 50%, transparent); transition-duration: 0.15s; }
+  ::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  /* The clear border is part of what can be grabbed. */
+  ::-webkit-scrollbar-thumb { min-width: 36px; min-height: 36px; border: 4px solid transparent; border-radius: 6px; background: var(--thumb) padding-box; }
+  ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { border-width: 2px; background-color: color-mix(in srgb, var(--mut) 80%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .scroller, .code, .diff, .result, dd, .table, .diagram { transition: none; } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mono, code, pre { font-family: var(--mono); font-size: 0.9rem; }
 .gap { flex: 1; }
@@ -187,21 +208,38 @@ dd { margin: 0; white-space: pre-wrap; max-height: 16rem; overflow: auto; }
 .md .h1 { font-size: 1.4rem; }
 .md .h2 { font-size: 1.22rem; }
 .md .h3 { font-size: 1.1rem; }
-.md ul, .md ol { margin: 0 0 0.85rem; padding-left: 1.6rem; }
-.md li { margin: 0.2rem 0; }
-.md li > ul, .md li > ol { margin: 0.2rem 0; }
+/* The indent shrinks with the tab, so that nested lists keep room for their text. */
+.md ul, .md ol { margin: 0 0 0.85rem; padding-left: clamp(1.5rem, 6vw, 2.75rem); }
+.md li > ul, .md li > ol { margin: 0.55rem 0; }
+.md ul { list-style: disc; }
+.md ul ul { list-style: circle; }
+.md ul ul ul { list-style: square; }
 .md li.task { display: flex; gap: 0.5rem; align-items: baseline; list-style: none; margin-left: -1.3rem; }
 .md li.task > div { min-width: 0; }
 .md li.task input { margin: 0; flex: none; }
 .md blockquote { margin: 0 0 0.85rem; padding: 0.1rem 0 0.1rem 1rem; border-left: 3px solid var(--line); color: var(--mut); }
 .md blockquote > :last-child { margin-bottom: 0; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
-.md :not(pre) > code { background: var(--code); padding: 0.1em 0.35em; border-radius: 4px; }
+/* On a break over a line each part has its ground and padding. */
+.md :not(pre) > code { font-size: 0.88em; color: var(--code-ink); background: var(--code); padding: 0.15em 0.4em; border-radius: 0.3em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .md .table { overflow: auto; margin: 0 0 1rem; overflow-wrap: normal; }
 .md table { border-collapse: collapse; }
 .md th, .md td { padding: 0.35rem 0.8rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .md th { font-weight: 600; background: var(--side); }
-.md a { color: var(--acc); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.md a, .md a > code { color: var(--link); }
+.md a { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* The icon tells a link to a file. It stands in the link's own padding, which no line break parts from the first letter. */
+.md a.file { position: relative; padding-left: 1.3em; text-decoration: none; }
+.md a.file:hover, .md a.file:focus-visible { text-decoration: underline; }
+.file-icon { position: absolute; left: 0.1em; top: 0.15em; width: 1em; height: 1em; fill: none; stroke: var(--mut); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.file-icon:is(.of-ts, .of-react) { stroke: var(--acc); }
+.file-icon.of-react { stroke-width: 1; }
+.file-icon.of-css { stroke: var(--num); }
+.file-icon:is(.of-js, .of-json) { stroke: var(--warn); }
+.file-icon:is(.of-kotlin, .of-image) { stroke: var(--type); }
+.file-icon:is(.of-java, .of-html) { stroke: var(--bad); }
+.file-icon:is(.of-xml, .of-shell) { stroke: var(--ok); }
+.file-icon:is(.of-markdown, .of-sql) { stroke: var(--fn); }
 .raw { white-space: pre-wrap; }
 .undrawn { white-space: pre-wrap; color: var(--mut); }
 .image { border: 1px solid var(--line); border-radius: 4px; padding: 0 0.4rem; font-size: 0.9rem; }
