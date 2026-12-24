@@ -58,3 +58,8 @@ tasks.test {
     // OpenUiMergeTest checks the Kotlin merge against the cases lang-core merged (canvas-web/src/merge/cases.mjs).
     inputs.file("canvas-web/src/merge/merge-cases.json")
 }
+
+// A sandbox with a home of its own reads and writes no ~/.my-air and lists no session of ~/.claude: ./gradlew runIde -PsandboxHome=C:/tmp/home
+tasks.named<JavaExec>("runIde") {
+    providers.gradleProperty("sandboxHome").orNull?.let { jvmArgs("-Duser.home=$it") }
+}
