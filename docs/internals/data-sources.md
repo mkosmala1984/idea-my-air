@@ -1,6 +1,6 @@
 # Where the data comes from
 
-Moved from CLAUDE.md. All state is read from files `claude` writes; the plugin never talks to a `claude` process. Unknown registry statuses and missing fields throw rather than being skipped, so a new `claude` release that changes these formats fails loudly.
+Moved from CLAUDE.md. All state is read from files `claude` writes; the plugin talks to a `claude` process only in `sessionview` ([session-view.md](session-view.md)). Unknown registry statuses and missing fields throw rather than being skipped, so a new `claude` release that changes these formats fails loudly.
 
 One damaged file, as a power loss leaves it (empty, or full of zeros), does not stop the others: each reader tells `OnProblem` (`store/Problems.kt`; `ClaudeSessionsService.report` logs each problem once as an IDE error, past ten as a warning) and goes on. A transcript line that cannot be read is left out, a transcript that cannot be opened keeps the state it was last read in and is named above the lists (`ClaudeSessionScanner.broken`, `listProblem`), a broken scan cache costs a full read, a Desktop session stays as it was, a broken seen mark counts as none, and a repository whose worktrees or HEAD cannot be read has none. Only the live registry fails the whole refresh, since a running session taken for one that runs nowhere could be started a second time; the file of a process that ended is skipped however damaged (`LiveSessionRegistry.entry`).
 
