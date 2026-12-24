@@ -130,6 +130,9 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
     /** By the id of the plan folder; one that cannot be read is a failure. Those of folders gone stay on disk, for a restored folder. */
     val projects: Map<String, Result<ProjectSnapshot>> get() = all.filterKeys { sessions.folders.find(it)?.plan != null }
 
+    /** The folder ids of every project on disk, readable or not. */
+    val onDiskIds: Set<String> get() = all.keys
+
     private val listeners = ArrayList<() -> Unit>()
 
     /** One read at a time; [requested] counts the reads asked for, so an older one is dropped. Changed on the EDT only. */

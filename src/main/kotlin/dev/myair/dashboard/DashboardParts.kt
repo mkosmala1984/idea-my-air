@@ -16,7 +16,7 @@ import dev.myair.claude.formatUsd
 import dev.myair.editor.NEEDS_INPUT_AMBER
 import dev.myair.editor.UNREAD_BLUE
 import dev.myair.editor.projectColor
-import dev.myair.editor.sessionIcon
+import dev.myair.planview.sessionIcon
 import dev.myair.folders.PlanStatus
 import dev.myair.prompt.BAR
 import dev.myair.prompt.CARD
@@ -370,7 +370,7 @@ internal fun sessionListRow(
         isOpaque = false
         alignmentX = 0f
     }
-    topLine.add(JBLabel(sessionIcon(status, unread)))
+    topLine.add(JBLabel(sessionIcon(session.id, status, unread)))
     projColor?.let { topLine.add(ProjectDot(it)) }
     val titleLabel = JBLabel(session.title).apply {
         font = if (unread) JBUI.Fonts.label().asBold() else JBUI.Fonts.label()

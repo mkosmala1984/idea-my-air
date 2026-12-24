@@ -1,5 +1,6 @@
 package dev.myair.reviewview
 
+import dev.myair.editor.FolderKind
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -22,6 +23,8 @@ import java.util.UUID
 
 /** The tab of the review of folder [folderId], `myair-review://<folderId>`. */
 class ReviewVirtualFile(folderId: String) : FolderTabFile(folderId, "Review") {
+    override val kind get() = FolderKind.REVIEW
+
     override fun getFileSystem() = ReviewFileSystem.instance
 }
 

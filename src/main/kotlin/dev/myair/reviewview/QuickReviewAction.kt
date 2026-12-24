@@ -1,5 +1,6 @@
 package dev.myair.reviewview
 
+import dev.myair.editor.REVIEW_ICON
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -131,7 +132,7 @@ private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 class QuickReviewAction : DumbAwareAction(
     "Quick Review Branch...",
     "Start a lightweight conductor session with hidden background reviewer subagents",
-    AllIcons.Actions.Preview,
+    REVIEW_ICON,
 ) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 

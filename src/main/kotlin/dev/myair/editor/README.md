@@ -44,9 +44,10 @@ This package covers session tabs. A tab file (`ClaudeSessionVirtualFile`, URL `m
   - `appendedSystemPrompt(briefs, filing)`, `PlanStart(folderId, taskId)`, `sessionPlan(structure, sessionId, session, start, managed)` and `planPrompt(structure, folder, task, briefs, manager)`, and `turnIntoPlanMessage(plan, managerPrompt)`, what Turn into Plan sends its session (`SessionSystemPrompt.kt`).
   - `BRIEF_CALL`, `BRIEF_REMINDER`, `briefReminderCommand()`, `writeBriefReminderSettings(dir)`, `SessionHook`, `powershellCommand(script)`, `sessionSettingsJson(briefs, disabledMcpServers, hook, acceptsMessages)` and `writeSessionSettings(dir, briefs, disabledMcpServers, hook)` (`BriefReminder.kt`): merges the brief-reminder hook and the session's own hook (a project coordinator's waiter, a thread's report) with per-preset `disabledMcpjsonServers` and `permissions.deny` (`mcp__<server>__*`) into one `--settings` JSON file.
 - Tab marks: `TabMark`, `tabMark(...)` and `tabTooltip(title, sessionProject, worktree, profile)` (`TabMark.kt`).
+- `FolderIcons.kt`: `enum FolderKind`, `enum SessionState` (least to most pressing), `sessionState(status, unread)` and `folderIcon(kind, state)`, the glyphs of plans, projects, reviews, canvases and bots, painted in code.
 - Icons and colours (`SessionIcons.kt`):
   - `sessionIcon(status, unread)`, `projectIcon(dir, name, size)` and `projectColor(dir, onRead)`;
-  - the icon constants `CLAUDE_ICON`, `NEW_SESSION_ICON`, `NEW_SESSION_HERE_ICON`, `CONTINUE_SESSION_ICON`, `OFFLINE_SESSION_ICON`, `UNREAD_SESSION_ICON`, `NEEDS_INPUT_ICON`, `REVIEW_ICON`, `CANVAS_ICON` (the platform's `AllIcons.Toolwindows.WebToolWindow`) and `WORKING_ICON` (an `AnimatedIcon` of the 8 internal `WORKING_FRAMES` at 100 ms);
+  - the icon constants `CLAUDE_ICON`, `NEW_SESSION_ICON`, `NEW_SESSION_HERE_ICON`, `CONTINUE_SESSION_ICON`, `OFFLINE_SESSION_ICON`, `UNREAD_SESSION_ICON`, `NEEDS_INPUT_ICON`, `PLAN_ICON`, `PROJECT_ICON`, `REVIEW_ICON`, `CANVAS_ICON`, `BOT_ICON` (`folderIcon` in no state) and `WORKING_ICON` (an `AnimatedIcon` of the 8 internal `WORKING_FRAMES` at 100 ms);
   - the colours `UNREAD_BLUE`, `NEEDS_INPUT_AMBER` and `CLAUDE_ORANGE`.
 - `plugin.xml` registrations:
   - `projectCloseHandler` `ProjectCloseConfirmation`;

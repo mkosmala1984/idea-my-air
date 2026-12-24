@@ -63,7 +63,7 @@ Session Context panel:
 - Plans do not nest, and none is made in a review or canvas folder (`canNewPlan`, `canAddPlan`, Turn into Plan's `canTurn`, all through `inReviewOrCanvas`). Folder names must not be blank, must contain no `/` and must be unique among siblings (`askFolderName`). A directory bound to one folder cannot be bound to another (`bindDirectory`).
 - A milestone with open tasks cannot be deleted (`deleteMilestone`). Remove Plan is enabled only for a plan with no milestones, constraints, decisions, requirements or review (`canRemovePlan`, `Plan.removable`). Delete and Remove Plan first ask whether to interrupt a plan, review or canvas manager this IDE runs that is working (`managersConfirmed`).
 - Turn into Plan is enabled only for a session that shows outside any plan, review or canvas folder and manages no review or canvas (`canTurn`), nor a plan (`PlanManagerStore`).
-- A folder of `CanvasService.onDiskIds` has `CANVAS_ICON` (after the plan and review icons), repainted on every `CanvasService` change; Open Canvas opens its tab (`CanvasOpener.open`). A double-click or Enter on it toggles it, as on a review folder.
+- A plan, review, canvas or bot folder has the icon of its kind in the state of its sessions (`FolderMarks.icon`); a canvas folder's is repainted on every `CanvasService` change; Open Canvas opens its tab (`CanvasOpener.open`). A double-click or Enter on it toggles it, as on a review folder.
 - Unexpected input fails loudly:
   - `folderSummary` throws on an unknown node type.
   - `insertLine` throws on a drop into a collapsed or hidden parent.

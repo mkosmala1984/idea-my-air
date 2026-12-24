@@ -1,6 +1,5 @@
 package dev.myair.planview
 
-import com.intellij.icons.AllIcons
 import com.intellij.ide.FileIconProvider
 import com.intellij.openapi.fileEditor.impl.EditorTabTitleProvider
 import com.intellij.openapi.project.DumbAware
@@ -15,7 +14,7 @@ class PlanTabTitleProvider : EditorTabTitleProvider, DumbAware {
         (file as? PlanVirtualFile)?.let { ClaudeSessionsService.getInstance().folders.find(it.folderId)?.name ?: "Plan" }
 }
 
-/** A plan tab has the icon of a plan folder in the Claude Sessions tree. */
+/** A plan tab has the icon of its folder in the Claude Sessions tree. */
 class PlanFileIconProvider : FileIconProvider, DumbAware {
-    override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? = if (file is PlanVirtualFile) AllIcons.Nodes.Target else null
+    override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? = (file as? PlanVirtualFile)?.let(::folderTabIcon)
 }

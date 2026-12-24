@@ -1,5 +1,6 @@
 package dev.myair.toolwindow
 
+import dev.myair.editor.PLAN_ICON
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -85,7 +86,7 @@ fun turnIntoPlan(project: Project, session: ClaudeSession) {
  * session's tab closes, so it runs on; a session without one is resumed there, its tab here closed. Not for a session managing a plan already.
  */
 class TurnIntoPlanAction(private val selected: () -> List<ClaudeSession>) :
-    DumbAwareAction("Turn into Plan...", TURN_INTO_PLAN_TOOLTIP, AllIcons.Nodes.Target) {
+    DumbAwareAction("Turn into Plan...", TURN_INTO_PLAN_TOOLTIP, PLAN_ICON) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) {
         val session = selected().singleOrNull()

@@ -1,5 +1,6 @@
 package dev.myair.prompt
 
+import dev.myair.editor.REVIEW_ICON
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.ApplicationManager
@@ -79,7 +80,7 @@ private class StartFromJiraPanel(
     private val modelChip = Chip(CLAUDE_ICON) { pickModel() }
     private val effortChip = Chip(AllIcons.Actions.Lightning) { pickEffort() }
     private val profileChip = Chip(AllIcons.General.User) { pickProfile() }
-    private val reviewChip = Chip(AllIcons.Actions.Preview) {
+    private val reviewChip = Chip(REVIEW_ICON) {
         reviewBeforeStart = !reviewBeforeStart
         props.setValue("${JIRA_PREF_PREFIX}review", reviewBeforeStart, true)
         renderChips()

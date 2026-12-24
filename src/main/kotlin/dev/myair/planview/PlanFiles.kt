@@ -23,6 +23,8 @@ import java.util.UUID
 
 /** The tab of the plan of folder [folderId], `myair-plan://<folderId>`. */
 class PlanVirtualFile(folderId: String) : FolderTabFile(folderId, "Plan") {
+    override val kind get() = planKind(folderId)
+
     override fun getFileSystem() = PlanFileSystem.instance
 }
 

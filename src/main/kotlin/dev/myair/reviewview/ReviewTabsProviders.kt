@@ -1,11 +1,11 @@
 package dev.myair.reviewview
 
+import dev.myair.planview.folderTabIcon
 import com.intellij.ide.FileIconProvider
 import com.intellij.openapi.fileEditor.impl.EditorTabTitleProvider
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
-import dev.myair.editor.REVIEW_ICON
 import dev.myair.service.ClaudeSessionsService
 import javax.swing.Icon
 
@@ -17,5 +17,5 @@ class ReviewTabTitleProvider : EditorTabTitleProvider, DumbAware {
 
 /** A review tab has the review folder's icon in the tree. */
 class ReviewFileIconProvider : FileIconProvider, DumbAware {
-    override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? = if (file is ReviewVirtualFile) REVIEW_ICON else null
+    override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? = (file as? ReviewVirtualFile)?.let(::folderTabIcon)
 }

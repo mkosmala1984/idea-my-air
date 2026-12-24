@@ -2,6 +2,7 @@ package dev.myair.planview
 
 import dev.myair.claude.Brief
 import dev.myair.claude.ClaudeSession
+import dev.myair.editor.SessionState
 import dev.myair.folders.Blocker
 import dev.myair.folders.Decision
 import dev.myair.folders.DecisionStatus
@@ -99,7 +100,7 @@ class PlanViewTest {
     }
 
     @Test
-    fun `requirements start open, review open while a blocker is unresolved, other sections folded when they hold anything`() {
+    fun `requirements open until all are proven, review open while a blocker is unresolved, other sections folded when they hold anything`() {
         val today = LocalDate.of(2026, 11, 18)
         val filled = structure.setConstraints("f", "No new deps").addDecision("f", "Use Gson", today).addQuestion("f", "SQLite?", today).addBlocker("f", "Race", today)
         val plan = filled.find("f")!!.plan!!
@@ -120,6 +121,45 @@ class PlanViewTest {
     }
 
     @Test
+    fun `requirements fold once all are proven, and only one noted as not done shows its evidence`() {
+        val proven = Requirement("R1", "r", EvalKind.CODE, evidence = listOf("commit abcdef1"))
+        val unproven = proven.copy(id = "R2", evidence = emptyList())
+        val notDone = proven.copy(id = "R3", evidence = listOf("not done: later"))
+        val open = { requirements: List<Requirement> -> Folding().open(Section.REQUIREMENTS, Plan(requirements = requirements, next = mapOf("R" to 9))) }
+        assertEquals(listOf(false, true, true), listOf(open(listOf(proven)), open(listOf(proven, unproven)), open(listOf(proven, notDone))))
+        assertEquals(listOf(false, false, true), listOf(proven, unproven, notDone).map { Folding().open(it) })
+        assertEquals(true, Folding().toggle("R1").open(proven))
+        val plan = Plan(requirements = listOf(proven, unproven, notDone), next = mapOf("R" to 9))
+        assertEquals(List(3) { true }, plan.requirements.map { Folding.all(true, plan).open(it) })
+        assertEquals(List(3) { false }, plan.requirements.map { Folding.all(false, plan).open(it) })
+        assertEquals(listOf("R2", "R3", "R1"), unprovenFirst(plan.requirements).map { it.id })
+    }
+
+    @Test
+    fun `waiting tasks and unresolved blockers wait for the user, the review only once every task is closed`() {
+        val done = PlanTask("T1", "a", PlanStatus.DONE)
+        val waiting = PlanTask("T2", "b", PlanStatus.WAITING, next = "pick a name")
+        fun plan(vararg tasks: PlanTask, review: Review? = null) = Plan(milestones = listOf(Milestone("M9", "m", tasks = tasks.toList())), review = review, next = mapOf("B" to 9))
+        assertEquals(listOf(Attention("T2 b: pick a name", "T2")), attentionOf(plan(done, waiting)))
+        assertEquals(listOf(Section.REVIEW.id), attentionOf(plan(done, waiting.copy(status = PlanStatus.CANCELED))).map { it.target })
+        assertEquals(emptyList(), attentionOf(plan()))
+        assertEquals(emptyList(), attentionOf(plan(done, review = Review(ReviewStatus.IN_PROGRESS, null, "2026-11-18"))))
+        val blocked = Review(ReviewStatus.DONE, null, "2026-11-18", listOf(Blocker("B1", "race"), Blocker("B2", "gone", resolved = true)))
+        assertEquals(listOf("B1 race"), attentionOf(plan(done, review = blocked)).map { it.text })
+        assertEquals(emptyList(), attentionOf(plan(done, waiting, review = blocked).copy(settled = true)))
+    }
+
+    @Test
+    fun `the header says who works or needs input, and nothing while all rest`() {
+        assertNull(activityLine(SessionState.IDLE, listOf(SessionState.UNREAD, SessionState.OFFLINE)))
+        assertEquals("Manager working", activityLine(SessionState.WORKING, emptyList()))
+        assertEquals(
+            "Manager needs input · 1 task session needs input · 2 task sessions working",
+            activityLine(SessionState.NEEDS_INPUT, listOf(SessionState.WORKING, SessionState.NEEDS_INPUT, SessionState.WORKING)),
+        )
+    }
+
+    @Test
     fun `fold all opens or folds every section too`() {
         val today = LocalDate.of(2026, 11, 18)
         val plan = structure.setConstraints("f", "c").addBlocker("f", "b", today).find("f")!!.plan!!.copy(description = "d")
@@ -128,12 +168,20 @@ class PlanViewTest {
     }
 
     @Test
-    fun `only a Claude project has the Threads and Memory cards`() {
+    fun `the tasks come before the sections, but for open questions and a Claude project's threads`() {
+        val rest = listOf(Section.REQUIREMENTS, Section.REVIEW, Section.IDEAL, Section.CONSTRAINTS)
         val plain = planViewOf(structure, "f", emptyList(), null)!!
-        assertEquals(listOf(Section.IDEAL, Section.CONSTRAINTS, Section.QUESTIONS, Section.DECISIONS, Section.REQUIREMENTS, Section.REVIEW), plain.sections)
-        val project = Result.success(ProjectView(ClaudeProject(), emptyList(), emptyList(), ProjectMemory(emptyList())))
-        assertEquals(listOf(Section.THREADS, Section.MEMORY) + plain.sections, planViewOf(structure, "f", emptyList(), null, project)!!.sections)
-        assertEquals(listOf(Section.THREADS, Section.MEMORY) + plain.sections, planViewOf(structure, "f", emptyList(), null, Result.failure(IllegalStateException("bad file")))!!.sections)
+        assertEquals(emptyList(), plain.sectionsAbove)
+        assertEquals(rest + Section.QUESTIONS + Section.DECISIONS, plain.sectionsBelow)
+        val asked = structure.addQuestion("f", "SQLite?", LocalDate.of(2026, 11, 18))
+        val readable = Result.success(ProjectView(ClaudeProject(), emptyList(), emptyList(), ProjectMemory(emptyList())))
+        for (project in listOf(readable, Result.failure(IllegalStateException("bad file")))) {
+            val view = planViewOf(asked, "f", emptyList(), null, project)!!
+            assertEquals(listOf(Section.THREADS, Section.QUESTIONS), view.sectionsAbove)
+            assertEquals(rest + Section.DECISIONS + Section.MEMORY, view.sectionsBelow)
+        }
+        val answered = asked.editQuestion("f", "Q1") { it.copy(resolved = true) }
+        assertEquals(emptyList(), planViewOf(answered, "f", emptyList(), null)!!.sectionsAbove)
     }
 
     @Test
@@ -159,18 +207,18 @@ class PlanViewTest {
     }
 
     @Test
-    fun `the header counts proven requirements and names the review`() {
+    fun `summaries count proven requirements and name the review`() {
         val proven = Requirement("R1", "r", EvalKind.CODE, evidence = listOf("commit abcdef1"))
         val requirements = List(4) { proven.copy(id = "R${it + 1}") } +
             proven.copy(id = "R5", evidence = emptyList()) + proven.copy(id = "R6", evidence = listOf("not done: later"))
         assertEquals("R 4/6", requirementsSummary(requirements))
         assertNull(requirementsSummary(emptyList()))
-        assertEquals("review: not done", reviewSummary(null))
-        assertEquals("review: not done", reviewSummary(Review(ReviewStatus.NOT_DONE, null, "2026-11-18")))
-        assertEquals("review: in progress", reviewSummary(Review(ReviewStatus.IN_PROGRESS, null, "2026-11-18")))
+        assertEquals("not done", reviewSummary(null))
+        assertEquals("not done", reviewSummary(Review(ReviewStatus.NOT_DONE, null, "2026-11-18")))
+        assertEquals("in progress", reviewSummary(Review(ReviewStatus.IN_PROGRESS, null, "2026-11-18")))
         val blockers = listOf(Blocker("B1", "a"), Blocker("B2", "b"), Blocker("B3", "c", resolved = true))
-        assertEquals("review: 2 blockers", reviewSummary(Review(ReviewStatus.DONE, "abcdef1", "2026-11-18", blockers)))
-        assertEquals("review: done", reviewSummary(Review(ReviewStatus.DONE, "abcdef1", "2026-11-18", blockers.map { it.copy(resolved = true) })))
+        assertEquals("2 blockers", reviewSummary(Review(ReviewStatus.DONE, "abcdef1", "2026-11-18", blockers)))
+        assertEquals("done", reviewSummary(Review(ReviewStatus.DONE, "abcdef1", "2026-11-18", blockers.map { it.copy(resolved = true) })))
     }
 
     @Test
@@ -200,15 +248,13 @@ class PlanViewTest {
     }
 
     @Test
-    fun `questions come open first then newest first, and summaries count open questions and active decisions`() {
+    fun `questions come open first then newest first, and the summary counts active decisions`() {
         val questions = listOf(
             PlanQuestion("Q1", "2026-11-19", "done", resolved = true),
             PlanQuestion("Q2", "2026-11-17", "older"),
             PlanQuestion("Q3", "2026-11-18", "newer"),
         )
         assertEquals(listOf("Q3", "Q2", "Q1"), openFirst(questions).map { it.id })
-        assertEquals("questions: 2 open", questionsSummary(questions))
-        assertNull(questionsSummary(listOf(questions[0])))
         assertNull(decisionsSummary(emptyList()))
         assertEquals("2", decisionsSummary(listOf(Decision("D1", "2026-11-18", "a"), Decision("D2", "2026-11-18", "b"))))
         assertEquals("1/2 active", decisionsSummary(listOf(Decision("D1", "2026-11-18", "a"), Decision("D2", "2026-11-18", "b", status = DecisionStatus.REVOKED))))

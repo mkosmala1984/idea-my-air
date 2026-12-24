@@ -125,7 +125,7 @@ private class SettleSessionHeaderAction(private val file: ClaudeSessionVirtualFi
  * ([turnIntoPlan]); disabled while the session is not listed yet, lies in a plan, review or canvas folder, or already manages one.
  */
 private class TurnIntoPlanHeaderAction(private val project: Project, private val file: ClaudeSessionVirtualFile) :
-    DumbAwareAction("Turn into Plan...", TURN_INTO_PLAN_TOOLTIP, AllIcons.Nodes.Target) {
+    DumbAwareAction("Turn into Plan...", TURN_INTO_PLAN_TOOLTIP, PLAN_ICON) {
     private fun session() = ClaudeSessionsService.getInstance().listed.firstOrNull { it.id == file.sessionId }
 
     override fun getActionUpdateThread() = ActionUpdateThread.EDT

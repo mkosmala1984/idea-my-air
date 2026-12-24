@@ -59,7 +59,7 @@ import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.newSessionHereArgs
 import dev.myair.editor.showNewSessionHereMenu
 import dev.myair.editor.SessionTerminals
-import dev.myair.editor.sessionIcon
+import dev.myair.planview.sessionIcon
 import dev.myair.folders.ChangeSource
 import dev.myair.folders.PlanStatus
 import dev.myair.planview.PlanOpener
@@ -1517,7 +1517,7 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
             val topMeta = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
                 isOpaque = false
                 alignmentX = 0f
-                add(JBLabel(sessionIcon(liveEntry?.status, unread)))
+                add(JBLabel(sessionIcon(session.id, liveEntry?.status, unread)))
                 cachedProjectColor(session) { inspectorBody.repaint() }?.let { add(ProjectDot(it)) }
                 add(StatusPill(projName, TONE_NEUTRAL))
                 if (session.profile != DEFAULT_PROFILE) add(StatusPill(session.profile, TONE_BLUE))
