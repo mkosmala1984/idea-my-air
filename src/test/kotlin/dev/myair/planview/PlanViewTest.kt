@@ -27,6 +27,7 @@ import java.nio.file.Path
 import java.time.Instant
 import java.time.LocalDate
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
@@ -204,6 +205,18 @@ class PlanViewTest {
         val bound = structure.bind("g", Path.of("E:/moon").toString())
         assertNull(withClaudeProject(bound, "g", "p", asked).find("p")!!.workdir)
         assertEquals(Path.of("E:/moon").toString(), withClaudeProject(structure.bind("g", Path.of("E:/sun").toString()), "g", "p", asked).find("p")!!.workdir)
+    }
+
+    @Test
+    fun `a new folder goes under an existing parent, under a free name`() {
+        val folders = structure.createFolder("g", "inner", "Inner")
+        val parent = folders.find("g")!!.name
+        assertEquals("g" to "Moon", newFolderPlace(folders, "$parent/Moon"))
+        assertEquals(null to "Moon", newFolderPlace(folders, "Moon"))
+        fun refused(path: String) = assertFailsWith<IllegalArgumentException> { newFolderPlace(folders, path) }.message
+        assertEquals("no folder at 'nowhere'", refused("nowhere/Moon"))
+        assertEquals("A folder named \"Inner\" already exists here: '$parent/Inner'", refused("$parent/Inner"))
+        assertEquals("Name cannot be empty: '$parent/'", refused("$parent/"))
     }
 
     @Test

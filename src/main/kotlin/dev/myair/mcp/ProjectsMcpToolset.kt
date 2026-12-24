@@ -6,7 +6,11 @@ import com.intellij.mcpserver.annotations.McpDescription
 import com.intellij.mcpserver.annotations.McpTool
 import com.intellij.openapi.application.EDT
 import dev.myair.actions.GitFailure
+import dev.myair.folders.ChangeSource
+import dev.myair.folders.Plan
 import dev.myair.planview.PlanFiles
+import dev.myair.planview.briefCoordinatorAtStart
+import dev.myair.planview.newFolderPlace
 import dev.myair.projects.ProjectChanges
 import dev.myair.projects.ProjectsService
 import dev.myair.projects.ThreadRequest
@@ -15,6 +19,8 @@ import dev.myair.service.ClaudeSessionsService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.file.Path
+import java.util.UUID
+import kotlin.io.path.isDirectory
 import java.time.Instant
 import java.time.ZoneId
 
@@ -42,6 +48,48 @@ class ProjectsMcpToolset : McpToolset {
             val threads = threadViews(project, content, live, Instant.now(), service()::changed)
             val coordinator = PlanFiles.getInstance().store.read().byFolder[folderId]?.session
             projectJson(path, content, project, threads, coordinator, service().notes(folderId), service().memoryDir(folderId), ZoneId.systemDefault())
+        }
+    }
+
+    @McpTool
+    @McpDescription(
+        "Makes a Claude project: a plan whose manager (the coordinator) hands its tasks to threads, background sessions working at the same time. " +
+            "Call it only when the user asked for a project in this conversation. plan names an existing plan folder, which keeps its tasks and manager, or a new folder, made here under an existing one. " +
+            "Then add milestones and tasks with my_air_plan_apply. The coordinator is the plan's manager: to make a session it, this one too, call my_air_plan_set_manager afterwards; " +
+            "without a manager a new session becomes it once the user opens the plan. A session that runs already gets thread reports only after the user chooses Restart Coordinator on the plan tab's Threads card: tell them. " +
+            "Returns plan, created (the folder was made), coordinator (null without one) and role (what the coordinator has to know, when the plan has a manager: follow it if that is you).",
+    )
+    suspend fun my_air_project_create(
+        @McpDescription("The folder path of the plan, such as shop/fixes: an existing plan, or a new folder whose parent exists.") plan: String,
+        @McpDescription("For a new folder: what is true once the project is finished, Markdown; the plan's ideal state.") goal: String? = null,
+        @McpDescription("For a new folder: the absolute directory its sessions work in; default: its parent folder's.") dir: String? = null,
+        @McpDescription("JSON object of settings, any of start (auto|propose), maxThreads, base, model, effort, permissionMode, addDirs, disabledMcpServers, as my_air_project_apply takes them; name only what the user asked for.") settings: String? = null,
+    ): String = expected {
+        val project = ProjectChanges.newProject(settings ?: "{}")
+        val workdir = dir?.let(Path::of)
+        if (workdir != null) require(workdir.isAbsolute && withContext(Dispatchers.IO) { workdir.isDirectory() }) { "no such absolute directory: $dir" }
+        withContext(Dispatchers.EDT) {
+            val sessions = ClaudeSessionsService.getInstance()
+            sessions.foldersError?.let { throw McpExpectedError("Cannot read ${sessions.structureFile}: $it") }
+            val existing = sessions.folders.findByPath(plan)
+            val folderId = if (existing != null) {
+                require(existing.plan != null) { "the folder '$plan' holds no plan: make it one with my_air_folders_apply (add_plan)" }
+                require(existing.id !in ProjectsService.getInstance().projects) { "the plan '$plan' is a Claude project already; change it with my_air_project_apply" }
+                require(goal == null && workdir == null) { "goal and dir are for a new folder; '$plan' exists" }
+                existing.id
+            } else {
+                val (parent, name) = newFolderPlace(sessions.folders, plan)
+                UUID.randomUUID().toString().also { id ->
+                    sessions.updateFolders(ChangeSource.MCP) {
+                        val made = it.createFolder(parent, id, name, plan = Plan(description = goal?.trim()?.ifEmpty { null }))
+                        if (workdir == null) made else made.setWorkdir(id, workdir.toString())
+                    }
+                }
+            }
+            ProjectsService.getInstance().create(folderId, project)
+            briefCoordinatorAtStart(folderId)
+            val coordinator = PlanFiles.getInstance().store.read().byFolder[folderId]?.session
+            projectCreatedJson(sessions.folders.pathOf(folderId), existing == null, coordinator, ProjectsService.getInstance().coordinatorPrompt(folderId).takeIf { coordinator != null })
         }
     }
 

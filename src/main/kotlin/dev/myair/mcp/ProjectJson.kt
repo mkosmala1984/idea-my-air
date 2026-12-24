@@ -63,6 +63,10 @@ fun projectJson(path: String, plan: Plan, project: ProjectSnapshot, threads: Lis
     )
 }
 
+fun projectCreatedJson(plan: String, created: Boolean, coordinator: String?, role: String?): String = GSON.toJson(
+    present("plan" to plan, "created" to created, "coordinator" to coordinator, "role" to role),
+)
+
 fun threadStartedJson(thread: ThreadRecord): String = GSON.toJson(
     present("task" to thread.task, "name" to thread.name, "job" to thread.job, "session" to thread.session, "cwd" to thread.cwd.toString(), "branch" to thread.branch, "base" to thread.base),
 )

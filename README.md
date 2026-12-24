@@ -45,6 +45,7 @@ A group row shows how many sessions it holds and the most urgent status inside i
 | `my_air_folders_apply` | Create, rename, move and delete folders, bind and unbind directories, make a folder a plan folder, file sessions — one all-or-nothing write |
 | `my_air_plan_get` | Read the plans of the project a directory belongs to (every plan folder inside its bound folder), with the sessions of each task |
 | `my_air_plan_apply` | Add, update, move and delete milestones and tasks of one plan, named by its folder path — one all-or-nothing write |
+| `my_air_project_create` | Make a Claude project, in a new folder or from an existing plan |
 | `my_air_project_get`, `my_air_project_apply` | Read a Claude project (settings, threads, memory); change its settings and notes, pause, resume, stop a thread |
 | `my_air_thread_start` | Start a thread on a task of a Claude project, or wake the one it has |
 | `my_air_history_list` | List snapshots of earlier structure changes |
