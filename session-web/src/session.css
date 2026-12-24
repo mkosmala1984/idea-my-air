@@ -17,6 +17,22 @@
 html, body, #root { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.6 var(--family, Inter, "Segoe UI", sans-serif); }
 #root { position: relative; }
+
+/* Scrollbars: a thin thumb without a track, unseen until used. The thread's shows by data-scrolls (scrollbars.ts), those of
+   the boxes inside also under the pointer and with the focus. The browser's own bars in a colour that fades: the strip is
+   always there, so nothing moves. scrollbar-color or scrollbar-width would turn all of this off. */
+@property --thumb { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@media (forced-colors: none) {
+  .scroller, .code, .diff, .result, dd, .table, .diagram { --thumb: transparent; transition: --thumb 0.4s; }
+  .scroller[data-scrolls], :is(.code, .diff, .result, dd, .table, .diagram):is([data-scrolls], :hover, :focus-within) { --thumb: color-mix(in srgb, var(--mut) 50%, transparent); transition-duration: 0.15s; }
+  ::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  /* The clear border is part of what can be grabbed. */
+  ::-webkit-scrollbar-thumb { min-width: 36px; min-height: 36px; border: 4px solid transparent; border-radius: 6px; background: var(--thumb) padding-box; }
+  ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { border-width: 2px; background-color: color-mix(in srgb, var(--mut) 80%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .scroller, .code, .diff, .result, dd, .table, .diagram { transition: none; } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mono, code, pre { font-family: var(--mono); font-size: 0.9rem; }
 .gap { flex: 1; }

@@ -554,6 +554,138 @@ async function lines() {
   await close();
 }
 
+/** The scrollbars, seen as what is painted in their strip: the page cannot be asked how they look. */
+async function scrollbars() {
+  const lab = await browser.newPage();
+  // What differs from the strip's own colour, as a box within the clip, and how far the farthest colour is from it.
+  const ink = async (page, clip) => lab.evaluate(async (png) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+    const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    canvas.drawImage(image, 0, 0);
+    const { data } = canvas.getImageData(0, 0, image.width, image.height);
+    let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1, strong = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const off = Math.max(...[0, 1, 2].map((c) => Math.abs(data[i + c] - data[c])));
+      if (off < 8) continue;
+      const x = (i / 4) % image.width, y = Math.floor(i / 4 / image.width);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); strong = Math.max(strong, off);
+    }
+    return x1 < 0 ? null : { left: x0, top: y0, width: x1 - x0 + 1, height: y1 - y0 + 1, strong };
+  }, (await page.screenshot({ clip })).toString("base64"));
+
+  for (const theme of ["light", "dark"]) {
+    const { page, errors, close } = await open(`t=${theme}&stream=0&turns=40`, { width: 1000, height: 700 });
+    const bar = () => ink(page, { x: 988, y: 0, width: 12, height: 700 });
+    const column = () => page.evaluate(() => { const b = document.querySelector(".turn:last-child").getBoundingClientRect(); return [b.left, innerWidth - b.right]; });
+    const wait = (ms) => page.waitForTimeout(ms);
+    await page.mouse.move(400, 300);
+    await wait(1600);
+    const rest = await bar(), restColumn = await column();
+    check(`${theme}: the scrollbar is not seen at rest`, rest === null, rest);
+
+    await page.mouse.wheel(0, -900);
+    await wait(250);
+    const wheel = await bar(), wheelColumn = await column();
+    await shot(page, `scrollbar-${theme}-scrolling`);
+    await wait(1900);
+    const after = await bar();
+    // The ring around a thread in use by keyboard would lie in the strip.
+    await page.evaluate(() => { scroller().style.outline = "none"; });
+    await page.mouse.click(40, 300);
+    await page.keyboard.press("PageUp");
+    await wait(300);
+    const key = await bar();
+    await wait(1900);
+    check(`${theme}: it shows for the wheel and for a key and goes again`, wheel !== null && wheel.width <= 6 && after === null && key !== null && (await bar()) === null, { wheel, after, key });
+
+    await page.mouse.move(994, 690);
+    await wait(1700);
+    const edge = await bar(), edgeColumn = await column();
+    const x = 994, y = edge ? edge.top + edge.height / 2 : 350;
+    await page.mouse.move(x, y);
+    await wait(250);
+    const over = await bar();
+    await shot(page, `scrollbar-${theme}-pointer`);
+    check(`${theme}: it shows as long as the pointer is at the edge, wider and stronger under it`, edge !== null && over !== null && over.width > edge.width && over.strong > edge.strong && over.width <= 8, { edge, over });
+
+    const from = await page.evaluate(() => scroller().scrollTop);
+    // The outermost pixel of the strip takes hold of it too.
+    await page.mouse.move(989, y);
+    await page.mouse.down();
+    await page.mouse.move(989, y - 200, { steps: 5 });
+    const to = await page.evaluate(() => scroller().scrollTop);
+    await page.mouse.move(900, y - 200);
+    await wait(1700);
+    const dragged = await bar();
+    await page.mouse.up();
+    await page.mouse.move(500, 300);
+    await wait(1900);
+    const free = await bar();
+    check(`${theme}: it can be dragged, stays meanwhile and goes after`, to < from - 1000 && dragged !== null && free === null, { from, to, dragged, free });
+    check(`${theme}: the column does not move for it and is centred`, [wheelColumn, edgeColumn, await column()].every((c) => JSON.stringify(c) === JSON.stringify(restColumn)) && Math.abs(restColumn[0] - restColumn[1]) < 0.1, { restColumn, wheelColumn, edgeColumn });
+
+    await page.evaluate(async () => {
+      const time = new Date().toISOString();
+      send({ type: "reset", dark: document.documentElement.dataset.theme === "dark", look: look({ width: null }), turns: [{ id: "b", prompt: { text: "Go", images: 0, time }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", streaming: false, markdown: `\`\`\`text\n${"a long line ".repeat(40)}\n\`\`\`` }] }] });
+      await frame(); await frame();
+    });
+    const box = await page.evaluate(() => { const b = document.querySelector(".code").getBoundingClientRect(); return { x: b.left, y: b.bottom - 12, width: b.width, height: 12, top: b.top, across: innerWidth - document.querySelector(".turn").getBoundingClientRect().right }; });
+    const clip = { x: box.x + 8, y: box.y, width: box.width - 16, height: 11 };
+    await page.mouse.move(500, 650);
+    await wait(900);
+    const still = await ink(page, clip);
+    await page.mouse.move(500, box.top + 10);
+    await wait(300);
+    const pointed = await ink(page, clip);
+    await shot(page, `scrollbar-${theme}-box`);
+    await page.mouse.move(500, 650);
+    await wait(900);
+    const left = await ink(page, clip);
+    await page.evaluate(() => { document.querySelector(".code").scrollLeft = 200; });
+    await wait(300);
+    const moved = await ink(page, clip);
+    await wait(1700);
+    await page.locator(".code").evaluate((e) => { e.tabIndex = 0; e.focus({ preventScroll: true }); });
+    await wait(300);
+    const focused = await ink(page, clip);
+    check(`${theme}: a box inside shows its scrollbar under the pointer, with the focus and while it scrolls`, still === null && pointed !== null && left === null && moved !== null && focused !== null, { still, pointed, left, moved, focused });
+
+    // From a thread that fits to one that scrolls.
+    const fits = await page.evaluate(async () => {
+      const place = () => { const b = document.querySelector(".turn").getBoundingClientRect(); return [b.left, innerWidth - b.right]; };
+      const before = [place(), left() + scroller().scrollTop];
+      send({ type: "turn", turn: live("word\n\n".repeat(80), false) });
+      await frame(); await frame();
+      return { before, after: [place(), left() + scroller().scrollTop] };
+    });
+    check(`${theme}: nor does it when the thread grows past the page`, fits.before[1] === 0 && fits.after[1] > 0 && JSON.stringify(fits.before[0]) === JSON.stringify(fits.after[0]) && fits.after[0][0] === fits.after[0][1], fits);
+    check(`${theme}: scrollbars, no errors`, errors.length === 0, errors);
+    await close();
+  }
+
+  const { page, close } = await open("t=light&stream=0&turns=10", { width: 1000, height: 700 });
+  await page.mouse.move(400, 300);
+  await page.waitForTimeout(1600);
+  const start = await page.evaluate(() => {
+    window.grow = 0;
+    window.growing = setInterval(() => send({ type: "turn", turn: live("line\n\n".repeat(++grow)) }), 30);
+    return scroller().scrollTop;
+  });
+  const seen = [];
+  for (let i = 0; i < 12; i++) { await page.waitForTimeout(120); seen.push(await ink(page, { x: 988, y: 0, width: 12, height: 700 })); }
+  const followed = await page.evaluate(() => { clearInterval(growing); return [scroller().scrollTop, left()]; });
+  check("it does not show while the page follows an answer", seen.every((s) => s === null) && followed[0] > start + 300 && followed[1] <= 2, { start, followed, seen: seen.filter(Boolean) });
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const still = await page.evaluate(() => getComputedStyle(scroller()).transitionProperty);
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.waitForTimeout(300);
+  const forced = await ink(page, { x: 988, y: 0, width: 12, height: 700 });
+  check("no fading with reduced motion, and the browser's own bar with forced colours", still === "none" && forced !== null, { still, forced });
+  await close();
+  await lab.close();
+}
+
 const longThread = () => long("500 turns", false);
 const longThreadWithFigures = () => long("500 turns with figures", true);
 
@@ -685,7 +817,7 @@ async function keyboard() {
   await close();
 }
 
-const parts = { looks, appearance, lines, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+const parts = { looks, appearance, lines, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;
