@@ -2,9 +2,11 @@
 # Drives the sandbox IDE started by `gradlew runIde` in this worktree: ui.sh <command> [name=value ...]
 #   ui.sh windows                          the shown windows with their numbers; without w=<number> a command takes the newest
 #   ui.sh tree                             the texts of a window with their places
-#   ui.sh click text='Pause'               also nth=1, button=right, count=2, drag=40 (pixels to the right), or x=.. y=..
+#   ui.sh click text='Pause'               also nth=1, button=right, count=2, drag=40 (pixels to the right), dragDown=40, or x=.. y=..
 #   ui.sh set nth=0 value='My project'     a text field, combo box or spinner, counted from 0
-#   ui.sh say session=<id> text='Fix it'   a prompt to a session open in a tab; without text it presses Enter there
+#   ui.sh say session=<id> text='Fix it'   a prompt to a session open in a tab; without text it presses Enter there, or keys=down+enter
+#   ui.sh folder kind=Plan id=<folder id>    opens the tab of a plan, Review, Canvas or Bot folder
+#   ui.sh js code='document.title'   an expression in the shown thread's page, its value written into idea.log
 #   ui.sh type text='hello'                into what has the focus
 #   ui.sh key key=ESCAPE                   also mods=alt (ctrl, shift, joined by +)
 #   ui.sh wheel x=600 y=400 turns=-1 mods=ctrl    the mouse wheel over a place of the window, up below 0

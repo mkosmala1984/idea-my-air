@@ -85,6 +85,8 @@ public class SandboxUi {
         }));
         serve(server, "/theme", args -> onEdt(() -> theme(args.get("name"))));
         serve(server, "/say", SandboxUi::say);
+        serve(server, "/js", args -> onEdt(() -> js(window(args), args.get("code"))));
+        serve(server, "/folder", args -> onEdt(() -> folder(args.get("kind"), args.get("id"))));
         serve(server, "/set", args -> onEdt(() -> set(window(args), args)));
         server.start();
         System.getProperties().put("sandbox-ui", server);
@@ -230,7 +232,7 @@ public class SandboxUi {
         return image.getWidth() + "x" + image.getHeight();
     }
 
-    /** text=<exact, else contained> [nth=0] or x=,y= in the window; button=right, count=2, drag=<pixels to the right between press and release>. The click is posted: a dialog it opens does not block the answer. */
+    /** text=<exact, else contained> [nth=0] or x=,y= in the window; button=right, count=2, drag=<pixels to the right between press and release>, dragDown=<pixels down>. The click is posted: a dialog it opens does not block the answer. */
     private static String click(Map<String, String> args) throws Exception {
         var first = onEdt(() -> listening(find(window(args), args)));
         var window = SwingUtilities.getWindowAncestor(first.component);
@@ -240,6 +242,7 @@ public class SandboxUi {
         var queue = Toolkit.getDefaultToolkit().getSystemEventQueue();
         int button = right ? MouseEvent.BUTTON3 : MouseEvent.BUTTON1;
         int drag = Integer.parseInt(args.getOrDefault("drag", "0"));
+        int down = Integer.parseInt(args.getOrDefault("dragDown", "0"));
         int mask = right ? InputEvent.BUTTON3_DOWN_MASK : InputEvent.BUTTON1_DOWN_MASK;
         for (int n = 1; n <= count; n++) {
             // The click before may have put another component there, which a real mouse hits next.
@@ -254,11 +257,11 @@ public class SandboxUi {
             });
             if (n == 1) for (int type : new int[]{MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_MOVED}) queue.postEvent(event(target, screen, type, 0, 0, MouseEvent.NOBUTTON, false));
             queue.postEvent(event(target, screen, MouseEvent.MOUSE_PRESSED, mask, n, button, false));
-            var end = new Target(target.component, new Point(target.at.x + drag, target.at.y), target.text);
-            if (drag != 0) queue.postEvent(event(end, screen, MouseEvent.MOUSE_DRAGGED, mask, n, MouseEvent.NOBUTTON, false));
+            var end = new Target(target.component, new Point(target.at.x + drag, target.at.y + down), target.text);
+            if (drag != 0 || down != 0) queue.postEvent(event(end, screen, MouseEvent.MOUSE_DRAGGED, mask, n, MouseEvent.NOBUTTON, false));
             queue.postEvent(event(end, screen, MouseEvent.MOUSE_RELEASED, 0, n, button, right));
             // As on Windows, where a press that moved further than the system's drag distance is no click.
-            if (Math.abs(drag) <= 4) queue.postEvent(event(end, screen, MouseEvent.MOUSE_CLICKED, 0, n, button, false));
+            if (Math.abs(drag) <= 4 && Math.abs(down) <= 4) queue.postEvent(event(end, screen, MouseEvent.MOUSE_CLICKED, 0, n, button, false));
         }
         return "clicked " + first.component.getClass().getSimpleName() + " '" + first.text + "'";
     }
@@ -442,14 +445,67 @@ public class SandboxUi {
         return "sent to " + to.getClass().getSimpleName() + (inactive ? ", window inactive" : "");
     }
 
-    /** session=<id> of a session open in a tab, text=<a prompt>; with no text it presses Enter there. Goes the way of My Air's remote access. */
+    /** session=<id> of a session open in a tab, text=<a prompt>; with no text it presses Enter there, or the terminal's keys=<down, up, enter, joined by +>. Goes the way of My Air's remote access. */
     private static String say(Map<String, String> args) throws Exception {
         var ofPlugin = onEdt(() -> shown().stream().map(SandboxUi::myAir).filter(Objects::nonNull).findFirst().orElseThrow(() -> new IllegalStateException("no window shows a part of My Air")));
         var type = ofPlugin.getClass().getClassLoader().loadClass("dev.myair.remote.RemoteService");
         var companion = type.getField("Companion").get(null);
         var service = companion.getClass().getMethod("getInstance").invoke(companion);
         var text = args.get("text");
-        return String.valueOf(type.getMethod(text == null ? "sendKeys" : "reply", String.class, String.class).invoke(service, args.get("session"), text == null ? "\r" : text));
+        if (text != null) return String.valueOf(type.getMethod("reply", String.class, String.class).invoke(service, args.get("session"), text));
+        var keys = Stream.of(args.getOrDefault("keys", "enter").split("\\+")).map(k -> switch (k) {
+            case "down" -> "\u001b[B";
+            case "up" -> "\u001b[A";
+            case "enter" -> "\r";
+            default -> throw new IllegalArgumentException("no key " + k);
+        }).toList();
+        var answers = new ArrayList<String>();
+        for (var key : keys) {
+            answers.add(String.valueOf(type.getMethod("sendKeys", String.class, String.class).invoke(service, args.get("session"), key)));
+            // claude takes keys that come together for pasted text.
+            Thread.sleep(300);
+        }
+        return String.join("\n", answers);
+    }
+
+    /** Runs code in the shown thread's page; the text it gives comes as a script error in the IDE's log, the page's only way to say something to it. */
+    private static String js(Window window, String code) throws Exception {
+        var view = view(window);
+        if (view == null) throw new IllegalStateException("no session view is shown");
+        var page = field(view, "page");
+        var browser = field(page, "browser");
+        var cef = browser.getClass().getMethod("getCefBrowser").invoke(browser);
+        var run = cef.getClass().getMethod("executeJavaScript", String.class, String.class, int.class);
+        run.setAccessible(true);
+        run.invoke(cef, "mySessionPost(JSON.stringify({ type: 'scriptError', message: 'js: ' + (() => { return " + code + " })() }))", "", 0);
+        return "ran, see idea.log";
+    }
+
+    private static Component view(Component c) {
+        if (!c.isShowing()) return null;
+        if (c.getClass().getName().equals("dev.myair.sessionpage.SessionView")) return c;
+        if (c instanceof Container box) for (var child : box.getComponents()) {
+            var found = view(child);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static Object field(Object owner, String name) throws Exception {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+
+    /** Opens the tab of folder id, a kind=Plan, Review, Canvas or Bot: the tree's menu does not stay open in a window that is not active. */
+    private static String folder(String kind, String id) throws Exception {
+        var loader = shown().stream().map(SandboxUi::myAir).filter(Objects::nonNull).findFirst().orElseThrow(() -> new IllegalStateException("no window shows a part of My Air")).getClass().getClassLoader();
+        var opener = loader.loadClass("dev.myair." + Map.of("Plan", "planview", "Review", "reviewview", "Canvas", "canvasview", "Bot", "botview").get(kind) + "." + kind + "Opener");
+        var projectType = Class.forName("com.intellij.openapi.project.Project", true, ideLoader());
+        var managerType = Class.forName("com.intellij.openapi.project.ProjectManager", true, ideLoader());
+        var project = ((Object[]) managerType.getMethod("getOpenProjects").invoke(managerType.getMethod("getInstance").invoke(null)))[0];
+        opener.getMethod("open", projectType, String.class).invoke(opener.getField("INSTANCE").get(null), project, id);
+        return "opened " + kind + " " + id;
     }
 
     private static Component myAir(Component c) {
