@@ -54,6 +54,10 @@ class ClaudeSessionVirtualFile(
     @Volatile
     var job: String? = null
 
+    /** The folder of the Claude project whose thread reports wake [pid], as it was started with the hook for them; null for any other process. */
+    @Volatile
+    var coordinates: String? = null
+
     /** The status the registry reports for [pid]; null until the process registers and after it ends. */
     @Volatile
     var status: SessionStatus? = null

@@ -41,6 +41,7 @@ import dev.myair.folders.PlanStatus
 import dev.myair.folders.PlanTask
 import dev.myair.folders.SessionFolders
 import dev.myair.folders.progress
+import dev.myair.projects.ProjectsService
 import dev.myair.prompt.Rounded
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.service.LatestRead
@@ -77,15 +78,17 @@ import javax.swing.event.DocumentEvent
  * [PlanEditor] hands it each new [PlanView]; it rebuilds only when what it shows changed, keeping an open edit's text component.
  */
 class PlanPanel(
-    private val project: Project,
+    internal val project: Project,
     internal val folderId: String,
     parent: Disposable,
     private val pane: () -> SessionPane? = { null },
     private val managerRuns: () -> Boolean = { false },
     private val managerId: () -> String? = { null },
 ) : CardPage(parent) {
-    private val service = ClaudeSessionsService.getInstance()
+    internal val service = ClaudeSessionsService.getInstance()
     private var view: PlanView? = null
+    /** The Claude project the plan is ([PlanView.project]). */
+    internal val claudeProject get() = view?.project
     internal var open: OpenEdit<PlanEdit>? = null
         private set
     /** The open edit's component takes the focus on the next build: it was just opened, or saved and left open empty. */
@@ -163,7 +166,7 @@ class PlanPanel(
         val filter = currentFilter
         val manager = managerId()
         // What the panel shows, not whole sessions: a working session's transcript changes them on every refresh.
-        val shown = listOf(view.plan, view.folder.name, open?.edit, filter, codeshape, codeshapeContext.branches, managerRuns(), manager, manager?.let { it in service.pins.sessions }, view.milestones.map { m -> m.tasks.map { t -> t.sessions.map { it.id } } },
+        val shown = listOf(view.plan, view.project?.fold({ threadsShown(it, now) }, { it.toString() }), view.folder.name, open?.edit, filter, codeshape, codeshapeContext.branches, managerRuns(), ProjectsService.getInstance().deaf(folderId), manager, manager?.let { it in service.pins.sessions }, view.milestones.map { m -> m.tasks.map { t -> t.sessions.map { it.id } } },
             sessions.map { listOf(it.title, service.live[it.id]?.status, it.id in service.unread, shortAge(it.lastMessage, now)) })
         if (!force && shown == rendered && !focusOpen) return
         rendered = shown
@@ -178,7 +181,7 @@ class PlanPanel(
             isOpaque = false
             add(card { header(view) })
             cards.clear()
-            Section.entries.forEach { s -> add(holder(sectionCard(s, view.plan)).also { cards[s.id] = it }) }
+            view.sections.forEach { s -> add(holder(sectionCard(s, view.plan)).also { cards[s.id] = it }) }
             filteredMilestones.forEach { m -> add(holder(milestoneCard(m)).also { cards[m.milestone.id] = it }) }
             add(card { addRow(PlanEdit.NewMilestone, "+ Add milestone") })
         }
@@ -201,6 +204,7 @@ class PlanPanel(
         row {
             label(view.folder.name).applyToComponent { font = JBFont.h3().asBold() }.shrinkable()
             if (view.plan.settled) cell(Chip("Settled"))
+            if (view.project == null) actions(action("Coordinate Threads...", AllIcons.Nodes.Related) { coordinateThreads(project, folderId) })
             actions(
                 pinToggleAction(),
                 settleToggleAction(),
@@ -323,6 +327,7 @@ class PlanPanel(
     private fun taskMenu(task: PlanTask, status: AnAction): AnAction {
         val plan = { PlanStart(folderId, task.id) }
         return more(
+            *threadActions(task),
             status,
             Separator.getInstance(),
             NewSessionInDirAction("New Session", false, ::startDir, ::startDir, plan) { folderId },
@@ -431,10 +436,10 @@ class PlanPanel(
 
     private fun Row.actions(vararg actions: AnAction) = cell(buttons(*actions))
 
-    /** Flips section, milestone or task [id], rebuilding the card holding it. */
+    /** Flips section, part of the Threads card, milestone or task [id], rebuilding the card holding it. */
     private fun fold(id: String) {
         folding = folding.toggle(id)
-        rebuild(listOf(if (id in cards) id else checkNotNull(view).milestones.first { m -> m.tasks.any { it.task.id == id } }.milestone.id))
+        rebuild(listOf(if (id in cards) id else if (ThreadsPart.entries.any { it.id == id }) Section.THREADS.id else checkNotNull(view).milestones.first { m -> m.tasks.any { it.task.id == id } }.milestone.id))
     }
 
     private fun foldAll(open: Boolean) {

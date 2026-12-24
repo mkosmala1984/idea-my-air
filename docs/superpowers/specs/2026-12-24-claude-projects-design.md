@@ -35,7 +35,7 @@ Today a plan's manager can start sessions (`my_air_session_start`) but never hea
 | Threads outlive the laptop lid | threads outlive the IDE (jobs of claude's supervisor), not a shutdown | yes |
 | Pause | Pause: stops threads, blocks starts and wake-ups | yes |
 | Archive | Settled | exists |
-| Ready for review = open pull request | the branch holds commits or changes; opens Branch Diff or a review folder | yes |
+| Ready for review = open pull request | the branch holds commits or changes; opens its changes or a review folder | yes |
 | Auto-fix of CI, scheduled tasks, project-to-project messages, usage per thread, move a session in | | later |
 
 ## Approaches
@@ -133,7 +133,7 @@ A failure in 2 or 3 is stored as `error` and shown; it is not retried.
 - A waiter delivers only while its session is the plan's manager in `plan-managers.json`, so a manager replaced earlier, or a fork of it, takes no reports.
 - claude shows the text as a "blocking error" of the hook, so it opens with `My Air project "<name>": 2 thread reports. This is not an error.`
 - A thread whose job is gone without a report (row 7 of the states) gets one from `ProjectsService`, kind `failed`. Its file is named after the start, so two IDEs write one.
-- `ProjectsService.held` keeps a coordinator without a tab running while a thread works or `inbox/` holds a report.
+- `ProjectsService.held` keeps a coordinator without a tab running while a thread works or `inbox/` holds a report, and until its last answer was seen: the unread mark ends with the process.
 
 ### Prompts
 
@@ -143,11 +143,11 @@ A thread's prompt is `planPrompt` for its task plus "Working as a thread": the l
 
 ### View
 
-The plan tab of a project starts with a Threads card, headed `2 working · 1 needs you · limit 3` with Pause and settings, its groups as in the state table: Needs you, Ready for review, Working, Suggested, Idle and Resolved (the last two folded). A row opens the thread in a tab (attach). Its menu: Branch Diff, Start Review, Stop, Resolve, Remove Worktree... (asks with `WorktreeLosses`). A Memory card lists the notes with Open and Delete.
+The plan tab of a project starts with a Threads card, headed `2 working · 1 needs you · limit 3` with Pause and settings, its groups as in the state table: Needs you, Ready for review, Working, Suggested, Idle and Resolved (the last two folded). A row opens the thread in a tab (attach). Its menu: Show Changes vs Base, Start Review, Stop, Continue in Background..., Resolve, Remove Worktree... (asks with `WorktreeLosses`). Suggested shows the first 5 tasks; any task's own menu has Start Thread. A coordinator that runs without its hook (made manager while it ran) is said so, with Restart Coordinator. A Memory card lists the notes with Open and Delete.
 
 A thread's finished turn does not mark its session unread; the coordinator's answer does. A thread that needs input shows as any session does.
 
-New Claude Project... (tree menu) asks for name, goal, directory and start mode. Coordinate Threads on a plan folder turns an existing plan into one; its manager restarts with `--resume`, since hooks are read at start.
+New Claude Project... (tree menu) asks for name, goal, directory and start mode. Coordinate Threads... on a plan folder turns an existing plan into one; its manager restarts with `--resume`, since hooks are read at start, and gets its new role as a message, since a resumed conversation keeps the system prompt it was started with.
 
 ## Behaviour
 
@@ -211,7 +211,8 @@ The Start button follows every row but 5.
 | # | State before | Event | State after |
 |---|---|---|---|
 | 1 | coordinator idle, its tab closed, 1 thread `WORKING` | 60 s pass | its process still runs (`held`) |
-| 2 | coordinator idle, its tab closed, working count 0, inbox empty | 60 s pass | its process ends, as any detached session |
+| 2 | coordinator idle, its tab closed, working count 0, inbox empty, its last answer seen | 60 s pass | its process ends, as any detached session |
+| 2a | as 2, its last answer not seen | 60 s pass | its process still runs, the session unread |
 | 3 | IDE closed, 1 thread `WORKING` | the thread finishes | 1 file in `inbox/`, the coordinator not running |
 | 4 | as after 3 | the plan tab is opened | the coordinator resumes and gets the report; `inbox/` empty |
 | 5 | coordinator woken by a report | the user presses Esc, then another thread finishes | the coordinator is woken by that report, with no message from the user |

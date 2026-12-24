@@ -40,7 +40,7 @@ class BoardWriter(myAir: Path, onProblem: OnProblem = ::failOnProblem, private v
     /**
      * Marks seen the sessions met for the first time and those whose tab the user looks at now, then schedules writing the
      * board. Returns the running idle sessions with a message the user has not seen, as the taskbar's "Unread" group lists
-     * them. Call on the EDT; pass [diskSeen] from a background [readSeen] to pick up external marks (e.g. from the taskbar).
+     * them, those of [quiet] left out. Call on the EDT; pass [diskSeen] from a background [readSeen] to pick up external marks (e.g. from the taskbar).
      */
     fun update(
         sessions: List<ClaudeSession>,
@@ -48,6 +48,7 @@ class BoardWriter(myAir: Path, onProblem: OnProblem = ::failOnProblem, private v
         settled: Set<String>,
         diskSeen: Map<String, Long>? = null,
         visible: Collection<String> = SessionHosts.visibleSessions(),
+        quiet: Set<String> = emptySet(),
     ): Set<String> {
         if (diskSeen != null) seen = mergeSeen(seen, diskSeen)
         val now = System.currentTimeMillis()
@@ -56,7 +57,7 @@ class BoardWriter(myAir: Path, onProblem: OnProblem = ::failOnProblem, private v
             seen = seen + marks
             marks.forEach { (id, at) -> pendingMarks.merge(id, at, ::maxOf) }
         }
-        val running = boardSessions(sessions, live, seen)
+        val running = boardSessions(sessions, live, seen, quiet)
         val board = boardJson(running, recentSessions(sessions, running, settled))
         val boardChanged = board != written
         if (boardChanged) {

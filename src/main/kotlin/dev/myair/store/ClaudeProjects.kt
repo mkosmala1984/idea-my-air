@@ -122,11 +122,17 @@ data class ProjectNote(val name: String, val description: String, val body: Stri
     }
 }
 
+/** The notes of a project, sorted by name, and by file name why each one that cannot be read cannot: the user edits them by hand. */
+data class ProjectMemory(val notes: List<ProjectNote>, val problems: Map<String, String> = emptyMap())
+
 /**
  * A project as its files say: [reports] holds each thread's newest report since its last start or wake, [waiting] how many
  * reports the coordinator has not been given yet.
  */
-data class ProjectSnapshot(val project: ClaudeProject, val threads: List<ThreadRecord>, val reports: Map<String, ThreadReport>, val waiting: Int)
+data class ProjectSnapshot(
+    val project: ClaudeProject, val threads: List<ThreadRecord>, val reports: Map<String, ThreadReport>, val waiting: Int,
+    val memory: ProjectMemory = ProjectMemory(emptyList()),
+)
 
 /** The format of `project.json`; a file of another one throws. */
 const val PROJECT_FORMAT = 1
@@ -285,7 +291,7 @@ class ProjectFiles(val root: Path) {
         }
         return ProjectSnapshot(
             read(folderId), threads, newest.associate { (task, stored) -> task to readReport(folderId, stored) },
-            reports.count { it.place == "" },
+            reports.count { it.place == "" }, memory(folderId),
         )
     }
 
@@ -310,10 +316,31 @@ class ProjectFiles(val root: Path) {
         change(checkNotNull(thread(folderId, task)) { "task $task has no thread" }).also { writeThread(folderId, it) }
     }
 
+    fun memory(folderId: String): ProjectMemory {
+        val dir = memoryDir(folderId)
+        if (!dir.exists()) return ProjectMemory(emptyList())
+        val read = dir.listDirectoryEntries("*.md").filterNot { it.name.equals(INDEX, ignoreCase = true) }.sortedBy { it.name }
+            .associate { it.name to runCatching { parseNote(it.readText(), it) } }
+        return ProjectMemory(
+            read.values.mapNotNull { it.getOrNull() },
+            read.mapNotNull { (name, note) -> note.exceptionOrNull()?.let { name to (it.message ?: it.toString()) } }.toMap(),
+        )
+    }
+
     /** Sorted by name; a note that cannot be read throws. */
-    fun notes(folderId: String): List<ProjectNote> = memoryDir(folderId).let { dir ->
-        if (!dir.exists()) emptyList()
-        else dir.listDirectoryEntries("*.md").filterNot { it.name.equals(INDEX, ignoreCase = true) }.map { parseNote(it.readText(), it) }.sortedBy { it.name }
+    fun notes(folderId: String): List<ProjectNote> = memory(folderId).let { memory ->
+        check(memory.problems.isEmpty()) { memory.problems.values.joinToString("; ") }
+        memory.notes
+    }
+
+    /** Writes the index again when it no longer says what the notes do: the user may edit a note by hand. */
+    fun indexNotes(folderId: String) {
+        if (!memoryDir(folderId).exists()) return
+        locked(folderId) {
+            val index = memoryDir(folderId).resolve(INDEX)
+            val now = memoryIndex(memory(folderId).notes)
+            if (!index.exists() || index.readText() != now) writeAtomically(index, now)
+        }
     }
 
     /** Writes [note], replacing one of its name, and the index. */
@@ -325,12 +352,12 @@ class ProjectFiles(val root: Path) {
 
     /** Deletes the note [name] and writes the index; there must be one. */
     fun forget(folderId: String, name: String) = locked(folderId) {
-        require(notes(folderId).any { it.name == name }) { "no note '$name'" }
+        require(memory(folderId).notes.any { it.name == name }) { "no note '$name'" }
         memoryDir(folderId).resolve("$name.md").deleteExisting()
         writeIndex(folderId)
     }
 
-    private fun writeIndex(folderId: String) = writeAtomically(memoryDir(folderId).resolve(INDEX), memoryIndex(notes(folderId)))
+    private fun writeIndex(folderId: String) = writeAtomically(memoryDir(folderId).resolve(INDEX), memoryIndex(memory(folderId).notes))
 
     /**
      * Puts [report] into the inbox as of [at] (epoch ms); false when there is one of that thread and time already, as when

@@ -1,6 +1,7 @@
 package dev.myair.planview
 
 import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.project.DumbAwareToggleAction
@@ -25,6 +26,7 @@ import dev.myair.folders.Requirement
 import dev.myair.folders.RequirementStatus
 import dev.myair.folders.ReviewStatus
 import dev.myair.folders.parseTraceEvidence
+import dev.myair.projects.threadsSummary
 import dev.myair.prompt.Rounded
 import dev.myair.toolwindow.Chip
 import dev.myair.toolwindow.commentLabel
@@ -49,7 +51,7 @@ internal fun PlanPanel.sectionCard(section: Section, plan: Plan): JComponent {
     val name = JBLabel(section.title).apply { font = JBFont.label().asBold() }
     val rows = JPanel(VerticalLayout(0)).apply {
         isOpaque = false
-        add(head(section.id, chevron(unfolded), name, summary(section, plan).map(::commentLabel) + buttons(sectionMenu(section, plan)), label = null))
+        add(head(section.id, chevron(unfolded), name, summary(section, plan).map(::commentLabel) + buttons(*sectionActions(section, plan)), label = null))
         if (unfolded) body(section, plan).forEach(::add)
     }
     return greyCard(rows)
@@ -57,6 +59,8 @@ internal fun PlanPanel.sectionCard(section: Section, plan: Plan): JComponent {
 
 private val Section.title
     get() = when (this) {
+        Section.THREADS -> "Threads"
+        Section.MEMORY -> "Memory"
         Section.IDEAL -> "Ideal state"
         Section.CONSTRAINTS -> "Constraints"
         Section.QUESTIONS -> "Questions"
@@ -65,7 +69,9 @@ private val Section.title
         Section.REVIEW -> "Code review"
     }
 
-private fun summary(section: Section, plan: Plan): List<String> = when (section) {
+private fun PlanPanel.summary(section: Section, plan: Plan): List<String> = when (section) {
+    Section.THREADS -> listOfNotNull(claudeProject?.getOrNull()?.let(::threadsSummary))
+    Section.MEMORY -> listOfNotNull(claudeProject?.getOrNull()?.memory?.let(::memorySummary))
     Section.IDEAL, Section.CONSTRAINTS -> emptyList()
     Section.QUESTIONS -> listOfNotNull(
         plan.questions.count { !it.resolved }.takeIf { it > 0 }?.let { "$it open" }
@@ -76,7 +82,14 @@ private fun summary(section: Section, plan: Plan): List<String> = when (section)
     Section.REVIEW -> listOf(reviewSummary(plan.review))
 }
 
+private fun PlanPanel.sectionActions(section: Section, plan: Plan): Array<AnAction> = when (section) {
+    Section.THREADS -> threadsActions()
+    Section.MEMORY -> emptyArray()
+    else -> arrayOf(sectionMenu(section, plan))
+}
+
 private fun PlanPanel.sectionMenu(section: Section, plan: Plan) = when (section) {
+    Section.THREADS, Section.MEMORY -> error("$section has no menu")
     Section.IDEAL -> more(action("Edit Ideal State") { openEdit(PlanEdit.Description(null)) })
     Section.CONSTRAINTS -> more(action("Edit Constraints") { openEdit(PlanEdit.Constraints) })
     Section.QUESTIONS -> more(action("Add Question") { openEdit(PlanEdit.NewQuestion) })
@@ -91,6 +104,8 @@ private fun PlanPanel.sectionMenu(section: Section, plan: Plan) = when (section)
 }
 
 private fun PlanPanel.body(section: Section, plan: Plan): List<JComponent> = when (section) {
+    Section.THREADS -> threadRows()
+    Section.MEMORY -> memoryRows()
     Section.IDEAL -> listOf(sectionText(PlanEdit.Description(null), plan.description, "+ Add ideal state"))
     Section.CONSTRAINTS -> listOf(sectionText(PlanEdit.Constraints, plan.constraints, "+ Add constraints"))
     Section.QUESTIONS -> questionRows(plan.questions) + addLine(PlanEdit.NewQuestion, "+ Add question")
@@ -112,7 +127,7 @@ private fun indented(c: JComponent) = c.apply { border = JBUI.Borders.emptyLeft(
  * An item of a section on one line: [lead], [body] taking the width left, then [trail]; the sides at the top when
  * [top], as beside a text of several lines, else centred.
  */
-private fun PlanPanel.itemRow(lead: List<JComponent>, body: JComponent, trail: List<JComponent>, top: Boolean = false) =
+internal fun itemRow(lead: List<JComponent>, body: JComponent, trail: List<JComponent>, top: Boolean = false) =
     JPanel(BorderLayout(JBUI.scale(HEAD_GAP), 0)).apply {
         isOpaque = false
         border = JBUI.Borders.empty(2, ID_COLUMN, 2, HEAD_INSET)

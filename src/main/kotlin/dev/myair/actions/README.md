@@ -99,7 +99,7 @@ there by class name, so moving or renaming one means updating that file too.
 
 - `showBaseDiff(project, state, selected)` (in the editor's preview tab), `showCombinedBaseDiff(project, state)`, `showBaseChangesTree(project, state)`, `showCommitDiff(project, root, commit, files, selected)` (the diff of a commit's files, in the preview tab), `showUncommittedDiff(project, state, selected)` (the work tree against HEAD, in the preview tab).
 - `plannotator: File?` (looked up on PATH once) and `reviewInPlannotator(project, state)`.
-- `ShowChangesVsBaseAction(selected)`: on a session's menu.
+- `ShowChangesVsBaseAction(selected)`: on a session's menu. `showChangesVsBase(project, cwd, base)`: the same for a directory, against `base` when given.
 - `val Kind.status: FileStatus`.
 
 ### Running `claude` (`ClaudePrint.kt`)

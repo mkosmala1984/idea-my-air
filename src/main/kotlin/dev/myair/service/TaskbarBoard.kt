@@ -20,13 +20,13 @@ data class BoardSession(
 /**
  * Every session with a running process, for `~/.my-air/taskbar/board.json`: waiting for the user first, then idle, then
  * working; newest first within a group, as [sessions] arrive. A process whose session has no transcript yet comes last
- * in its group, titled [NEW_SESSION_TITLE]. [seen] is [SeenStore.read].
+ * in its group, titled [NEW_SESSION_TITLE]. [seen] is [SeenStore.read]. A session of [quiet] is never unread.
  */
-fun boardSessions(sessions: List<ClaudeSession>, live: Map<String, LiveSession>, seen: Map<String, Long>): List<BoardSession> {
+fun boardSessions(sessions: List<ClaudeSession>, live: Map<String, LiveSession>, seen: Map<String, Long>, quiet: Set<String> = emptySet()): List<BoardSession> {
     val scanned = sessions.mapNotNull { s ->
         val at = s.lastMessage.toEpochMilli()
         live[s.id]?.let {
-            val unread = it.status == SessionStatus.IDLE && seen[s.id]?.let { seenAt -> at > seenAt } == true
+            val unread = it.status == SessionStatus.IDLE && s.id !in quiet && seen[s.id]?.let { seenAt -> at > seenAt } == true
             BoardSession(s.id, s.title, projectName(s), it.status, it.waitingFor, at, unread, s.brief?.current?.content ?: s.brief?.goal)
         }
     }

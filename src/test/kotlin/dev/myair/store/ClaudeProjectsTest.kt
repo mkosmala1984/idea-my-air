@@ -106,6 +106,32 @@ class ClaudeProjectsTest {
         assertEquals(listOf(ProjectNote("a", "d", "x")), files.notes("f"))
     }
 
+    @Test
+    fun `a note that cannot be read leaves the others and the project readable, and can be replaced`() {
+        files.write("f", ClaudeProject())
+        files.remember("f", ProjectNote("a", "d", "x"))
+        files.remember("f", ProjectNote("b", "e", "y"))
+        files.memoryDir("f").resolve("a.md").writeText("just text")
+        val memory = files.snapshot("f").memory
+        assertEquals(listOf("b"), memory.notes.map { it.name })
+        assertEquals(setOf("a.md"), memory.problems.keys)
+        files.remember("f", ProjectNote("a", "d", "again"))
+        assertEquals(ProjectMemory(listOf(ProjectNote("a", "d", "again"), ProjectNote("b", "e", "y"))), files.memory("f"))
+    }
+
+    @Test
+    fun `the index follows a note edited or deleted by hand`() {
+        files.remember("f", ProjectNote("a", "old", "x"))
+        files.remember("f", ProjectNote("b", "e", "y"))
+        val dir = files.memoryDir("f")
+        dir.resolve("a.md").writeText(ProjectNote("a", "new", "x").toMarkdown())
+        Files.delete(dir.resolve("b.md"))
+        files.indexNotes("f")
+        assertEquals("- [a](a.md): new\n", dir.resolve("MEMORY.md").readText())
+        files.indexNotes("no-memory")
+        assertFalse(Files.exists(files.memoryDir("no-memory")))
+    }
+
     private fun report(at: Long, task: String = "T8", text: String = "r$at", kind: ReportKind = ReportKind.FINISHED) =
         assertTrue(files.addReport("f", ThreadReport(task, kind, text, Instant.ofEpochMilli(at)), at))
 

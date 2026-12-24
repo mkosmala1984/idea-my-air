@@ -23,8 +23,8 @@ other files are pure functions the service and the UI call, kept here so plain J
 - `ActiveSession` (`ActiveSession.kt`, `@Service(PROJECT)`, `getInstance(project)`): `tab` (the active
   `ClaudeSessionVirtualFile`), `baseGeneration`, `subscribe(parent, listener)`, `baseChanged()`, `baseStored()` (companion: `baseChanged` in every open project), `tabFileChanged()`;
   pure `activeTab(selected, last, isOpen)`.
-- `BoardWriter(myAir, onProblem, enqueue)` (`BoardWriter.kt`): `seenStore`, `readSeen()` (off the EDT), `update(sessions, live, settled, diskSeen, visible): Set<String>` (the unread ids; disk writes run via `enqueue` and coalesce).
-- `TaskbarBoard.kt`: `BoardSession`, `RecentSession`, `RECENT = 5`, `boardSessions(sessions, live, seen)`,
+- `BoardWriter(myAir, onProblem, enqueue)` (`BoardWriter.kt`): `seenStore`, `readSeen()` (off the EDT), `update(sessions, live, settled, diskSeen, visible, quiet): Set<String>` (the unread ids; disk writes run via `enqueue` and coalesce).
+- `TaskbarBoard.kt`: `BoardSession`, `RecentSession`, `RECENT = 5`, `boardSessions(sessions, live, seen, quiet)`,
   `recentSessions(sessions, board, settled)`, `boardJson(board, recent)`.
 - `TabRetargeting.kt`: `NEW_SESSION_TITLE`, `TabTarget`, `retarget(sessionId, title, pid, job, live, titles)`,
   `retargetOpenTabs(live, titles, unread, workDirs, heads): List<Pair<String, String>>` (session switches, from to to).
@@ -61,7 +61,7 @@ other files are pure functions the service and the UI call, kept here so plain J
   is absent gets `NEW_SESSION_TITLE`.
 - `retargetOpenTabs` covers session tabs, plan tabs' manager files (`shownSessionFiles`) and detached processes, and
   repaints only the open ones (`tabFileOf`). It publishes to other IDEs (`TabsSync.publish`) only when a session or title changed, not a status alone.
-- `boardSessions` orders by `SessionStatus.waitRank`; `unread` means idle with a last message after `seen[id]`.
+- `boardSessions` orders by `SessionStatus.waitRank`; `unread` means idle with a last message after `seen[id]`, never for one in `quiet` (threads of a Claude project).
   `recentSessions` leaves out settled sessions and those in another flyout group, at most `RECENT`.
 - `gitWorktrees` skips an admin directory without `gitdir` or with an empty or zeroed one, as git does.
 - `LatestRead` lands only the result of the latest `request`; `forget` drops the one under way.

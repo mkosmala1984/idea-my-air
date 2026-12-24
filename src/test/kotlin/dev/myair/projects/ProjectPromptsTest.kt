@@ -33,6 +33,20 @@ class ProjectPromptsTest {
     }
 
     @Test
+    fun `a manager whose conversation goes on is told its whole new role and to wait for the user`() {
+        val role = coordinatorPrompt("my/app", ClaudeProject(), notes, memory)
+        val message = coordinatorMessage(role)
+        assertTrue(role in message)
+        assertTrue(message.endsWith("start none before I answer."))
+    }
+
+    @Test
+    fun `a coordinator takes a thread it did not start for the user's, and a thread leaves its task's status to the coordinator`() {
+        assertTrue("a thread you did not start is theirs, and approved" in coordinatorPrompt("my/app", ClaudeProject(), notes, memory))
+        assertTrue("Leave the status of your task to the coordinator" in threadPrompt("my/app", thread, notes, memory))
+    }
+
+    @Test
     fun `a thread knows its branch, or that it shares the directory`() {
         assertTrue("on branch T8-fix, made off main" in threadPrompt("my/app", thread, notes, memory))
         val shared = threadPrompt("my/app", ThreadRecord("T8", "T8 Fix", Path.of("E:/p"), Instant.EPOCH), notes, memory)

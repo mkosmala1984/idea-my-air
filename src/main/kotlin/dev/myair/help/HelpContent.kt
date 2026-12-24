@@ -92,6 +92,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <tr><td><code>dashboard-git.json</code></td><td>Cached Git facts used by the Sessions Dashboard.</td></tr>
               <tr><td><code>analysis/&lt;sessionId&gt;.json</code></td><td>Haiku session analyses created from the dashboard.</td></tr>
               <tr><td><code>plan-managers.json</code></td><td>Mapping between plan folders and their manager sessions.</td></tr>
+              <tr><td><code>projects/&lt;folderId&gt;/</code></td><td>Claude projects: settings, threads, their reports and the project's memory.</td></tr>
               <tr><td><code>reviews/&lt;folderId&gt;/review.json</code></td><td>Code review state, reviewer runs, and findings.</td></tr>
               <tr><td><code>canvases/&lt;folderId&gt;/canvas.json</code></td><td>OpenUI frames and state for visual Canvas folders.</td></tr>
               <tr><td><code>bots/&lt;folderId&gt;/</code></td><td>Bot configuration: <code>bot.json</code>, <code>SOUL.md</code>, <code>MEMORY.md</code>, <code>memory-history/</code>, <code>runs/</code>.</td></tr>
@@ -407,6 +408,32 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         """.trimIndent(),
     ),
     HelpTopic(
+        id = "claude-projects",
+        category = HelpCategory.WORKSPACES,
+        title = "Claude Projects (Coordinator & Threads)",
+        summary = "A plan whose manager hands its tasks to background sessions working at the same time and hears back from them.",
+        keywords = listOf("project", "coordinator", "thread", "parallel", "background", "memory", "note", "pause", "report", "worktree", "suggested"),
+        bodyHtml = """
+            <p>A <strong>Claude project</strong> is a plan folder whose manager is a <strong>coordinator</strong>: it hands the plan's tasks to <strong>threads</strong>, Claude Code sessions that work at the same time in the background, each in its own worktree and branch. When a thread finishes a turn, its last message wakes the coordinator. Everything runs on this machine, and threads go on while the IDE is closed.</p>
+            <h2>Getting One</h2>
+            <ul>
+              <li><strong>New Claude Project...</strong> in the folder tree's menu asks for a name, the goal, a directory and who starts threads: the coordinator as it sees fit, or you from its proposals.</li>
+              <li><strong>Coordinate Threads...</strong> on a plan (its menu in the tree, or the plan tab's header) turns an existing plan into one. Its manager is started again and its conversation goes on.</li>
+            </ul>
+            <h2>The Threads Card</h2>
+            <ul>
+              <li><strong>Needs you</strong> — a thread waits for a permission, its start or turn failed, or its task waits for you. Click it to open the session.</li>
+              <li><strong>Ready for review</strong> — its branch has changes: <strong>Show Changes vs Base</strong> or <strong>Start Review</strong> from its menu.</li>
+              <li><strong>Working</strong>, <strong>Idle</strong> and <strong>Resolved</strong> (its task is done or canceled).</li>
+              <li><strong>Suggested</strong> — tasks that could get a thread now; <strong>Start</strong> gives them one. Any task's menu has <strong>Start Thread</strong> too.</li>
+            </ul>
+            <p>A thread's menu also has <strong>Stop</strong>, <strong>Continue in Background...</strong>, <strong>Resolve</strong> and <strong>Remove Worktree...</strong>, which says what would be lost. <strong>Pause Project</strong> stops the working threads and starts and delivers nothing until you resume. <strong>Project Settings...</strong> holds the number of threads working at once and the base branch, model, effort, permission mode, added directories and disabled MCP servers of new threads.</p>
+            <h2>Memory</h2>
+            <p>The coordinator and the threads keep notes for later threads; the <strong>Memory</strong> card opens and deletes them. Each is a Markdown file in <code>~/.my-air/projects/&lt;folderId&gt;/memory/</code> and may be edited there.</p>
+            <p>Each thread is a whole session and uses your limits as one. My Air never merges, pushes or opens pull requests for a project. Deleting its folder stops its threads after a question; branches and worktrees stay.</p>
+        """.trimIndent(),
+    ),
+    HelpTopic(
         id = "reviews",
         category = HelpCategory.WORKSPACES,
         title = "Review Folders",
@@ -538,7 +565,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         summary = "Full reference of tools exposed through the IDE's bundled MCP server.",
         keywords = listOf("mcp", "tools", "my_air_", "api", "agent", "folders", "brief", "plan", "review", "canvas", "bot", "trace", "blame"),
         bodyHtml = """
-            <p>When the bundled <strong>MCP Server</strong> plugin is enabled (<code>Settings › Tools › MCP Server</code>), My Air exposes six toolsets (<code>FoldersMcpToolset</code>, <code>BriefMcpToolset</code>, <code>ReviewMcpToolset</code>, <code>CanvasMcpToolset</code>, <code>BotMcpToolset</code>, <code>TraceMcpToolset</code>):</p>
+            <p>When the bundled <strong>MCP Server</strong> plugin is enabled (<code>Settings › Tools › MCP Server</code>), My Air exposes seven toolsets (<code>FoldersMcpToolset</code>, <code>ProjectsMcpToolset</code>, <code>BriefMcpToolset</code>, <code>ReviewMcpToolset</code>, <code>CanvasMcpToolset</code>, <code>BotMcpToolset</code>, <code>TraceMcpToolset</code>):</p>
             <h2>Sessions, Folders &amp; Plans</h2>
             <table>
               <tr><th>Tool</th><th>Purpose</th></tr>
@@ -548,6 +575,8 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <tr><td><code>my_air_folders_get</code> / <code>apply</code></td><td>Read and atomically edit the folder tree and file sessions.</td></tr>
               <tr><td><code>my_air_plan_get</code> / <code>apply</code></td><td>Read and atomically update milestones, tasks, requirements, questions, decisions, and constraints.</td></tr>
               <tr><td><code>my_air_plan_set_manager</code></td><td>Assign a session as a plan's manager.</td></tr>
+              <tr><td><code>my_air_project_get</code> / <code>apply</code></td><td>Read a Claude project's settings, threads and memory; change settings, keep or drop notes, pause, resume, stop a thread.</td></tr>
+              <tr><td><code>my_air_thread_start</code></td><td>Start a thread on a plan task, or wake the one it has.</td></tr>
               <tr><td><code>my_air_history_list</code> / <code>restore</code></td><td>List and restore snapshots of previous structure or plan changes.</td></tr>
               <tr><td><code>my_air_set_brief</code></td><td>Record a session's goal/tasks, link a plan task, and optionally set its folder and title.</td></tr>
             </table>

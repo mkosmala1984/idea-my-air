@@ -2,15 +2,16 @@
 
 ## Overview
 
-Claude projects: a plan folder whose manager (the coordinator) runs the plan's tasks as threads. A thread is a background `claude` (`--bg`) in a worktree and branch of its own; its `Stop` hook leaves its last message as a report in an inbox on disk, and a hook waiting beside the coordinator wakes it with the reports. A plan folder is a project when `~/.my-air/projects/<folderId>/project.json` exists; the data model and file store (`ClaudeProject`, `ThreadRecord`, `ThreadReport`, `ProjectNote`, `ProjectFiles`) live in `store/ClaudeProjects.kt`, the MCP tools in `mcp/ProjectsMcpToolset.kt`. Design: `docs/superpowers/specs/2026-12-24-claude-projects-design.md`. There is no UI yet.
+Claude projects: a plan folder whose manager (the coordinator) runs the plan's tasks as threads. A thread is a background `claude` (`--bg`) in a worktree and branch of its own; its `Stop` hook leaves its last message as a report in an inbox on disk, and a hook waiting beside the coordinator wakes it with the reports. A plan folder is a project when `~/.my-air/projects/<folderId>/project.json` exists; the data model and file store (`ClaudeProject`, `ThreadRecord`, `ThreadReport`, `ProjectNote`, `ProjectFiles`) live in `store/ClaudeProjects.kt`, the MCP tools in `mcp/ProjectsMcpToolset.kt`. Design: `docs/superpowers/specs/2026-12-24-claude-projects-design.md`. The UI is in `planview` (`ThreadsSection.kt`, `ProjectDialogs.kt`, `NewClaudeProject.kt`); how the parts work together: `docs/internals/projects.md`.
 
 ## Interface
 
 - `Threads.kt` (pure): `ThreadState` with its `ThreadGroup`, `ThreadView` (`runs`), `threadView(thread, task, live, report, changed, now)`, `Map<String, LiveSession>.ofThread(thread)`, `THREAD_START_LIMIT` (120 s); `ThreadRequest`, `threadStart(path, project, task, threads, request)` giving a `ThreadStart` (`Refused`, `Wake`, `New`); `threadBranch(task, title)`, `threadName(task)`, `threadArgs(...)`, `wakeArgs(session, prompt)`.
 - `ProjectHooks.kt` (pure): `reportHook(inbox, task)` and `reportScript`, `waiterHook(script)` and `waiterScript(projectDir, folderId, name, managers)`, `REPORT_CHARS`.
-- `ProjectPrompts.kt` (pure): `coordinatorPrompt(path, project, notes, memoryDir)`, `threadPrompt(path, thread, notes, memoryDir)`; both follow `planPrompt` in the session's system prompt.
+- `ProjectPrompts.kt` (pure): `coordinatorPrompt(path, project, notes, memoryDir)`, `threadPrompt(path, thread, notes, memoryDir)`; both follow `planPrompt` in the session's system prompt. `coordinatorMessage(prompt)`: the same role as a message, for a manager whose conversation started before.
+- `ProjectView.kt` (pure): `ProjectView(project, threads, suggested, memory)` with `thread(task)`, `ThreadRow`, `projectViewOf(snapshot, plan, threads, live, sessions)`, `suggestedTasks(plan, started)`, `threadsSummary(view)`, `startPrompt(task)`.
 - `ProjectChanges.kt` (pure): `ProjectChanges.parse(changes)` into `ProjectChange` (`Settings`, `Remember`, `Forget`, `StopThread`).
-- `ProjectsService.kt`: `threadViews(...)`, `settleThreads(...)` and `holdsCoordinator(project, threads)` (no IDE services), `@Service(APP) class ProjectsService` with `projects`, `project(folderId)`, `threads(folderId)`, `notes`, `memoryDir`, `held()`, `coordinatorHook(folderId)`, `coordinatorPrompt(folderId)`, `start(folderId, task, request)`, `stop(folderId, task)`, `apply(folderId, changes)`, `changed(thread)`, `subscribe`, `refresh`; `ProjectsServiceStartup` (`postStartupActivity` in `plugin.xml`).
+- `ProjectsService.kt`: `threadViews(...)`, `settleThreads(...)`, `holdsCoordinator(project, threads)`, `quietSessions(projects, live)` and `BranchRead` (no IDE services), `@Service(APP) class ProjectsService` with `projects`, `project(folderId)`, `threads(folderId)`, `view(folderId)`, `watchBranches(folderId, parent)`, `create(folderId, settings)`, `notes`, `memoryDir`, `noteFile(folderId, fileName)`, `held()`, `deaf(folderId)`, `quiet(live)`, `coordinatorHook(folderId)`, `threadHook(sessionId)`, `coordinatorPrompt(folderId)`, `start(folderId, task, request)`, `stop(folderId, task)`, `stopProblem(view)`, `stopNow(folderId, tasks, failed)`, `launch(failed, block)`, `apply(folderId, changes)`, `changed(thread)`, `subscribe`, `refresh`; `ProjectsServiceStartup` (`postStartupActivity` in `plugin.xml`).
 
 ## Invariants
 
@@ -20,6 +21,7 @@ Claude projects: a plan folder whose manager (the coordinator) runs the plan's t
 - Only the session `plan-managers.json` names as the plan's manager is given reports, and none while the project is paused.
 - A hook's command is at most 8191 characters (`powershellCommand` checks it): claude refuses a longer one and, on `UserPromptSubmit`, the prompt with it. So the waiter's script lies in `waiter.ps1`.
 - A failed start is kept in the thread's record and never retried by itself. A thread that ends without a report gets a failed one from whichever IDE notices first.
+- Git is read for a thread's branch only while a plan tab shows its project (`watchBranches`).
 - `ProjectsService` state is touched on the EDT only; files, git and `claude` run off it.
 
 ## Verification

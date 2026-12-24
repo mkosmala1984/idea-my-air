@@ -273,7 +273,13 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
                 }
                 // claude refuses or forks a `--resume` of a session a job runs; `attach` opens the job itself, with its own prompt.
                 val prompt = if (job != null) null else folderPrompt(file, briefs)
-                val hook = if (job != null) null else PlanFiles.getInstance().planOf(file)?.let { ProjectsService.getInstance().coordinatorHook(it.folderId) }
+                val plan = PlanFiles.getInstance().planOf(file)
+                val hook = when {
+                    job != null -> null
+                    plan != null -> ProjectsService.getInstance().coordinatorHook(plan.folderId)
+                    else -> ProjectsService.getInstance().threadHook(file.sessionId)
+                }
+                file.coordinates = plan?.folderId.takeIf { hook != null }
                 val settingsFile = withContext(Dispatchers.IO) {
                     promptFile = prompt?.let { PromptFiles.write(Homes.myAir.resolve("prompts"), it) }
                     if (job != null) null else writeSessionSettings(Homes.myAir.resolve("hooks"), briefs, file.disabledMcpServers, hook)

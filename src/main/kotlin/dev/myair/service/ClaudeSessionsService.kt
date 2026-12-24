@@ -256,7 +256,7 @@ class ClaudeSessionsService : Disposable {
         // On every refresh, changed or not: an idle detached session changes nothing, yet its time runs out.
         SessionTerminals.getInstance().retireIdle(
             current, scanned.associateBy { it.id }, Instant.now(),
-            ScheduledRuns.getInstance().held(unread) + BotService.getInstance().held(unread) + ProjectsService.getInstance().held(),
+            ScheduledRuns.getInstance().held(unread) + BotService.getInstance().held(unread) + ProjectsService.getInstance().held(unread),
         )
         val next = State(scanned, current, pinned, read, error, heads, unscanned, broken)
         val recovered = refreshError != null
@@ -356,7 +356,7 @@ class ClaudeSessionsService : Disposable {
         diskSeen: Map<String, Long>? = null,
     ): Boolean {
         val before = unread
-        unread = board.update(sessions, live, settled, diskSeen)
+        unread = board.update(sessions, live, settled, diskSeen, quiet = ProjectsService.getInstance().quiet(live))
         return unread != before
     }
 

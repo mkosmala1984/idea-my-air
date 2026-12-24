@@ -34,9 +34,9 @@ focus requests, pins, seen marks, presets, profiles (`profiles.json`), plan mana
   label, effect and `CopySource`: a `settings.json` key, a file or a directory; `tickedByDefault`), `Availability`
   (`Available`, `Unavailable(reason, error)`), `copyAvailability(sourceDir)`, `copyFromDefault(sourceDir, targetDir,
   selection, register)`, `ProfileCopyException`.
-- `ClaudeProjects.kt`: `ClaudeProject` (settings of a Claude project), `ThreadStartMode`, `ThreadRecord`, `ReportKind`, `ThreadReport`, `ProjectNote`, `ProjectSnapshot`, their
+- `ClaudeProjects.kt`: `ClaudeProject` (settings of a Claude project), `ThreadStartMode`, `ThreadRecord`, `ReportKind`, `ThreadReport`, `ProjectNote`, `ProjectMemory` (the notes and what could not be read), `ProjectSnapshot`, their
   JSON and Markdown forms, `memoryIndex(notes)`, and `ProjectFiles(root)` over `~/.my-air/projects/<folderId>/`: `readAll`, `snapshot`, `read`, `write`, `locked`,
-  `writeThread`, `updateThread`, `notes`, `remember`, `forget`, `addReport`. A change of one project runs under its lock, across IDEs.
+  `writeThread`, `updateThread`, `memory`, `notes`, `indexNotes`, `remember`, `forget`, `addReport`. A change of one project runs under its lock, across IDEs.
 - `PlanManager(session, cwd, project, profile)`, `PlanManagers` (`PlanManagers.kt`): `set`, `moveSession`, `prune`, `folderOf`,
   `toJson`, `PlanManagers.parse`. `PlanManagerStore(file)`: `read()`, `update(op)`.
 - `PromptFiles` (`PromptFiles.kt`): `write(dir, text, pid)`, `prune(dir)`.

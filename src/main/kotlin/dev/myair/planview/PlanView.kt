@@ -16,21 +16,43 @@ import dev.myair.folders.Review
 import dev.myair.folders.ReviewStatus
 import dev.myair.folders.SessionFolders
 import dev.myair.folders.progress
+import dev.myair.projects.ProjectView
+import dev.myair.projects.ThreadGroup
 
 data class TaskView(val task: PlanTask, val sessions: List<ClaudeSession>)
 
 data class MilestoneView(val milestone: Milestone, val progress: String, val tasks: List<TaskView>)
 
-/** [plan] is the folder's, read by the sections between the header and the milestones. */
-data class PlanView(val folder: Folder, val plan: Plan, val milestones: List<MilestoneView>)
+/**
+ * [plan] is the folder's, read by the sections between the header and the milestones. [project] is the Claude project it is,
+ * a failure when that cannot be read, null when it is none.
+ */
+data class PlanView(val folder: Folder, val plan: Plan, val milestones: List<MilestoneView>, val project: Result<ProjectView>? = null) {
+    /** The cards this plan has: those [Section.ofProject] only for a Claude project. */
+    val sections get() = Section.entries.filter { project != null || !it.ofProject }
+}
 
-/** The cards between the plan's header and its milestones; [id] is the one [Folding.toggle] takes. */
-enum class Section(val id: String) { IDEAL("ideal"), CONSTRAINTS("constraints"), QUESTIONS("questions"), DECISIONS("decisions"), REQUIREMENTS("requirements"), REVIEW("review") }
+/** The cards between the plan's header and its milestones; [id] is the one [Folding.toggle] takes, [ofProject]: only a Claude project has it. */
+enum class Section(val id: String, val ofProject: Boolean = false) {
+    THREADS("threads", ofProject = true), MEMORY("memory", ofProject = true),
+    IDEAL("ideal"), CONSTRAINTS("constraints"), QUESTIONS("questions"), DECISIONS("decisions"), REQUIREMENTS("requirements"), REVIEW("review"),
+}
+
+/** The parts of the Threads card, in order; [group] is null for the tasks that could get a thread. */
+enum class ThreadsPart(val label: String, val group: ThreadGroup?) {
+    NEEDS_YOU(ThreadGroup.NEEDS_YOU), READY(ThreadGroup.READY), WORKING(ThreadGroup.WORKING), SUGGESTED("Suggested", null), IDLE(ThreadGroup.IDLE), RESOLVED(ThreadGroup.RESOLVED);
+
+    constructor(group: ThreadGroup) : this(group.label, group)
+
+    /** The id [Folding.toggle] takes. */
+    val id = "threads-${name.lowercase()}"
+}
 
 /**
- * Which sections, milestones and tasks the plan view shows open: by default Requirements, Questions while it has an
- * open question, Code review while it has an unresolved blocker, the other sections while empty, every milestone not
- * done, and the tasks in progress or waiting for the user; [toggled] holds the ids the user flipped from that.
+ * Which sections, milestones and tasks the plan view shows open: by default Threads (its Idle and Resolved groups folded),
+ * Requirements, Questions while it has an open question, Code review while it has an unresolved blocker, Memory never, the
+ * other sections while empty, every milestone not done, and the tasks in progress or waiting for the user; [toggled] holds
+ * the ids the user flipped from that.
  */
 data class Folding(val toggled: Set<String> = emptySet()) {
     fun open(milestone: Milestone) = byDefault(milestone) != (milestone.id in toggled)
@@ -39,17 +61,22 @@ data class Folding(val toggled: Set<String> = emptySet()) {
 
     fun open(section: Section, plan: Plan) = byDefault(section, plan) != (section.id in toggled)
 
+    fun open(part: ThreadsPart) = byDefault(part) != (part.id in toggled)
+
     fun toggle(id: String) = Folding(if (id in toggled) toggled - id else toggled + id)
 
     companion object {
         /** Every section, milestone and task of [plan] [open], or every one folded. */
         fun all(open: Boolean, plan: Plan) = Folding(
             Section.entries.filter { byDefault(it, plan) != open }.map { it.id }.toSet() +
+                ThreadsPart.entries.filter { byDefault(it) != open }.map { it.id } +
                 plan.milestones.filter { byDefault(it) != open }.map { it.id } +
                 plan.tasks().filter { byDefault(it) != open }.map { it.id },
         )
 
         private fun byDefault(section: Section, plan: Plan) = when (section) {
+            Section.THREADS -> true
+            Section.MEMORY -> false
             Section.IDEAL -> plan.description == null
             Section.CONSTRAINTS -> plan.constraints == null
             Section.QUESTIONS -> plan.questions.any { !it.resolved }
@@ -57,6 +84,8 @@ data class Folding(val toggled: Set<String> = emptySet()) {
             Section.REQUIREMENTS -> true
             Section.REVIEW -> plan.review?.blockers.orEmpty().any { !it.resolved }
         }
+
+        private fun byDefault(part: ThreadsPart) = part != ThreadsPart.IDLE && part != ThreadsPart.RESOLVED
 
         private fun byDefault(milestone: Milestone) = !milestone.done
 
@@ -205,12 +234,12 @@ fun filterMilestones(
     }
 }
 
-/** The plan of [folderId] with the sessions under each task, [managerId] left out; null when the folder is gone or has no plan. */
-fun planViewOf(structure: SessionFolders, folderId: String, sessions: List<ClaudeSession>, managerId: String?): PlanView? {
+/** The plan of [folderId] with the sessions under each task, [managerId] left out, and its [project]; null when the folder is gone or has no plan. */
+fun planViewOf(structure: SessionFolders, folderId: String, sessions: List<ClaudeSession>, managerId: String?, project: Result<ProjectView>? = null): PlanView? {
     val folder = structure.find(folderId) ?: return null
     val plan = folder.plan ?: return null
     val workers = sessions.filter { it.id != managerId }
     return PlanView(folder, plan, plan.milestones.map { m ->
         MilestoneView(m, progress(m.tasks), m.tasks.map { t -> TaskView(t, workers.filter { it.brief?.planTask == t.id }) })
-    })
+    }, project)
 }

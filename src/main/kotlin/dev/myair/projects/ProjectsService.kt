@@ -30,6 +30,7 @@ import dev.myair.planview.PlanFiles
 import dev.myair.review.Reviewers
 import dev.myair.review.jobSessions
 import dev.myair.service.ClaudeSessionsService
+import dev.myair.store.ClaudeProject
 import dev.myair.store.DEFAULT_PROFILE
 import dev.myair.store.Homes
 import dev.myair.store.Profile
@@ -46,6 +47,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.file.Path
 import java.time.Duration
@@ -64,11 +67,32 @@ private fun ProjectSnapshot.unreported(view: ThreadView) =
     view.state == ThreadState.FAILED && view.live == null && view.record.error == null && reports[view.record.task] == null
 
 /**
- * Whether the coordinator of [project] is to keep running without a tab: a thread in [threads] works, or a report waits or is
- * about to. A paused project wakes nobody, so it holds nobody.
+ * Whether the coordinator of [project] is to keep running without a tab: its answer is [unread], so that it stays in sight
+ * until seen, or it still [hears] of a thread in [threads] that works or of a report that waits or is about to. A paused
+ * project wakes nobody.
  */
-fun holdsCoordinator(project: ProjectSnapshot, threads: List<ThreadView>): Boolean =
-    !project.project.paused && (project.waiting > 0 || threads.any { it.state.works || project.unreported(it) })
+fun holdsCoordinator(project: ProjectSnapshot, threads: List<ThreadView>, unread: Boolean, hears: Boolean = true): Boolean =
+    unread || hears && !project.project.paused && (project.waiting > 0 || threads.any { it.state.works || project.unreported(it) })
+
+/**
+ * The sessions of [live] whose end of a turn is no news for the user: the threads of [projects], whose coordinator hears of it
+ * and tells them. By job too, as a thread learns its session only after the registry was read.
+ */
+fun quietSessions(projects: Collection<ProjectSnapshot>, live: Map<String, LiveSession>): Set<String> {
+    val threads = projects.flatMap { it.threads }
+    val jobs = threads.mapNotNull { it.job }.toSet()
+    return threads.mapNotNull { it.session }.toSet() + live.filterValues { it.job != null && it.job in jobs }.keys
+}
+
+/** Whether a thread's branch differed from its base when git was asked [at]; asked again for another [turn] and after [BRANCH_READ_LIMIT]. */
+data class BranchRead(val turn: Instant, val at: Instant, val changed: Boolean) {
+    fun due(turn: Instant, now: Instant) = turn != this.turn || Duration.between(at, now) >= BRANCH_READ_LIMIT
+
+    companion object {
+        /** The user may commit in the worktree or merge the branch, of which no file tells. */
+        val BRANCH_READ_LIMIT: Duration = Duration.ofSeconds(30)
+    }
+}
 
 /**
  * Brings the project of [folderId] on disk up to [live], the registry as read at [readAt]: a thread gets the session its job
@@ -114,6 +138,10 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
 
     private val watcher: ClaudeHomeWatcher
 
+    /** The projects an open plan tab shows, once per tab, and what git said of their threads' branches, by folder and task. */
+    private val watched = ArrayList<String>()
+    private var branches: Map<Pair<String, String>, BranchRead> = emptyMap()
+
     init {
         ThreadingAssertions.assertEventDispatchThread()
         files.root.createDirectories()
@@ -122,6 +150,45 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
         watcher = ClaudeHomeWatcher(emptyList(), listOf(files.root), onError = { thisLogger().warn("Projects watcher error", it) }) { refresh() }
         sessions.subscribe(this) { refresh() }
         refresh()
+        // A branch changes with no event here: a merge, a commit of the user's.
+        scope.launch {
+            while (true) {
+                delay(BranchRead.BRANCH_READ_LIMIT.toMillis())
+                withContext(Dispatchers.EDT) { if (watched.isNotEmpty()) refresh() }
+            }
+        }
+    }
+
+    /** Reads with git whether the branches of the threads of [folderId] differ from their bases, until [parent] is disposed ([view]). */
+    fun watchBranches(folderId: String, parent: Disposable) {
+        ThreadingAssertions.assertEventDispatchThread()
+        watched += folderId
+        Disposer.register(parent) { watched -= folderId }
+        refresh()
+    }
+
+    /** The project of the plan of [folderId] as its tab shows it; null for a plan that is no project, a failure when it cannot be read. */
+    fun view(folderId: String): Result<ProjectView>? = projects[folderId]?.mapCatching { snapshot ->
+        val threads = threadViews(snapshot, plan(folderId), sessions.live, Instant.now()) { branches[folderId to it.task]?.changed == true }
+        projectViewOf(snapshot, plan(folderId), threads, sessions.live, sessions.sessions.associateBy { it.id })
+    }
+
+    /** Makes the plan of [folderId] a Claude project with [settings]; it must not be one. Its manager is the coordinator from its next start. */
+    fun create(folderId: String, settings: ClaudeProject) {
+        ThreadingAssertions.assertEventDispatchThread()
+        check(!files.exists(folderId)) { "folder $folderId has a project already: ${files.file(folderId)}" }
+        files.write(folderId, settings)
+        all = all + (folderId to runCatching { files.snapshot(folderId) })
+        changed()
+        refresh()
+    }
+
+    /** The sessions whose finished turns do not count as unread ([quietSessions]). */
+    fun quiet(live: Map<String, LiveSession>): Set<String> = quietSessions(all.values.mapNotNull { it.getOrNull() }, live)
+
+    /** The hook through which session [sessionId], a thread opened in a tab after its job ended, goes on reporting; null for another session. */
+    fun threadHook(sessionId: String): SessionHook? = projects.entries.firstNotNullOfOrNull { (folderId, read) ->
+        read.getOrNull()?.threads?.firstOrNull { it.session == sessionId }?.let { reportHook(files.inbox(folderId), it.task) }
     }
 
     /** The project of the plan of [folderId]; throws when it is none or cannot be read. */
@@ -138,14 +205,22 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
 
     fun notes(folderId: String): List<ProjectNote> = files.notes(folderId)
 
+    fun noteFile(folderId: String, fileName: String): Path = files.memoryDir(folderId).resolve(fileName)
+
     fun memoryDir(folderId: String): Path = files.memoryDir(folderId)
 
-    /** The sessions of the coordinators to keep running without a tab ([holdsCoordinator]). */
-    fun held(): Set<String> {
-        val waiting = projects.filter { (id, read) -> read.getOrNull()?.let { holdsCoordinator(it, threads(id)) } == true }.keys
-        if (waiting.isEmpty()) return emptySet()
-        return PlanFiles.getInstance().store.read().byFolder.filterKeys { it in waiting }.values.map { it.session }.toSet()
+    /** The sessions of the coordinators running here to keep running without a tab ([holdsCoordinator]). */
+    fun held(unread: Set<String>): Set<String> = projects.entries.mapNotNullTo(HashSet()) { (id, read) ->
+        val session = PlanFiles.getInstance().tabs.running(id)?.sessionId ?: return@mapNotNullTo null
+        val project = read.getOrNull() ?: return@mapNotNullTo null
+        session.takeIf { holdsCoordinator(project, threads(id), session in unread, hears = !deaf(id)) }
     }
+
+    /**
+     * Whether the coordinator of the project of [folderId] runs here without the hook that brings it reports: it became the
+     * plan's manager while it ran. It gets them once started again.
+     */
+    fun deaf(folderId: String): Boolean = PlanFiles.getInstance().tabs.running(folderId)?.let { it.pid != null && it.coordinates != folderId } == true
 
     /** The hook that wakes the manager of the plan of [folderId] with thread reports, its script written anew; null for a plan that is no project. */
     fun coordinatorHook(folderId: String): SessionHook? {
@@ -169,12 +244,14 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
         val generation = ++requested
         val (live, readAt) = sessions.live to sessions.readAt
         val plans = sessions.folders.all().mapNotNull { f -> f.plan?.let { f.id to it } }.toMap()
+        val (shown, known) = watched.toSet() to branches
         reader.execute {
             if (generation != requested) return@execute
             val learned = LinkedHashMap<String, List<String>>()
             // Nobody reads the Future, so an exception would vanish with it; log it as an IDE error instead.
             val read = try {
                 for ((id, result) in files.readAll()) {
+                    files.indexNotes(id)
                     learned[id] = settleThreads(files, id, result.getOrNull() ?: continue, plans[id] ?: continue, live, readAt)
                 }
                 files.readAll()
@@ -182,6 +259,8 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
                 thisLogger().error("Projects refresh failed", e)
                 return@execute
             }
+            // After the projects land, as git takes longer.
+            val git = shown.associateWith { id -> read[id]?.getOrNull() to plans[id] }
             ApplicationManager.getApplication().invokeLater {
                 val filed = learned.filterValues { it.isNotEmpty() }
                 if (filed.isNotEmpty()) sessions.updateFolders(ChangeSource.AUTO) { folders ->
@@ -192,7 +271,30 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
                     changed()
                 }
             }
+            val now = Instant.now()
+            val asked = git.flatMap { (id, project) ->
+                val (snapshot, plan) = project
+                if (snapshot == null || plan == null) return@flatMap emptyList()
+                threadViews(snapshot, plan, live, now).filter { it.state == ThreadState.IDLE }.mapNotNull { view ->
+                    val key = id to view.record.task
+                    val turn = snapshot.reports[view.record.task]?.at ?: view.record.started
+                    if (known[key]?.due(turn, now) == false) null else key to BranchRead(turn, now, changedOrFalse(view.record))
+                }
+            }
+            if (asked.isNotEmpty()) ApplicationManager.getApplication().invokeLater {
+                val before = branches.mapValues { it.value.changed }
+                branches = branches + asked
+                if (branches.mapValues { it.value.changed } != before) changed()
+            }
         }
+    }
+
+    /** [changed]; a worktree git cannot read shows no changes, and the reason is an IDE error. */
+    private fun changedOrFalse(thread: ThreadRecord): Boolean = try {
+        changed(thread)
+    } catch (e: Exception) {
+        thisLogger().error("Cannot read the changes of thread ${thread.task} in ${thread.cwd}", e)
+        false
     }
 
     private class Prepared(
@@ -302,13 +404,63 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
 
     /** Ends the thread of [taskId], which keeps its session, branch and worktree and can be woken. */
     suspend fun stop(folderId: String, taskId: String) {
-        val (thread, job) = withContext(Dispatchers.EDT) {
-            val view = requireNotNull(threads(folderId).firstOrNull { it.record.task == taskId }) { "task $taskId has no thread" }
-            require(view.runs) { "thread $taskId is not running" }
-            val live = sessions.live.ofThread(view.record)
-            view.record to if (live == null) checkNotNull(view.record.job)
-            else requireNotNull(live.job) { "session ${view.record.session} of thread $taskId runs outside the background, as pid ${live.pid}: end it there" }
+        val (thread, job) = withContext(Dispatchers.EDT) { running(folderId, taskId) }
+        end(folderId, thread, job)
+    }
+
+    /**
+     * Ends the running threads [tasks] of the project of [folderId], whose folder may be deleted right after this returns: what
+     * to end is read now. [failed] gets on the EDT what could not be ended.
+     */
+    fun stopNow(folderId: String, tasks: List<String>, failed: (String) -> Unit) {
+        ThreadingAssertions.assertEventDispatchThread()
+        val problems = ArrayList<String>()
+        val found = tasks.mapNotNull { task -> try { running(folderId, task) } catch (e: IllegalArgumentException) { problems += "$task: ${e.message}"; null } }
+        launch(failed) {
+            for ((thread, job) in found) try {
+                end(folderId, thread, job)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                problems += "${thread.task}: ${e.message}"
+            }
+            check(problems.isEmpty()) { "Not every thread was stopped: ${problems.joinToString("; ")}" }
         }
+    }
+
+    /** Runs [block], as a click does; its failure's message goes to [failed] on the EDT. */
+    fun launch(failed: (String) -> Unit, block: suspend ProjectsService.() -> Unit) {
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                thisLogger().warn("A project's action failed", e)
+                withContext(Dispatchers.EDT) { failed(e.message ?: e.toString()) }
+            }
+        }
+    }
+
+    /** The running thread of [taskId] and its job. EDT. */
+    private fun running(folderId: String, taskId: String): Pair<ThreadRecord, String> {
+        val view = requireNotNull(threads(folderId).firstOrNull { it.record.task == taskId }) { "task $taskId has no thread" }
+        stopProblem(view)?.let { throw IllegalArgumentException(it) }
+        return view.record to (sessions.live.ofThread(view.record)?.job ?: checkNotNull(view.record.job))
+    }
+
+    /** Why the thread of [view] cannot be stopped from here: it does not run, or the user runs its session in a tab or terminal of their own. */
+    fun stopProblem(view: ThreadView): String? {
+        val live = sessions.live.ofThread(view.record)
+        return when {
+            !view.runs -> "thread ${view.record.task} is not running"
+            live != null && live.job == null -> "session ${view.record.session} of thread ${view.record.task} runs outside the background, as pid ${live.pid}: end it there"
+            else -> null
+        }
+    }
+
+    private suspend fun end(folderId: String, thread: ThreadRecord, job: String) {
+        val taskId = thread.task
         scope.async(Dispatchers.IO) {
             // First, so an end noticed before claude returns is not taken for a failure.
             files.updateThread(folderId, taskId) { it.copy(stopped = true) }
@@ -336,7 +488,7 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
         }
         val paused = withContext(Dispatchers.IO) {
             files.locked(folderId) {
-                val known = files.notes(folderId).map { it.name }.toMutableSet()
+                val known = files.memory(folderId).notes.map { it.name }.toMutableSet()
                 for (change in changes) when (change) {
                     is ProjectChange.Remember -> known += change.note.name
                     is ProjectChange.Forget -> require(known.remove(change.name)) { "no note '${change.name}'" }

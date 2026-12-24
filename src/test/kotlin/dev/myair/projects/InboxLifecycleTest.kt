@@ -92,7 +92,7 @@ class InboxLifecycleTest {
 
     @Test
     fun `a coordinator without a tab is kept while a thread works and until the last report is delivered`() {
-        fun held(live: Map<String, LiveSession> = emptyMap(), at: Instant = late) = files.snapshot("f").let { holdsCoordinator(it, threadViews(it, plan, live, at)) }
+        fun held(live: Map<String, LiveSession> = emptyMap(), at: Instant = late) = files.snapshot("f").let { holdsCoordinator(it, threadViews(it, plan, live, at), unread = false) }
         assertEquals(false, held())
         files.writeThread("f", thread.copy(session = "s8"))
         assertEquals(true, held(at = started.plusSeconds(5)))
@@ -108,6 +108,18 @@ class InboxLifecycleTest {
         val report = files.inbox("f").listDirectoryEntries("*.json").single()
         Files.move(report, files.inbox("f").resolve("delivered").createDirectories().resolve(report.name))
         assertEquals(false, held())
+    }
+
+    @Test
+    fun `a coordinator without a tab stays until its answer is seen, and one that gets no reports waits for none`() {
+        fun held(unread: Boolean, hears: Boolean) = files.snapshot("f").let { holdsCoordinator(it, threadViews(it, plan, mapOf("s8" to live()), late), unread, hears) }
+        files.writeThread("f", thread.copy(session = "s8"))
+        assertEquals(true, held(unread = false, hears = true))
+        assertEquals(false, held(unread = false, hears = false))
+        assertEquals(true, held(unread = true, hears = false))
+        files.write("f", ClaudeProject(paused = true))
+        assertEquals(false, held(unread = false, hears = true))
+        assertEquals(true, held(unread = true, hears = true))
     }
 
     @Test
