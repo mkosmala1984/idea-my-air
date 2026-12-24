@@ -94,7 +94,7 @@ Look   { fontFamily: string | null, fontSize, textColor: "#rrggbb" | null,
 
 Page to plugin, `window.mySessionPost(json)`:
 
-- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `copy { text }`, `scriptError { message }`, each with its `type`.
+- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), each with its `type`.
 
 ## Order of work
 

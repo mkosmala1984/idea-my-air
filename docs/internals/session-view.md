@@ -147,6 +147,13 @@ After a change of size JCEF copies into its new image only what the browser pain
 
 `SessionPage` holds `session/index.html` in JCEF. After the page's `ready` it gets the whole thread, taken under the host's lock (`SessionHost.withTurns`), so no change is lost or doubled; later changes are gathered for 30 ms (`PageQueue`). The page reaches nothing by itself: navigation and popups are refused, links go through the plugin, `openUrl` takes http(s) only and `openFile` only an existing file of this machine. A reader above the end stays there while an answer grows; a new prompt brings the end back. `openDiff` takes the edit back in the current file, or shows the edited parts alone when the file has changed there since.
 
+Only the turns near the viewport are drawn; the others are gaps of their height, measured when they were last drawn and estimated before (`window.ts`). Drawing a turn replaces an estimate, which moves the end or the reader's place, so `ThreadView.settle` runs again after its own change, inside one frame. It cannot go round in circles there:
+
+- **What is measured is what is taken:** a turn is a `flow-root`, or the margin of its first element (a turn without a prompt begins with a text) would stand outside the measured box, and the thread would be higher with the turn drawn than with its gap.
+- **Measuring only adds turns** (`widened`), at least as many as are drawn, until a scroll, a message or a new size starts anew. So it ends after about log2 of the number of turns, whatever the heights are; React gives up after 50 rounds. An unforeseen height costs a few turns drawn too many until then.
+
+An error that no part of the page catches (`Guard` keeps one in a text or diagram there) takes the thread down, and so does a thread the page refuses. The page then posts `ended`; `SessionView` closes it, as when its process dies, and says so above with Show Again, which makes a new page, and Open in Terminal. The process, the message field and open requests are not part of the page and go on.
+
 `ui.sh say session=<id> text='...'` sends a message to a session shown this way too.
 
 ### The look

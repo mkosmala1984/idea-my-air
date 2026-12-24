@@ -63,7 +63,9 @@ button:hover { border-color: var(--acc); }
   --col: min(var(--width), 100vw); --left: calc((100vw - var(--col)) / 2);
   max-width: var(--width); margin-left: var(--left); padding: 1.4rem calc(1.5rem - max(0px, var(--left) + var(--col) - 100%)) 0.6rem 1.5rem;
 }
-.turn { overflow-wrap: anywhere; }
+/* The margin of what a turn begins with stays inside it: the thread goes by the measured height, and a turn that takes more
+   room drawn than as a gap would move the end each time it comes and goes. */
+.turn { display: flow-root; overflow-wrap: anywhere; }
 /* The room after a turn: inside it, so its measured height is all it takes, and an element, not padding. With only the
    padding of a turn in sight the browser holds on to that turn's top, and a diagram drawn in it above the reader moves the page. */
 .turn::after { content: ""; display: block; height: 2.4rem; }

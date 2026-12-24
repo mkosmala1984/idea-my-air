@@ -307,7 +307,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     private fun crashed(reason: String) {
         thisLogger().error("The page of a session died: $reason")
         rest()
-        warn("The page showing this session stopped working ($reason).", "Show Again" to { hideWarning(); open() }, "Open in Terminal" to tab::openInTerminal)
+        warn("The page showing this session stopped working, the session itself goes on: ${reason.lineSequence().first()}", "Show Again" to { hideWarning(); open() }, "Open in Terminal" to tab::openInTerminal)
     }
 
     private fun requested(request: PageRequest) {
@@ -323,6 +323,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
             }
             PageRequest.Interrupt -> interrupt()
             is PageRequest.ScriptError -> thisLogger().error("Error in the page of a session: ${request.message}")
+            is PageRequest.Ended -> crashed(request.message)
         }
     }
 

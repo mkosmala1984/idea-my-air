@@ -1,5 +1,5 @@
 // The page's side of the bridge: window.mySession for the plugin, and the queue of what the page posts.
-import { parseMessage, type PageMessage, type PluginMessage } from "./protocol";
+import { checkMessage, type PageMessage, type PluginMessage } from "./protocol";
 
 declare global {
   interface Window {
@@ -14,6 +14,8 @@ export interface Bridge {
   post(message: PageMessage): void;
   /** Reports [error] once, however many handlers it passes. */
   report(error: unknown): void;
+  /** Says that [error] left the page without the thread. */
+  end(error: unknown): void;
 }
 
 /**
@@ -28,13 +30,15 @@ export function installBridge(win: Window, onMessage: (message: PluginMessage) =
     if (send) send(JSON.stringify(message));
     else waiting.push(message);
   };
-  const report = (error: unknown) => {
+  const once = (type: "scriptError" | "ended", error: unknown) => {
     if (typeof error === "object" && error !== null) {
       if (reported.has(error)) return;
       reported.add(error);
     }
-    post({ type: "scriptError", message: error instanceof Error ? (error.stack ?? error.message) : String(error) });
+    post({ type, message: textOf(error) });
   };
+  const report = (error: unknown) => once("scriptError", error);
+  const end = (error: unknown) => once("ended", error);
   Object.defineProperty(win, "mySessionPost", {
     configurable: true,
     get: () => send,
@@ -45,15 +49,28 @@ export function installBridge(win: Window, onMessage: (message: PluginMessage) =
   });
   win.mySession = {
     apply(json) {
+      let type: unknown;
       try {
-        onMessage(parseMessage(json));
+        const value = JSON.parse(json);
+        type = value?.type;
+        onMessage(checkMessage(value));
       } catch (error) {
-        report(error);
+        // Without the thread it was to show, the page would stay empty or show another one.
+        if (type === "reset") end(error);
+        else report(error);
         throw error;
       }
     },
   };
-  win.addEventListener("error", (event) => report(event.error ?? event.message));
+  win.addEventListener("error", (event) => {
+    // The browser's notice, not an error: what a ResizeObserver changed itself it hears of in the next frame.
+    if (!event.error && event.message.startsWith("ResizeObserver loop")) return;
+    report(event.error ?? event.message);
+  });
   win.addEventListener("unhandledrejection", (event) => report(event.reason));
-  return { post, report };
+  return { post, report, end };
+}
+
+function textOf(error: unknown): string {
+  return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }

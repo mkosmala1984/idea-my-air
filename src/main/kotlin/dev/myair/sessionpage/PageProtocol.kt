@@ -32,6 +32,9 @@ sealed interface PageRequest {
     data object Interrupt : PageRequest
     data class ScriptError(val message: String) : PageRequest
 
+    /** An error left the page without the thread; only a new page shows it again. */
+    data class Ended(val message: String) : PageRequest
+
     companion object {
         /** Parses a posted message; an unknown type, and a field missing, of another type or not in the contract, throws. */
         fun parse(json: String): PageRequest {
@@ -58,6 +61,7 @@ sealed interface PageRequest {
                 }
                 "interrupt" -> Interrupt.also { fields() }
                 "scriptError" -> fields("message").let { ScriptError(string("message")) }
+                "ended" -> fields("message").let { Ended(string("message")) }
                 else -> throw IllegalArgumentException("unknown session page message type $type: $json")
             }
         }

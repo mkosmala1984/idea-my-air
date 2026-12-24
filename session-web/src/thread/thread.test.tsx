@@ -4,7 +4,7 @@ import { openPage, text, TIME, tool, turn, type Page } from "../testing";
 import { sampleTurns } from "../sample";
 import { PLAIN_LOOK } from "../store";
 import { rowsOf } from "./DiffView";
-import { parts, rangeAt } from "./window";
+import { parts, rangeAt, widened } from "./window";
 import { clock, duration } from "./work";
 
 let page: Page;
@@ -184,4 +184,37 @@ it("writes times and durations for people", () => {
   const noon = new Date(2026, 11, 24, 12, 5);
   expect(clock(noon.toISOString(), new Date(2026, 11, 24, 20))).toBe("12:05");
   expect(clock(noon.toISOString(), new Date(2026, 11, 25))).toBe("24 Dec, 12:05");
+});
+
+describe("measuring what is drawn", () => {
+  it("draws at least twice as many turns each time it needs more, so it takes few rounds in a thread of any length", () => {
+    let range = { first: 99_999, last: 99_999 };
+    let rounds = 0;
+    // Each round shows only the one before to be in sight as well.
+    for (; range.first > 0; rounds++) range = widened(range, { first: range.first - 1, last: 99_999 }, 100_000);
+    expect(rounds).toBeLessThan(20);
+    expect(widened({ first: 4, last: 6 }, { first: 5, last: 5 }, 10)).toEqual({ first: 4, last: 6 });
+    expect(widened({ first: 4, last: 6 }, { first: 6, last: 7 }, 10)).toEqual({ first: 4, last: 9 });
+  });
+
+  // jsdom lays nothing out: every turn is 300 high here and takes [extra] more in the thread than that.
+  for (const extra of [0, 12, 200, -40]) it(`ends for turns that take ${extra} more room drawn than as a gap`, () => {
+    const proto = HTMLElement.prototype;
+    let viewport = 1000;
+    const tops = new WeakMap<Element, number>();
+    const total = (el: Element) => [...el.querySelectorAll<HTMLElement>("[data-gap]")].reduce((sum, gap) => sum + parseFloat(gap.style.height), 0) + el.querySelectorAll("[data-turn]").length * (300 + extra);
+    vi.spyOn(proto, "clientHeight", "get").mockImplementation(() => viewport);
+    vi.spyOn(proto, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return Math.max(viewport, total(this)); });
+    vi.spyOn(proto, "scrollTop", "get").mockImplementation(function (this: HTMLElement) { return Math.min(tops.get(this) ?? 0, this.scrollHeight - viewport); });
+    vi.spyOn(proto, "scrollTop", "set").mockImplementation(function (this: HTMLElement, y: number) { tops.set(this, Math.max(0, Math.min(y, this.scrollHeight - viewport))); });
+    vi.spyOn(proto, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) { return new DOMRect(0, 0, 800, this.dataset.turn ? 300 : 0); });
+    try {
+      for (viewport = 700; viewport < 1100; viewport += 9) {
+        page.reset(...Array.from({ length: 60 }, (_, i) => turn([text("a", "An answer")], { id: `t${i}`, prompt: null })));
+        expect(page.root.querySelectorAll("[data-turn]").length).toBeGreaterThan(3);
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });
