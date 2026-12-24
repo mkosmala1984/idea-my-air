@@ -50,7 +50,7 @@ class SessionSystemPromptTest {
         val botTools = toolsOf(BotMcpToolset::class.java)
         assertEquals(setOf("my_air_bot_get", "my_air_bot_soul_update", "my_air_bot_memory_update", "my_air_bot_triggers_apply", "my_air_bot_run_now", "my_air_bot_spawn_worker"), botTools)
         val projectTools = toolsOf(ProjectsMcpToolset::class.java)
-        assertEquals(setOf("my_air_project_get", "my_air_project_apply", "my_air_thread_start"), projectTools)
+        assertEquals(setOf("my_air_project_create", "my_air_project_get", "my_air_project_apply", "my_air_thread_start"), projectTools)
         val tools = folderTools + reviewTools + botTools + projectTools
         settings.forEach { (briefs, filing) -> tools.forEach { assertTrue(it in appendedSystemPrompt(briefs, filing), it) } }
         // Ordinary sessions get no OpenUI reference, only where to read it.
@@ -170,5 +170,12 @@ class SessionSystemPromptTest {
         listOf("\"b\"", "empty", "from this conversation", "set_description", "decisions", "as done", "ask me").forEach { assertTrue(it in message, it) }
         assertTrue(message.endsWith(manager))
         assertThrows(IllegalStateException::class.java) { turnIntoPlanMessage(structure.find("a")!!, manager) }
+    }
+
+    @Test
+    fun `a session turned into a project fills the plan, learns to coordinate and starts nothing unasked`() {
+        val folder = structure.find("b")!!
+        val message = turnIntoProjectMessage(folder, planPrompt(structure, folder, null, briefs = true, manager = true), "\n## Coordinating threads\n")
+        listOf("from this conversation", "## Coordinating threads", "start none before I answer").forEach { assertTrue(it in message, it) }
     }
 }

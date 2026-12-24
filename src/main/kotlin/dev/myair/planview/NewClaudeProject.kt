@@ -4,6 +4,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.util.concurrency.ThreadingAssertions
+import dev.myair.editor.ClaudeSessionVirtualFile
 import dev.myair.editor.SessionTerminals
 import dev.myair.editor.projectBase
 import dev.myair.folders.ChangeSource
@@ -13,9 +14,19 @@ import dev.myair.projects.ProjectsService
 import dev.myair.projects.coordinatorMessage
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.store.ClaudeProject
+import dev.myair.toolwindow.folderNameProblem
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+
+/** The parent folder's id and the name of a new folder at [path], refused with the reason when none can be made there. */
+fun newFolderPlace(folders: SessionFolders, path: String): Pair<String?, String> {
+    val name = path.substringAfterLast('/')
+    val parentPath = path.substringBeforeLast('/', "")
+    val parent = if ('/' !in path) null else requireNotNull(folders.findByPath(parentPath)) { "no folder at '$parentPath'" }
+    folderNameProblem(folders, parent?.id, name, null)?.let { throw IllegalArgumentException("$it: '$path'") }
+    return parent?.id to name.trim()
+}
 
 /** [structure] with the plan folder [id] of [asked] under [parentId]; it names the directory only when it would start sessions elsewhere. */
 fun withClaudeProject(structure: SessionFolders, parentId: String?, id: String, asked: NewClaudeProject): SessionFolders {
@@ -46,7 +57,7 @@ fun canCoordinate(folderId: String) = ClaudeSessionsService.getInstance().folder
  */
 fun coordinateThreads(project: Project, folderId: String) {
     ThreadingAssertions.assertEventDispatchThread()
-    managerInTheWay(folderId)?.let { return Messages.showErrorDialog(project, it, "Coordinate Threads") }
+    coordinatorInTheWay(folderId)?.let { return Messages.showErrorDialog(project, it, "Coordinate Threads") }
     val terminals = SessionTerminals.getInstance()
     val running = PlanFiles.getInstance().tabs.running(folderId)
     val note = when {
@@ -56,7 +67,7 @@ fun coordinateThreads(project: Project, folderId: String) {
     }
     val settings = ProjectSettingsDialog(project, "Coordinate Threads", ClaudeProject(), "Coordinate", note).ask() ?: return
     // It may have moved or ended while the dialog was open.
-    managerInTheWay(folderId)?.let { return Messages.showErrorDialog(project, it, "Coordinate Threads") }
+    coordinatorInTheWay(folderId)?.let { return Messages.showErrorDialog(project, it, "Coordinate Threads") }
     ProjectsService.getInstance().create(folderId, settings)
     restartAsCoordinator(project, folderId)
 }
@@ -64,7 +75,7 @@ fun coordinateThreads(project: Project, folderId: String) {
 /** Starts the coordinator of the project of [folderId] again, as one that runs without the hook for reports needs ([ProjectsService.deaf]). EDT. */
 fun restartCoordinator(project: Project, folderId: String) {
     ThreadingAssertions.assertEventDispatchThread()
-    managerInTheWay(folderId)?.let { return Messages.showErrorDialog(project, it, "Restart Coordinator") }
+    coordinatorInTheWay(folderId)?.let { return Messages.showErrorDialog(project, it, "Restart Coordinator") }
     val running = PlanFiles.getInstance().tabs.running(folderId)
     if (running != null && SessionTerminals.getInstance().wouldInterrupt(running)) {
         val answer = Messages.showOkCancelDialog(project, "The coordinator works now. Starting it again interrupts its turn.", "Restart Coordinator", "Restart", "Cancel", Messages.getWarningIcon())
@@ -74,30 +85,50 @@ fun restartCoordinator(project: Project, folderId: String) {
 }
 
 /** Why the manager of the plan of [folderId] cannot be started again from here, null when it can or none runs. */
-private fun managerInTheWay(folderId: String): String? {
+private fun coordinatorInTheWay(folderId: String): String? {
     val files = PlanFiles.getInstance()
     val manager = files.store.read().byFolder[folderId] ?: return null
-    val live = ClaudeSessionsService.getInstance().live[manager.session]
-    val running = files.tabs.running(folderId)
+    return restartProblem("The plan's manager", manager.session, files.tabs.running(folderId))
+}
+
+/** Why [session], called [who], cannot be ended and started again from here, null when it can; [running]: the file of its process in this IDE. EDT. */
+fun restartProblem(who: String, session: String, running: ClaudeSessionVirtualFile?): String? {
+    val live = ClaudeSessionsService.getInstance().live[session]
     return when {
-        live?.job != null -> "The plan's manager runs as the background job ${live.job}. Stop it first."
-        running == null -> live?.let { "The plan's manager runs outside this IDE, as pid ${it.pid}. End it there first." }
-        SessionTerminals.getInstance().starting(running) -> "The plan's manager is still starting. Try again in a few seconds."
+        live?.job != null -> "$who runs as the background job ${live.job}. Stop it first."
+        running == null -> live?.let { "$who runs outside this IDE, as pid ${it.pid}. End it there first." }
+        SessionTerminals.getInstance().starting(running) -> "$who is still starting. Try again in a few seconds."
         else -> null
     }
 }
 
+/**
+ * Tells the manager of the plan of [folderId], which just became a Claude project through an agent, its new role at its next
+ * start, when it does not run now. One that runs goes on: it may be the agent that asked ([ProjectsService.deaf]). EDT.
+ */
+fun briefCoordinatorAtStart(folderId: String) {
+    ThreadingAssertions.assertEventDispatchThread()
+    val files = PlanFiles.getInstance()
+    val manager = files.store.read().byFolder[folderId] ?: return
+    if (files.tabs.running(folderId) != null || manager.session in ClaudeSessionsService.getInstance().live) return
+    files.tabs.adopt(folderId, manager, null, listOf("--", coordinatorMessage(checkNotNull(ProjectsService.getInstance().coordinatorPrompt(folderId)))))
+    PlanOpener.editors(folderId).forEach(PlanEditor::showManager)
+}
+
 private const val END_LIMIT_SECONDS = 20L
 
-private fun restartAsCoordinator(project: Project, folderId: String) {
+/** Ends the manager of the plan of [folderId], a Claude project, and starts it again under its session, with the hook for reports and [message]. EDT. */
+internal fun restartAsCoordinator(
+    project: Project, folderId: String,
+    message: () -> String = { coordinatorMessage(checkNotNull(ProjectsService.getInstance().coordinatorPrompt(folderId))) },
+) {
     val files = PlanFiles.getInstance()
     // Without a manager the tab starts a new one, which reads its role from its system prompt.
     val manager = files.store.read().byFolder[folderId] ?: return PlanOpener.open(project, folderId)
     val running = files.tabs.running(folderId)
     val process = running?.pid?.let { ProcessHandle.of(it).orElse(null) }
     fun startAgain() {
-        val projects = ProjectsService.getInstance()
-        files.tabs.adopt(folderId, manager, null, listOf("--", coordinatorMessage(checkNotNull(projects.coordinatorPrompt(folderId)))))
+        files.tabs.adopt(folderId, manager, null, listOf("--", message()))
         PlanOpener.editors(folderId).forEach(PlanEditor::showManager)
         PlanOpener.open(project, folderId)
     }

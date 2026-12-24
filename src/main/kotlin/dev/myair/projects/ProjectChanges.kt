@@ -38,22 +38,8 @@ object ProjectChanges {
 
     private fun change(o: JsonObject): ProjectChange = when (val op = o.string("op")) {
         "set_settings" -> {
-            o.fields(SETTINGS)
             require(o.size() > 1) { "no setting given" }
-            // Read now, so a wrong value is refused before anything is applied.
-            val edits = buildList<(ClaudeProject) -> ClaudeProject> {
-                if (o.has("start")) ThreadStartMode.of(o.string("start")).let { v -> add { it.copy(start = v) } }
-                if (o.has("maxThreads")) o.int("maxThreads").let { v -> add { it.copy(maxThreads = v) } }
-                if (o.has("base")) o.nullable("base").let { v -> add { it.copy(base = v) } }
-                if (o.has("model")) o.nullable("model").let { v -> add { it.copy(model = v) } }
-                if (o.has("effort")) o.nullable("effort").let { v -> add { it.copy(effort = v) } }
-                if (o.has("permissionMode")) o.string("permissionMode").let { v -> add { it.copy(permissionMode = v) } }
-                if (o.has("addDirs")) o.strings("addDirs").let { v -> add { it.copy(addDirs = v) } }
-                if (o.has("disabledMcpServers")) o.strings("disabledMcpServers").let { v -> add { it.copy(disabledMcpServers = v) } }
-            }
-            val edit = { project: ClaudeProject -> edits.fold(project) { p, e -> e(p) } }
-            edit(ClaudeProject())
-            ProjectChange.Settings(edit)
+            ProjectChange.Settings(settings(o))
         }
         "pause", "resume" -> {
             o.fields(emptySet())
@@ -72,6 +58,36 @@ object ProjectChanges {
             ProjectChange.StopThread(o.string("task"))
         }
         else -> throw IllegalArgumentException("unknown op '$op', expected set_settings, remember, forget, pause, resume or stop_thread")
+    }
+
+    /** The settings of a new project: those of the JSON object [settings] over the defaults. */
+    fun newProject(settings: String): ClaudeProject {
+        val given = try {
+            JsonParser.parseString(settings)
+        } catch (e: JsonParseException) {
+            throw IllegalArgumentException("settings is not JSON: ${e.message}", e)
+        }
+        require(given.isJsonObject) { "settings must be a JSON object" }
+        require(!given.asJsonObject.has("op")) { "unknown field(s) [op]" }
+        return settings(given.asJsonObject)(ClaudeProject())
+    }
+
+    private fun settings(o: JsonObject): (ClaudeProject) -> ClaudeProject {
+        o.fields(SETTINGS)
+        // Read now, so a wrong value is refused before anything is applied.
+        val edits = buildList<(ClaudeProject) -> ClaudeProject> {
+            if (o.has("start")) ThreadStartMode.of(o.string("start")).let { v -> add { it.copy(start = v) } }
+            if (o.has("maxThreads")) o.int("maxThreads").let { v -> add { it.copy(maxThreads = v) } }
+            if (o.has("base")) o.nullable("base").let { v -> add { it.copy(base = v) } }
+            if (o.has("model")) o.nullable("model").let { v -> add { it.copy(model = v) } }
+            if (o.has("effort")) o.nullable("effort").let { v -> add { it.copy(effort = v) } }
+            if (o.has("permissionMode")) o.string("permissionMode").let { v -> add { it.copy(permissionMode = v) } }
+            if (o.has("addDirs")) o.strings("addDirs").let { v -> add { it.copy(addDirs = v) } }
+            if (o.has("disabledMcpServers")) o.strings("disabledMcpServers").let { v -> add { it.copy(disabledMcpServers = v) } }
+        }
+        val edit = { project: ClaudeProject -> edits.fold(project) { p, e -> e(p) } }
+        edit(ClaudeProject())
+        return edit
     }
 
     private fun JsonObject.fields(allowed: Set<String>) {

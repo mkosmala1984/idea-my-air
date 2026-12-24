@@ -147,7 +147,7 @@ The plan tab of a project starts with a Threads card, headed `2 working · 1 nee
 
 A thread's finished turn does not mark its session unread; the coordinator's answer does. A thread that needs input shows as any session does.
 
-New Claude Project... (tree menu) asks for name, goal, directory and start mode. Coordinate Threads... on a plan folder turns an existing plan into one; its manager restarts with `--resume`, since hooks are read at start, and gets its new role as a message, since a resumed conversation keeps the system prompt it was started with.
+New Claude Project... (tree menu) asks for name, goal, directory and start mode. Turn into Claude Project... (a session's menu) makes the session the coordinator of a new plan, started again under its id. An agent the user asked makes a project with `my_air_project_create`; a manager that runs is not restarted by it. Coordinate Threads... on a plan folder turns an existing plan into one; its manager restarts with `--resume`, since hooks are read at start, and gets its new role as a message, since a resumed conversation keeps the system prompt it was started with.
 
 ## Behaviour
 
