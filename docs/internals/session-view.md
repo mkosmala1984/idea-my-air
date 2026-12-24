@@ -146,6 +146,7 @@ One `SessionAppearance` (`sessioninput/Appearance.kt`) for all session views: fo
 - **How it gets out:** `MyAirSettings` publishes `SessionAppearanceListener.TOPIC`; each `SessionView` gives its Swing parts their fonts anew (`refreshFonts`, for what was made with `inFont`) and sends the page a `theme`. The column's width is one number for both: `SessionAppearance.columnWidth`, cut to the tab on each side.
 - **The place being read:** `KeepPlace.tsx` notes the first line in sight before the change and scrolls it back after it, since the browser's own anchoring gives up when margins change. It keeps to the same letter through several changes, or each step would go up a little. Heights measured before are forgotten, as they no longer hold.
 - **Contrast** below 4.5:1, of the text on the page and on the messages' background, is warned of and allowed.
+- **Traps:** the platform's small colour picker is drawn inside the IDE's frame, under the popup, hence the colour dialog, which needs a listener or it copies the colour to the clipboard; and Swing replaces a font that is a `UIResource` when the theme changes, so `inFont` never sets one.
 - **Fonts offered** are those the browser finds too: the ones only the IDE's runtime brings (Inter, JetBrains Mono) are left out unless installed in Windows. Code keeps its font, at nine tenths of the size. Diagrams keep theirs too and scale with it.
 - A size or width in pixels does not follow the IDE's zoom; the defaults do.
 

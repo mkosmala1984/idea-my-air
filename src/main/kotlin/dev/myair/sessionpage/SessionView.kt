@@ -99,6 +99,9 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** A diagram covers the page, and Escape closes it. */
     private var enlarged = false
 
+    /** The warning on top is the one about [MyAirSettings.appearanceProblem]. */
+    private var lookWarned = false
+
     init {
         add(top, BorderLayout.NORTH)
         add(middle, BorderLayout.CENTER)
@@ -113,6 +116,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
         // The question of trust, when it stands in place of the field.
         bottom.components.forEach { (it as? TrustCard)?.refreshLooks() }
         page?.restyle()
+        if (lookWarned && MyAirSettings.getInstance().appearanceProblem == null) hideWarning()
     }
 
     /** What changes the size of an editor's or the terminal's text changes that of every session view here. */
@@ -138,7 +142,11 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     private fun change(to: (SessionAppearance) -> SessionAppearance) {
         val settings = MyAirSettings.getInstance()
         // The defaults stand in for it; saving a change of them would lose what the user had.
-        settings.appearanceProblem?.let { return warn("The look of the session view cannot be read from the settings: $it", "Appearance..." to { showAppearancePopup(this) }, "Hide" to ::hideWarning) }
+        settings.appearanceProblem?.let {
+            warn("The look of the session view cannot be read from the settings: $it", "Appearance..." to { showAppearancePopup(this) }, "Hide" to ::hideWarning)
+            lookWarned = true
+            return
+        }
         settings.saveAppearance(to(settings.appearance))
     }
 
@@ -260,6 +268,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     }
 
     private fun warn(text: String, vararg actions: Pair<String, () -> Unit>) {
+        lookWarned = false
         top.removeAll()
         top.add(EditorNotificationPanel(EditorNotificationPanel.Status.Error).apply {
             this.text = StringUtil.shortenTextWithEllipsis(text.replace(Regex("\\s+"), " "), MAX_WARNING, 0)
@@ -271,6 +280,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     }
 
     private fun hideWarning() {
+        lookWarned = false
         top.removeAll()
         revalidate()
         repaint()

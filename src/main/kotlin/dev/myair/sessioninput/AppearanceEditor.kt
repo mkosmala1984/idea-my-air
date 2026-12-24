@@ -4,7 +4,9 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.ui.ColorChooserService
 import com.intellij.ui.ColorPanel
+import com.intellij.ui.ColorPickerListener
 import com.intellij.ui.ComboboxSpeedSearch
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SimpleListCellRenderer
@@ -17,6 +19,7 @@ import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import dev.myair.MyAirSettings
 import java.awt.BorderLayout
+import java.awt.Color
 import java.awt.Component
 import java.awt.Font
 import java.awt.GraphicsEnvironment
@@ -57,6 +60,13 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
     private val pixels = JSpinner(SpinnerNumberModel(WIDTHS_PX.first, WIDTHS_PX.first, WIDTHS_PX.last, 10))
     private val told = wrapped("", { JBUI.Fonts.label() }, UIUtil.getErrorForeground())
     private var problem: String? = null
+
+    /** A colour dialog is open over the editor. */
+    var picking = false
+        private set
+
+    /** Called when what the editor tells the user changed, and with it the height it needs. */
+    var retold: () -> Unit = {}
 
     val component: JComponent = panel {
         row("Font:") {
@@ -148,14 +158,30 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
     }
 
     private fun tell() {
-        told.text = (listOfNotNull(problem?.let { "The saved look cannot be read, so the defaults are shown: $it" }) +
+        val text = (listOfNotNull(problem?.let { "The saved look cannot be read, so the defaults are shown: $it" }) +
             listOf(textLight, textDark, promptLight, promptDark).mapNotNull { it.mistake } + contrastWarnings(value)).joinToString("\n")
+        if (told.text == text) return
+        told.text = text
         told.parent?.revalidate()
+        retold()
     }
 
     /** A colour by its swatch, which opens the picker, or as text; empty for the theme's own. */
     private inner class ColorField(private val name: String) : JPanel(BorderLayout(JBUI.scale(4), 0)) {
-        private val swatch = ColorPanel()
+        private val swatch = object : ColorPanel() {
+            // The platform's own picker is drawn inside the IDE's frame, so under a popup's window.
+            override fun onPressed() {
+                if (!isEnabled) return
+                picking = true
+                try {
+                    val color = ColorChooserService.getInstance().showDialog(this, name, selectedColor, false, listOf(CHOOSING), false) ?: return
+                    mark(null)
+                    pick(Rgb.of(color))
+                } finally {
+                    picking = false
+                }
+            }
+        }
         private val field = JBTextField(8).apply { emptyText.text = "Theme's"; accessibleContext.accessibleName = name }
 
         /** What is wrong with the text, which then changes nothing. */
@@ -166,11 +192,6 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
             isOpaque = false
             add(swatch, BorderLayout.WEST)
             add(field, BorderLayout.CENTER)
-            swatch.addActionListener {
-                if (syncing) return@addActionListener
-                mark(null)
-                pick(swatch.selectedColor?.let(Rgb::of))
-            }
             field.document.addDocumentListener(object : DocumentAdapter() {
                 override fun textChanged(e: DocumentEvent) {
                     if (syncing) return
@@ -212,6 +233,12 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
     }
 }
 
+/** Hears nothing: without a listener the platform's colour dialog copies the colour to the clipboard instead of choosing it. */
+private val CHOOSING = object : ColorPickerListener {
+    override fun colorChanged(color: Color?) = Unit
+    override fun closed(color: Color?) = Unit
+}
+
 /** Fonts of Java's own that no other program knows. */
 private val LOGICAL = setOf(Font.DIALOG, Font.DIALOG_INPUT, Font.SANS_SERIF, Font.SERIF, Font.MONOSPACED)
 
@@ -244,7 +271,9 @@ fun showAppearancePopup(anchor: Component) {
         .setMovable(true)
         .setResizable(true)
         .setCancelOnClickOutside(true)
+        .setCancelCallback { !editor.picking }
         .setCancelKeyEnabled(true)
         .createPopup()
+    editor.retold = { popup.pack(false, true) }
     if (anchor.height < JBUI.scale(60)) popup.showUnderneathOf(anchor) else popup.showInCenterOf(anchor)
 }

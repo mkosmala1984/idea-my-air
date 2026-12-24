@@ -5,6 +5,7 @@ import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.messages.Topic
+import com.intellij.util.ui.ComponentWithEmptyText
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.myair.MyAirSettings
@@ -18,6 +19,7 @@ import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
+import javax.swing.plaf.UIResource
 import javax.swing.text.DefaultCaret
 
 /**
@@ -68,13 +70,20 @@ private const val FONT = "dev.myair.sessioninput.font"
 /** Gives the component [font], and again whenever [refreshFonts] finds it. */
 internal fun <T : JComponent> T.inFont(font: () -> Font): T = apply {
     putClientProperty(FONT, font)
-    this.font = font()
+    showIn(font())
+}
+
+private fun JComponent.showIn(font: Font) {
+    // A change of the theme replaces a font that is a UIResource with the component's own, which for a text area is monospaced.
+    val kept = if (font is UIResource) Font(font.attributes) else font
+    this.font = kept
+    (this as? ComponentWithEmptyText)?.emptyText?.setFont(kept)
 }
 
 /** Gives everything in [root] that is [inFont] its font as it is now, and lays [root] out for it. */
 internal fun refreshFonts(root: Component) {
     @Suppress("UNCHECKED_CAST")
-    ((root as? JComponent)?.getClientProperty(FONT) as (() -> Font)?)?.let { root.font = it() }
+    (root as? JComponent)?.let { part -> (part.getClientProperty(FONT) as (() -> Font)?)?.let { part.showIn(it()) } }
     if (root is Container) root.components.forEach(::refreshFonts)
     root.revalidate()
     root.repaint()
