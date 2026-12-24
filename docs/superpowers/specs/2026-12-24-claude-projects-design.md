@@ -79,6 +79,7 @@ On claude 2.1.358, with `--bg --model haiku` sessions in this repository, since 
 | Does `claude --bg` start in a worktree outside the checkout? | yes, when the repository is trusted; an untrusted directory is refused with `Workspace not trusted` |
 | Does the waiter outlive the default 600 s of a hook with `timeout` 604800? | yes, a report after 10.5 minutes of waiting was answered |
 | Does `--permission-mode auto` work with `--bg`? | yes, the first message is recorded in mode `auto` |
+| Does claude run a hook whose command is long? | **no**: beyond the 8191 characters of Windows' shell it refuses the hook, and on `UserPromptSubmit` the user's prompt with it. The waiter's script (8770 encoded) lies in a file |
 | Does a prompt with double quotes reach `claude --bg` from the IDE? | **no**: Java passes embedded quotes unescaped, so claude got the text up to the first one. Arguments with quotes need escaping |
 
 ## Design
@@ -91,12 +92,13 @@ On claude 2.1.358, with `--bg --model haiku` sessions in this repository, since 
 project.json                 settings, format 1; unknown keys and missing fields throw
 memory/<slug>.md             one note: frontmatter name, description; Markdown body
 memory/MEMORY.md             index, written by My Air from the notes, one line each
-threads/<T>/thread.json      task, job, session, name, dir, cwd, worktree, branch, base, profile, started, stopped, error
+threads/<T>/thread.json      task, job, session, name, dir, worktree, branch, base, profile, started, stopped, error
 threads/<T>/prompt.md        the thread's system prompt; kept while the thread exists
 threads/<T>/settings.json    the thread's --settings; kept, since a resume reads the saved path
 inbox/<utc-ms>-<T>.json      a report not delivered yet: task, kind, text, at
 inbox/delivering/            handed to claude, not known to have arrived
 inbox/delivered/             reports the coordinator got
+waiter.ps1                   the coordinator's hook script, written at each start of the coordinator
 waiters/<claude pid>         pid of the one waiter of that claude allowed to deliver
 ```
 
@@ -126,7 +128,7 @@ A failure in 2 or 3 is stored as `error` and shown; it is not retried.
 
 - Thread hooks: `Stop` writes the report, `StopFailure` the error type. Both only write a file, so they work with every IDE closed.
 - Coordinator hook: one script, the waiter, on `SessionStart`, `UserPromptSubmit` and `Stop`, with `asyncRewake` and a `timeout` of 7 days. It writes its pid to `waiters/<claude pid>`, which retires the one before it in that claude, and polls `inbox/`. When the newest report is 2 s old it moves all of them to `delivering/`, prints them to stderr as UTF-8 and exits 2.
-- A waiter that starts settles `delivering/` first: on `UserPromptSubmit` and `Stop` claude has the reports, so they go to `delivered/`; on `SessionStart` with `startup` or `resume` that claude never got them, so they go back to `inbox/`; on `SessionStart` with `clear` or `compact` the same claude goes on, so they go to `delivered/`.
+- A waiter that starts settles `delivering/` first: reports handed over since its claude started go to `delivered/`; older ones were handed to a claude that ended, so they go back to `inbox/`.
 - A waiter ends when its claude (`CLAUDE_PID`) does.
 - A waiter delivers only while its session is the plan's manager in `plan-managers.json`, so a manager replaced earlier, or a fork of it, takes no reports.
 - claude shows the text as a "blocking error" of the hook, so it opens with `My Air project "<name>": 2 thread reports. This is not an error.`
@@ -151,7 +153,7 @@ New Claude Project... (tree menu) asks for name, goal, directory and start mode.
 
 Terms. **Live**: the registry lists the thread's job. **Working count**: threads in state `STARTING` or `WORKING`. **Closed task**: status `done` or `canceled`.
 
-### `threadStart` (`ThreadStartTest`), first matching row
+### `threadStart` (`ThreadsTest`), first matching row
 
 | # | Given | Result |
 |---|---|---|
@@ -170,11 +172,11 @@ Terms. **Live**: the registry lists the thread's job. **Working count**: threads
 
 The Start button follows every row but 5.
 
-### `threadState` (`ThreadStateTest`), first matching row
+### `threadView` (`ThreadsTest`), first matching row
 
 | # | Given | State | Group |
 |---|---|---|---|
-| 1 | task closed | `RESOLVED` | Resolved |
+| 1 | task closed or deleted | `RESOLVED` | Resolved |
 | 2 | live, `NEEDS_INPUT` | `NEEDS_INPUT` | Needs you |
 | 3 | live, `WORKING` | `WORKING` | Working |
 | 4 | record has `error` | `FAILED` | Needs you, with the error |
@@ -192,13 +194,13 @@ The Start button follows every row but 5.
 |---|---|---|---|
 | 1 | thread turn ends, `background_tasks` = `[]`, `session_crons` = `[]` | `Stop` | one inbox file, kind `finished`, text = `last_assistant_message` |
 | 2 | `background_tasks` has 1 entry | `Stop` | 0 files: the turn continues when the task ends |
-| 3 | the API refuses with `rate_limit` | `StopFailure` | one inbox file, kind `failed`, text `rate_limit` |
+| 3 | the API refuses with `rate_limit` | `StopFailure` | one inbox file, kind `failed`, text `rate_limit: ` and the message claude showed |
 | 4 | 3 files, the newest 2 s old, the waiter's pid in its file, its session the manager | poll | one wake-up holding 3 reports in time order; 3 files in `delivering/`, 0 in `inbox/` |
 | 5 | 1 file, 1 s old | poll | the waiter keeps waiting |
 | 6 | a second waiter of the claude wrote its pid | poll of the first | the first exits 0 and delivers 0 reports |
 | 7 | `paused` = true, 1 file | poll | 0 wake-ups; the file stays in `inbox/` |
-| 8 | 1 file in `delivering/` | a waiter starts on `UserPromptSubmit` | the file is in `delivered/` |
-| 9 | 1 file in `delivering/` | a waiter starts on `SessionStart`, source `resume` | the file is in `inbox/`, then delivered again |
+| 8 | 1 file in `delivering/`, moved there after claude started | a waiter starts | the file is in `delivered/` |
+| 9 | 1 file in `delivering/`, moved there before claude started | a waiter starts | the file is in `inbox/`, then delivered again |
 | 10 | claude's process ended, 1 file in `inbox/` | poll | the waiter exits 0; the file stays in `inbox/` |
 | 11 | 1 file in `inbox/`, `plan-managers.json` names another session | poll | the waiter keeps waiting; the file stays in `inbox/` |
 | 12 | report text of 4000 characters | delivery | whole text |

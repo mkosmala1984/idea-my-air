@@ -48,13 +48,17 @@ fun reportScript(inbox: Path, task: String): String = PRELUDE + "\n" + """
     [IO.File]::Move("${'$'}file.tmp", ${'$'}file)
 """.trimIndent()
 
-/** The coordinator's hook ([waiterScript]) for the project in [projectDir], whose plan is folder [folderId] named [name]. */
-fun waiterHook(projectDir: Path, folderId: String, name: String, managers: Path) = SessionHook(
-    listOf("SessionStart", "UserPromptSubmit", "Stop"), powershellCommand(waiterScript(projectDir, folderId, name, managers)), rewakes = true, timeoutSeconds = WAITER_TIMEOUT_SECONDS,
+/**
+ * The coordinator's hook, running [waiterScript] from the file [script]: it is too long for a command. PowerShell reads the
+ * text itself, since running a script file is off by default on Windows.
+ */
+fun waiterHook(script: Path) = SessionHook(
+    listOf("SessionStart", "UserPromptSubmit", "Stop"), powershellCommand("& ([scriptblock]::Create([IO.File]::ReadAllText(${quoted(script.toString())})))"),
+    rewakes = true, timeoutSeconds = WAITER_TIMEOUT_SECONDS,
 )
 
 /**
- * Waits beside the coordinator for thread reports in `inbox/` and wakes it with them: printed to stderr with exit code 2.
+ * Waits beside the coordinator of the project in [projectDir], whose plan is folder [folderId] named [name], for thread reports in `inbox/` and wakes it with them: printed to stderr with exit code 2.
  * The newest waiter of a claude process retires the one before (`waiters/<claude pid>` holds its pid), and one ends with
  * its claude. Only the plan's manager, as [managers] (`plan-managers.json`) names it, is given reports, so a manager
  * replaced meanwhile takes none, and none are given while the project is paused.

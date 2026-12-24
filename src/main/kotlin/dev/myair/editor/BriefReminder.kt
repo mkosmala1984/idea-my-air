@@ -28,9 +28,15 @@ fun briefReminderCommand(): String {
     return powershellCommand(script)
 }
 
+/** The longest command Windows' shell takes. claude does not run a longer hook, and on `UserPromptSubmit` refuses the prompt with it. */
+private const val COMMAND_CHARS = 8_191
+
 /** The command line running [script] in Windows PowerShell, encoded, so no shell in between can mangle it. */
-fun powershellCommand(script: String): String =
-    "powershell -NoProfile -NonInteractive -EncodedCommand " + java.util.Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
+fun powershellCommand(script: String): String {
+    val command = "powershell -NoProfile -NonInteractive -EncodedCommand " + java.util.Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
+    check(command.length <= COMMAND_CHARS) { "a command of ${command.length} characters is too long for claude to run: ${script.take(80)}" }
+    return command
+}
 
 /**
  * A command hook of a session on [events]. With [rewakes] it runs beside the session, for at most [timeoutSeconds], and

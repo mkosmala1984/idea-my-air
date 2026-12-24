@@ -80,7 +80,7 @@ other files are pure functions the service and the UI call, kept here so plain J
 - Fills the conversation index `~/.my-air/search.db` (`SessionIndex`) after every refresh on a second single-thread
   executor (`indexer`).
 - Starts `ScheduledRuns` in `init`.
-- Ends idle detached terminals on every refresh (`SessionTerminals.retireIdle`), holding `ScheduledRuns.held(unread)`.
+- Ends idle detached terminals on every refresh (`SessionTerminals.retireIdle`), holding `ScheduledRuns.held(unread)`, `BotService.held(unread)` and `ProjectsService.held()`.
 - Mutates open tab files (`sessionId`, `title`, `status`, `unread`, `mark`) and repaints their tabs
   (`updateFilePresentation`); carries folder filing, plan managers and review and canvas managers (`ReviewService.moveManagers`, then `CanvasService.moveManagers`, after `carryOver`) over to a
   switched session id.

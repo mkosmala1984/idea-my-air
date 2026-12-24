@@ -59,6 +59,17 @@ fun threadViews(snapshot: ProjectSnapshot, plan: Plan, live: Map<String, LiveSes
     return snapshot.threads.map { threadView(it, tasks[it.task]?.status, live.ofThread(it)?.status, snapshot.reports[it.task], changed(it), now) }
 }
 
+/** [view] ended with nobody told: [settleThreads] has yet to report it. */
+private fun ProjectSnapshot.unreported(view: ThreadView) =
+    view.state == ThreadState.FAILED && view.live == null && view.record.error == null && reports[view.record.task] == null
+
+/**
+ * Whether the coordinator of [project] is to keep running without a tab: a thread in [threads] works, or a report waits or is
+ * about to. A paused project wakes nobody, so it holds nobody.
+ */
+fun holdsCoordinator(project: ProjectSnapshot, threads: List<ThreadView>): Boolean =
+    !project.project.paused && (project.waiting > 0 || threads.any { it.state.works || project.unreported(it) })
+
 /**
  * Brings the project of [folderId] on disk up to [live], the registry as read at [readAt]: a thread gets the session its job
  * runs, and one that ended or never started without a report gets a failed one, so the coordinator hears of it. Returns the
@@ -73,7 +84,7 @@ fun settleThreads(files: ProjectFiles, folderId: String, snapshot: ProjectSnapsh
         session
     }
     for (view in threadViews(snapshot, plan, live, readAt)) {
-        if (view.state != ThreadState.FAILED || view.live != null || view.record.error != null || snapshot.reports[view.record.task] != null) continue
+        if (!snapshot.unreported(view)) continue
         // Named after the start, so whichever IDE notices first writes the only one.
         val at = view.record.started.toEpochMilli() + 1
         files.addReport(folderId, ThreadReport(view.record.task, ReportKind.FAILED, checkNotNull(view.problem), Instant.ofEpochMilli(at)), at)
@@ -129,23 +140,20 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
 
     fun memoryDir(folderId: String): Path = files.memoryDir(folderId)
 
-    /**
-     * The coordinators to keep running without a tab: a thread of theirs works, or a report waits for them. A paused project
-     * wakes nobody, so it holds nobody.
-     */
+    /** The sessions of the coordinators to keep running without a tab ([holdsCoordinator]). */
     fun held(): Set<String> {
-        val waiting = projects.filter { (id, read) ->
-            read.getOrNull()?.let { !it.project.paused && (it.waiting > 0 || threads(id).any { thread -> thread.state.works }) } == true
-        }.keys
+        val waiting = projects.filter { (id, read) -> read.getOrNull()?.let { holdsCoordinator(it, threads(id)) } == true }.keys
         if (waiting.isEmpty()) return emptySet()
         return PlanFiles.getInstance().store.read().byFolder.filterKeys { it in waiting }.values.map { it.session }.toSet()
     }
 
-    /** The hook that wakes the manager of the plan of [folderId] with thread reports; null for a plan that is no project. */
+    /** The hook that wakes the manager of the plan of [folderId] with thread reports, its script written anew; null for a plan that is no project. */
     fun coordinatorHook(folderId: String): SessionHook? {
         all[folderId]?.getOrThrow() ?: return null
         val name = checkNotNull(sessions.folders.find(folderId)) { "no folder $folderId" }.name
-        return waiterHook(files.dir(folderId), folderId, name, PlanFiles.getInstance().store.file)
+        val script = files.dir(folderId).resolve("waiter.ps1")
+        writeAtomically(script, waiterScript(files.dir(folderId), folderId, name, PlanFiles.getInstance().store.file))
+        return waiterHook(script)
     }
 
     /** What the manager of the plan of [folderId] is told as the coordinator; null for a plan that is no project. */
@@ -156,6 +164,8 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
 
     /** Reads every project and settles its threads ([settleThreads]) off the EDT; callable from any thread. */
     fun refresh() = ApplicationManager.getApplication().invokeLater {
+        // Before the registry is read every thread would look ended.
+        if (!sessions.loaded) return@invokeLater
         val generation = ++requested
         val (live, readAt) = sessions.live to sessions.readAt
         val plans = sessions.folders.all().mapNotNull { f -> f.plan?.let { f.id to it } }.toMap()
@@ -226,6 +236,7 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
     }
 
     private fun prepare(folderId: String, taskId: String, request: ThreadRequest): Prepared {
+        check(sessions.loaded) { "My Air is still reading the sessions; try again in a few seconds" }
         project(folderId)
         val folders = sessions.folders
         val folder = checkNotNull(folders.find(folderId))
@@ -276,8 +287,18 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
         check(!files.read(folderId).paused) { "the project was paused meanwhile" }
         check(thread.cwd.isDirectory()) { "the directory of thread ${thread.task} is gone: ${thread.cwd}" }
         check(thread.profile == prepared.profile.name) { "thread ${thread.task} runs in profile ${thread.profile}, the coordinator in ${prepared.profile.name}" }
-        return Reviewers.start(thread.cwd, wakeArgs(checkNotNull(thread.session), request.prompt), prepared.profile)
+        val session = checkNotNull(thread.session)
+        val job = Reviewers.start(thread.cwd, wakeArgs(session, request.prompt), prepared.profile)
+        // A job is named after its session. Another name is a copy, which claude starts when the session runs already.
+        if (!session.startsWith(job)) {
+            stopJob(job, thread, prepared.profile)
+            error("session $session of thread ${thread.task} runs already, unknown to My Air; the copy claude started was stopped")
+        }
+        return job
     }
+
+    private fun stopJob(job: String, thread: ThreadRecord, profile: Profile) =
+        runClaude(listOf(claudeExecutable().path, "stop", job), thread.cwd.takeIf { it.isDirectory() } ?: files.root, "", STOP_LIMIT, profileEnv(profile))
 
     /** Ends the thread of [taskId], which keeps its session, branch and worktree and can be woken. */
     suspend fun stop(folderId: String, taskId: String) {
@@ -292,7 +313,7 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
             // First, so an end noticed before claude returns is not taken for a failure.
             files.updateThread(folderId, taskId) { it.copy(stopped = true) }
             try {
-                runClaude(listOf(claudeExecutable().path, "stop", job), thread.cwd.takeIf { it.isDirectory() } ?: files.root, "", STOP_LIMIT, profileEnv(ProfileStore.getInstance().byName(thread.profile)))
+                stopJob(job, thread, ProfileStore.getInstance().byName(thread.profile))
             } catch (e: Exception) {
                 files.updateThread(folderId, taskId) { it.copy(stopped = false) }
                 throw e

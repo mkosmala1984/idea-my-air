@@ -104,6 +104,7 @@ there by class name, so moving or renaming one means updating that file too.
 
 ### Running `claude` (`ClaudePrint.kt`)
 
+- `windowsArgument(text)`: `text` as an argument that Java hands over whole on Windows; without it a text with a `"` arrives cut at the first one.
 - `runClaude(args, dir, input, timeout, env)`: runs a `claude` command line, writing `input` to stdin, and returns its stdout; `env` defaults to `profileEnv` of the `default` profile.
 - `processBuilder(args, dir, env)`: a `ProcessBuilder` with the IDE's environment changed by `env`, a null value removing the variable.
 

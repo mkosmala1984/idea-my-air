@@ -63,8 +63,11 @@ class ProjectHooksTest {
     /** A process standing in for the claude the waiter waits beside. */
     private fun claude(): Process = ProcessBuilder("powershell", "-NoProfile", "-Command", "Start-Sleep 60").start().also { processes += it }
 
-    private fun waiter(claude: Process, event: String = "Stop", session: String = "coordinator") =
-        start(waiterHook(files.dir("f1"), "f1", "Ship \"it\" – it’s", managers).command, mapOf("session_id" to session, "hook_event_name" to event), claude)
+    private fun waiter(claude: Process, event: String = "Stop", session: String = "coordinator"): Process {
+        val script = files.dir("f1").resolve("it's a waiter.ps1")
+        script.writeText(waiterScript(files.dir("f1"), "f1", "Ship \"it\" – it’s", managers))
+        return start(waiterHook(script).command, mapOf("session_id" to session, "hook_event_name" to event), claude)
+    }
 
     private fun Process.woken(): String {
         val text = errorStream.readAllBytes().decodeToString()

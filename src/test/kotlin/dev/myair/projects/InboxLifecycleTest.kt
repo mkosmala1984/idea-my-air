@@ -18,9 +18,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlin.io.path.createDirectories
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 
 /** What the refresh does with threads whose jobs come, change and go. */
 class InboxLifecycleTest {
@@ -84,6 +88,26 @@ class InboxLifecycleTest {
         files.addReport("f", ThreadReport("T8", ReportKind.FINISHED, "done", late), late.toEpochMilli())
         settle(emptyMap(), late.plusSeconds(600))
         assertEquals(mapOf("T8" to (ReportKind.FINISHED to "done")), reports())
+    }
+
+    @Test
+    fun `a coordinator without a tab is kept while a thread works and until the last report is delivered`() {
+        fun held(live: Map<String, LiveSession> = emptyMap(), at: Instant = late) = files.snapshot("f").let { holdsCoordinator(it, threadViews(it, plan, live, at)) }
+        assertEquals(false, held())
+        files.writeThread("f", thread.copy(session = "s8"))
+        assertEquals(true, held(at = started.plusSeconds(5)))
+        assertEquals(true, held(mapOf("s8" to live())))
+        assertEquals(false, held(mapOf("s8" to live(SessionStatus.IDLE))))
+        // Ended silently: not reported yet, then the report waits, then it is delivered.
+        assertEquals(true, held())
+        settle(emptyMap())
+        assertEquals(true, held())
+        files.write("f", ClaudeProject(paused = true))
+        assertEquals(false, held())
+        files.write("f", ClaudeProject())
+        val report = files.inbox("f").listDirectoryEntries("*.json").single()
+        Files.move(report, files.inbox("f").resolve("delivered").createDirectories().resolve(report.name))
+        assertEquals(false, held())
     }
 
     @Test

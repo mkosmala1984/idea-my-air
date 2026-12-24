@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -89,6 +90,13 @@ class BriefReminderTest {
             listOf("mcp__playwright__*"),
             obj.getAsJsonObject("permissions").getAsJsonArray("deny").map { it.asString },
         )
+    }
+
+    @Test
+    fun `a script too long for a hook's command is refused, since claude would block every prompt with it`() {
+        // Encoded, one character takes 8/3 of the command.
+        assertTrue(powershellCommand("x".repeat(3_000)).length <= 8_191)
+        assertThrows(IllegalStateException::class.java) { powershellCommand("x".repeat(3_100)) }
     }
 
     @Test
