@@ -59,6 +59,10 @@ describe("a link's address", () => {
     ["javascript:alert(1)", null],
     ["https://", null],
     ["#anchor", null],
+    ["Main.kt:12", { type: "openFile", path: "Main.kt", line: 12 }],
+    ["build.gradle.kts:3:7", { type: "openFile", path: "build.gradle.kts", line: 3 }],
+    ["tel:123", null],
+    ["x.y:run", null],
   ])("%s", (url, message) => expect(linkMessage(url)).toEqual(message));
 });
 

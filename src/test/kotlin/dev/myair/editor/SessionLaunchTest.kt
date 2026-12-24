@@ -1,0 +1,82 @@
+package dev.myair.editor
+
+import dev.myair.claude.LiveSession
+import dev.myair.claude.SessionStatus
+import dev.myair.sessionview.SessionStart
+import dev.myair.sessionview.streamArgs
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Instant
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createFile
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class SessionLaunchTest {
+    private val args = listOf("--session-id", "s1", "--model", "haiku", "--add-dir", "E:/x", "--", "-- say \"hi\"\nnow")
+    private val first = SessionLaunch(SessionStart.New("s1"), listOf("--model", "haiku", "--add-dir", "E:/x"), "-- say \"hi\"\nnow")
+
+    @Test
+    fun `a tab's arguments read as the session, its flags and its first message, and write back the same`() {
+        assertEquals(first, sessionLaunch(args))
+        assertEquals(args, first.args)
+        assertEquals(SessionLaunch(SessionStart.Resume("s1"), emptyList(), null), sessionLaunch(listOf("--resume", "s1")))
+    }
+
+    @Test
+    fun `arguments of another form throw`() {
+        for (bad in listOf(emptyList(), listOf("--resume"), listOf("--bg", "x"), listOf("--resume", "s", "--"), listOf("--resume", "s", "--", "a", "b")))
+            assertThrows<IllegalArgumentException>("$bad") { sessionLaunch(bad) }
+    }
+
+    @Test
+    fun `starting again goes on with the conversation and its flags, without its first message`() {
+        assertEquals(first.copy(start = SessionStart.Resume("s1"), prompt = null), relaunch(first, "s1", hasTranscript = true))
+    }
+
+    @Test
+    fun `a session that never got a transcript starts again as it did`() {
+        assertEquals(first, relaunch(first, "s1", hasTranscript = false))
+    }
+
+    @Test
+    fun `after a clear the new conversation goes on, never the first message again`() {
+        assertEquals(first.copy(start = SessionStart.Resume("s2"), prompt = null), relaunch(first, "s2", hasTranscript = true))
+        assertEquals(first.copy(start = SessionStart.New("s2"), prompt = null), relaunch(first, "s2", hasTranscript = false))
+    }
+
+    @Test
+    fun `the stream-json command has the session's flags and no message`() {
+        val command = streamArgs(first.start, first.flags)
+        assertEquals(listOf("--session-id", "s1", "--model", "haiku", "--add-dir", "E:/x"), command.takeLast(6))
+    }
+
+    @Test
+    fun `of several copies of a transcript the one written last counts`(@TempDir home: Path) {
+        assertNull(transcriptOf("s1", home))
+        val copies = listOf("a", "b", "c").map { home.resolve("projects/$it").createDirectories().resolve("s1.jsonl").createFile() }
+        copies.zip(listOf(10L, 30L, 20L)).forEach { (file, time) -> Files.setLastModifiedTime(file, FileTime.fromMillis(time * 1000)) }
+        assertEquals(copies[1], transcriptOf("s1", home))
+    }
+
+    @Test
+    fun `what the host knows of its claude wins over the registry, which comes later`() {
+        assertEquals(SessionStatus.WORKING, hostedStatus(SessionStatus.IDLE, working = true, asks = false))
+        assertEquals(SessionStatus.NEEDS_INPUT, hostedStatus(SessionStatus.WORKING, working = true, asks = true))
+        assertEquals(SessionStatus.IDLE, hostedStatus(SessionStatus.IDLE, working = false, asks = false))
+        assertNull(hostedStatus(null, working = false, asks = false))
+    }
+
+    @Test
+    fun `a session another process runs does not start, unless that is a job or the user said so`() {
+        fun live(job: String?) = LiveSession(7, "cli", SessionStatus.IDLE, null, Instant.EPOCH, Path.of("E:/x"), Instant.EPOCH, job)
+        assertEquals(live(null), startBlocker(live(null), allowed = false))
+        assertNull(startBlocker(live(null), allowed = true))
+        assertNull(startBlocker(live("j1"), allowed = false))
+        assertNull(startBlocker(null, allowed = false))
+    }
+}

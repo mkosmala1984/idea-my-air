@@ -36,6 +36,9 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
     /** The texts of messages sent and not taken up by claude yet, oldest first. */
     val queued: List<String> get() = synchronized(lock) { thread.queued.values.map { it.text } }
 
+    /** Runs [action] with the turns as they are; no change reaches the listener meanwhile, so a page starts with them and misses none. */
+    fun withTurns(action: (List<Turn>) -> Unit) = synchronized(lock) { action(thread.turns) }
+
     /** Shows the transcript of a session no process runs. Reads the whole file, so never on the EDT. */
     fun load(transcript: Path) = synchronized(lock) { listener.changed(listOf(thread.load(transcript))) }
 

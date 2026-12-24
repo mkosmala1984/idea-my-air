@@ -44,8 +44,17 @@ class SessionTabUrlTest {
     }
 
     @Test
+    fun `a tab in the session view comes back as one, and a terminal's path stays as older builds read it`() {
+        for (profile in listOf("default", "work")) {
+            val path = sessionTabPath(id, Path.of("E:/a"), Path.of("E:/b"), profile, SessionLook.VIEW)
+            assertEquals(SessionTabRef(id, Path.of("E:/a"), Path.of("E:/b"), profile, SessionLook.VIEW), parseSessionTabPath(path))
+        }
+        assertFalse("look=" in sessionTabPath(id, Path.of("E:/a"), Path.of("E:/a"), "default", SessionLook.TERMINAL))
+    }
+
+    @Test
     fun `an unknown key throws`() {
-        for (bad in listOf("$id?cwd=E%3A%2Fa&project=E%3A%2Fa&other=x", "$id?cwd=E%3A%2Fa&project=E%3A%2Fa&profile=p&profile=q", "$id?cwd=E%3A%2Fa&profile=p"))
+        for (bad in listOf("$id?cwd=E%3A%2Fa&project=E%3A%2Fa&look=chat", "$id?cwd=E%3A%2Fa&project=E%3A%2Fa&other=x", "$id?cwd=E%3A%2Fa&project=E%3A%2Fa&profile=p&profile=q", "$id?cwd=E%3A%2Fa&profile=p"))
             assertThrows<IllegalArgumentException>(bad) { parseSessionTabPath(bad) }
     }
 

@@ -19,7 +19,9 @@ import com.intellij.ui.dsl.builder.Cell
 import com.intellij.ui.dsl.builder.selected
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBTextField
+import dev.myair.editor.SessionLook
 import dev.myair.editor.SessionPaneHost
+import com.intellij.ui.dsl.builder.bindItem
 import com.intellij.ui.dsl.builder.bindText
 import dev.myair.actions.PresetsEditor
 import dev.myair.actions.ProfilesEditor
@@ -42,6 +44,7 @@ import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.builder.rows
 import com.intellij.ui.dsl.builder.toNonNullableProperty
+import com.intellij.ui.dsl.builder.toNullableProperty
 
 /** Settings of this IDE, shared by all its projects. */
 @Service
@@ -59,6 +62,9 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
 
         /** Width of the terminal in session tabs, centered in a wider tab; 0 fills the tab. */
         var terminalColumns by property(0)
+
+        /** What new and resumed sessions open as. */
+        var sessionLook by enum(SessionLook.TERMINAL)
 
         /** A session tab that closes leaves its `claude` running until it is idle ([dev.myair.editor.SessionTerminals]). */
         var keepDetached by property(true)
@@ -102,6 +108,8 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
     val fileSessions: Boolean get() = state.briefs && state.fileSessions
 
     val terminalColumns: Int get() = state.terminalColumns
+
+    val sessionLook: SessionLook get() = state.sessionLook
 
     val keepDetached: Boolean get() = state.keepDetached
 
@@ -151,6 +159,10 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
                 .bindSelected(MyAirSettings.getInstance().state::fileSessions)
                 .enabledIf(briefs.selected)
                 .comment("An agent may create a folder one level below an existing one; undo it in the folder history. Your own filing and /rename win. Sessions already placed stay when this is turned off.")
+        }
+        row("Open sessions in:") {
+            comboBox(SessionLook.entries).bindItem(MyAirSettings.getInstance().state::sessionLook.toNullableProperty())
+                .comment("For new and resumed sessions; a tab already open keeps what it shows, and its header switches it. The session view draws the conversation itself and has no prompt field yet. Plan, review, canvas and bot tabs always start in the terminal.")
         }
         row("Session tab width:") {
             spinner(0..1000).bindIntValue(MyAirSettings.getInstance().state::terminalColumns)

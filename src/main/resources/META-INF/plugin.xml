@@ -155,6 +155,11 @@
       <add-to-group group-id="ToolsMenu" anchor="last"/>
       <keyboard-shortcut keymap="$default" first-keystroke="alt shift R"/>
     </action>
+    <action id="dev.myair.SwitchSessionLook" class="dev.myair.editor.SwitchSessionLookAction" text="Open in Session View"
+            description="Go on with this conversation as a rendered thread, or back in claude's terminal">
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
     <action id="dev.myair.SessionFont" class="dev.myair.editor.SessionFontPopupAction" text="Terminal Font..."
             description="Change terminal font family and size with live preview" icon="AllIcons.Actions.MatchCase">
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>

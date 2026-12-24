@@ -8,6 +8,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
@@ -26,6 +27,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import dev.myair.actions.distillAndContinue
 import dev.myair.actions.showContinueMenu
 import dev.myair.claude.ClaudeSession
+import dev.myair.planview.tabFileOf
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.tabs.SessionHosts
 import dev.myair.toolwindow.PIN
@@ -59,7 +61,8 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
         listOf(
             PinSessionHeaderAction(file),
             SettleSessionHeaderAction(file),
-            SessionFontHeaderAction(),
+            SwitchLookHeaderAction(file),
+            SessionFontHeaderAction(pane),
             CopySessionReferenceHeaderAction(file),
             ToggleRepliesHeaderAction(pane),
             TurnIntoPlanHeaderAction(project, file),
@@ -94,6 +97,46 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
     override fun addPropertyChangeListener(listener: PropertyChangeListener) {}
     override fun removePropertyChangeListener(listener: PropertyChangeListener) {}
     override fun dispose() {}
+}
+
+private const val SWITCH_TO_VIEW = "Open in Session View"
+private const val SWITCH_TO_TERMINAL = "Open in Terminal"
+
+/** Shows [presentation] as the switch of [file]'s session to its other look; disabled while the session starts or does not run here. */
+private fun updateSwitch(presentation: Presentation, file: ClaudeSessionVirtualFile) {
+    val toTerminal = file.look == SessionLook.VIEW
+    presentation.text = if (toTerminal) SWITCH_TO_TERMINAL else SWITCH_TO_VIEW
+    presentation.description = if (toTerminal) "Go on with this conversation in claude's terminal" else "Go on with this conversation as a rendered thread"
+    presentation.icon = if (toTerminal) AllIcons.Debugger.Console else AllIcons.Actions.Preview
+    val terminals = SessionTerminals.getInstance()
+    presentation.isEnabled = terminals.runs(file) && !terminals.starting(file)
+}
+
+/** In a session tab's header: goes on with the session in the terminal or in the session view, whichever does not show it now. */
+private class SwitchLookHeaderAction(private val file: ClaudeSessionVirtualFile) : DumbAwareAction(SWITCH_TO_VIEW, null, AllIcons.Actions.Preview) {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) = updateSwitch(e.presentation, file)
+    override fun actionPerformed(e: AnActionEvent) = SessionTerminals.getInstance().switch(file, file.look.other)
+}
+
+/**
+ * As the header's button, on a session tab's menu and in ToolsMenu. A folder's tab offers it only to take a manager that came
+ * from a session tab in the session view back to the terminal.
+ */
+class SwitchSessionLookAction : DumbAwareAction() {
+    private fun file(e: AnActionEvent) = sessionPaneOf(e)?.file
+
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        val file = file(e)
+        e.presentation.isEnabledAndVisible = file != null && (file.look == SessionLook.VIEW || tabFileOf(file) === file)
+        if (file != null && e.presentation.isVisible) updateSwitch(e.presentation, file)
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val file = file(e) ?: return
+        SessionTerminals.getInstance().switch(file, file.look.other)
+    }
 }
 
 /** In a session tab's header: pins or unpins the current session ([PIN]). */

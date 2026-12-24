@@ -13,7 +13,9 @@ import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.UIUtil
 import dev.myair.MyAirSettings
+import dev.myair.claude.LiveSession
 import dev.myair.claude.LiveSessionRegistry
+import dev.myair.sessionpage.SessionView
 import dev.myair.store.Homes
 import dev.myair.store.ProfileStore
 import dev.myair.store.PromptFiles
@@ -78,6 +80,9 @@ class SessionPane(
     private val splitter = OnePixelSplitter(false, REPLIES_SPLIT_KEY, if (repliesSide == RepliesSide.LEFT) 0.35f else 0.65f)
     /** The view of the process this pane shows; null while it starts, shows elsewhere or a notice stands instead. */
     private var view: TerminalView? = null
+
+    /** The session's thread, shown instead of a terminal ([SessionLook.VIEW]). */
+    private var thread: SessionView? = null
     private var disposed = false
 
     /** Whether the side panel listing this session's replies is shown beside the terminal. */
@@ -136,7 +141,7 @@ class SessionPane(
     }
 
     val component: JComponent get() = splitter
-    val preferredFocusedComponent: JComponent get() = view?.preferredFocusableComponent ?: content
+    val preferredFocusedComponent: JComponent get() = view?.preferredFocusableComponent ?: thread?.focusTarget ?: content
 
     init {
         applySplitterOrder()
@@ -178,6 +183,9 @@ class SessionPane(
 
     private companion object {
         const val REPLIES_SPLIT_KEY = "dev.myair.sessionReplies.split"
+
+        /** Esc and Ctrl+C. */
+        val INTERRUPT_KEYS = setOf("\u001b", "\u0003")
     }
 
     private fun attach() = SessionTerminals.getInstance().attach(file, this, project)
@@ -186,21 +194,46 @@ class SessionPane(
     fun show(view: TerminalView) {
         if (disposed) return
         this.view = view
+        thread = null
         replace(CenteredTerminal(view.component, { EditorGrid(view) }) { MyAirSettings.getInstance().terminalColumns })
+    }
+
+    /** Called by [SessionTerminals] with the session's thread, which one pane at a time holds. */
+    fun show(thread: SessionView) {
+        if (disposed) return
+        view = null
+        this.thread = thread
+        replace(thread)
+        thread.open()
+    }
+
+    /** Called by [SessionTerminals] while the session's process gives way to another one. A thread stays: it says so itself. */
+    fun showStarting() {
+        if (disposed || thread != null && file.look == SessionLook.VIEW) return
+        showNotice(notice("Starting Claude..."))
+    }
+
+    /** Called by [SessionTerminals] when it did not start the session because [live] runs it. */
+    fun showRunsElsewhere(live: LiveSession) {
+        if (!disposed) showNotice(runningElsewhere(live))
     }
 
     /** Called by [SessionTerminals] when another pane took the process, as a second split of this one does. */
     fun showElsewhere() {
-        if (disposed) return
-        view = null
-        replace(notice("This session shows in another tab.", listOf("Show Here" to ::attach)))
+        if (!disposed) showNotice(notice("This session shows in another tab.", listOf("Show Here" to ::attach)))
     }
 
     /** Called by [SessionTerminals] when starting the process fails asynchronously. */
     fun showError(message: String) {
         if (disposed) return
+        val terminal = if (file.look == SessionLook.VIEW) "Open in Terminal" to { file.look = SessionLook.TERMINAL; attach() } else null
+        showNotice(notice(message, listOfNotNull("Try Again" to ::attach, terminal)))
+    }
+
+    private fun showNotice(notice: JComponent) {
         view = null
-        replace(notice(message, listOf("Try Again" to ::attach)))
+        thread = null
+        replace(notice)
     }
 
     private fun replace(component: JComponent) {
@@ -210,24 +243,38 @@ class SessionPane(
         content.repaint()
     }
 
-    /** True once the terminal view of the `claude` process is attached to this pane. */
-    val isReady: Boolean get() = view != null
+    /** True once this pane shows the `claude` process: its terminal, or its thread with the process taking messages. */
+    val isReady: Boolean get() = view != null || thread != null && SessionTerminals.getInstance().let { it.runs(file) && !it.starting(file) }
 
-    /** Types [text] into `claude`'s prompt; false while the pane shows no view of it. */
+    /** Whether the pane shows the session's thread instead of a terminal. */
+    val showsThread: Boolean get() = thread != null
+
+    /** Why [type] cannot put text into the prompt, for the user. */
+    val typeRefusal: String get() = thread?.noPrompt ?: "The session's tab does not run claude."
+
+    /** Types [text] into `claude`'s prompt; false while the pane shows no terminal ([typeRefusal]). */
     fun type(text: String): Boolean {
         val view = view ?: return false
         view.sendText(text)
         return true
     }
 
-    /** Sends raw terminal key/escape sequence [raw] (e.g. Enter, Esc, arrows, Ctrl+C); false without a view. */
-    fun sendKeys(raw: String): Boolean = type(raw)
+    /**
+     * Sends raw terminal key/escape sequence [raw] (e.g. Enter, Esc, arrows, Ctrl+C); false without a view. A thread knows
+     * only Esc and Ctrl+C, which end the running turn, and refuses the others.
+     */
+    fun sendKeys(raw: String): Boolean {
+        val thread = thread ?: return type(raw)
+        return raw in INTERRUPT_KEYS && thread.interrupt()
+    }
 
     /**
      * Reads up to [maxLines] trailing non-empty lines from the currently visible Ghostty terminal editor buffer,
-     * for remote TUI / `NEEDS_INPUT` prompt previews; null when no view or visible terminal editor is attached.
+     * for remote TUI / `NEEDS_INPUT` prompt previews; null when no view or visible terminal editor is attached. A thread
+     * gives the end of its last turn and what claude waits for.
      */
     fun screenLines(maxLines: Int = 40): List<String>? {
+        thread?.let { return it.screenLines(maxLines) }
         val v = view ?: return null
         val editor = UIUtil.findComponentsOfType(v.component, EditorComponentImpl::class.java)
             .map { it.editor }
@@ -249,8 +296,11 @@ class SessionPane(
      * A view just bound to a running process, as a plan's tab taking over its new manager has, does not know yet that
      * `claude` marks pastes; sent without the marks, the Enter would end up as a line break in an unsent prompt. So the
      * message waits until the view knows.
+     *
+     * A session shown as its thread takes the text as it is.
      */
     fun send(text: String): Boolean {
+        thread?.let { return it.send(text) }
         val view = view ?: return false
         val message = messageToType(text) { PromptFiles.write(Homes.myAir.resolve("messages"), it) }
         fun sent() = view.createSendTextBuilder().requireBracketedPasteMode().useBracketedPasteMode().shouldExecute().trySend(message)
@@ -272,7 +322,10 @@ class SessionPane(
         }
         val live = LiveSessionRegistry(file.profile.dir.resolve("sessions")).read()[file.sessionId]
         // A background job's tab attaches to it ([SessionTerminals.start]).
-        if (live == null || live.job != null) return null
+        return if (live == null || live.job != null) null else runningElsewhere(live)
+    }
+
+    private fun runningElsewhere(live: LiveSession): JComponent {
         val running = RunningElsewhere(file.title, live, file.cwd)
         val switch = running.host?.let { "Switch to Window" to { SessionHosts.bringToFront(it) } }
         return notice(running.message, listOfNotNull(switch, "Open Anyway" to ::openAnyway))
@@ -283,10 +336,15 @@ class SessionPane(
         file.cwd = dir
         onCwdChanged(dir)
         val blocker = restoreBlocker()
-        if (blocker != null) replace(blocker) else openAnyway()
+        if (blocker != null) replace(blocker) else start()
     }
 
     private fun openAnyway() {
+        file.openAnyway = true
+        start()
+    }
+
+    private fun start() {
         content.removeAll()
         content.revalidate()
         content.repaint()
