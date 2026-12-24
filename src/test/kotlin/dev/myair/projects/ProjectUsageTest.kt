@@ -13,23 +13,16 @@ import java.time.Instant
 class ProjectUsageTest {
     private val usage = SessionUsage(inputTokens = 1_000, cacheCreation5mTokens = 100_000, cacheCreation1hTokens = 100_000, cacheReadTokens = 2_000_000, outputTokens = 99_000, apiCalls = 3)
 
-    private fun session(id: String, usage: SessionUsage? = this.usage, model: String? = "claude-opus-5-6", background: List<BackgroundTask> = emptyList()) =
-        ClaudeSession(id, Path.of("/p"), "t", Instant.EPOCH, emptyList(), emptyList(), model = model, usage = usage, background = background)
+    private fun session(id: String, usage: SessionUsage? = this.usage, background: List<BackgroundTask> = emptyList()) =
+        ClaudeSession(id, Path.of("/p"), "t", Instant.EPOCH, emptyList(), emptyList(), usage = usage, background = background)
 
     @Test
-    fun `a project's usage adds up every kind of token of its sessions and their cost`() {
-        val total = checkNotNull(usageOf(listOf(session("a"), session("b"), session("silent", usage = null), session("compacted", SessionUsage(compactions = 1), model = null))))
+    fun `a project's usage adds up every kind of token of its sessions`() {
+        val total = checkNotNull(usageOf(listOf(session("a"), session("b"), session("silent", usage = null), session("compacted", SessionUsage(compactions = 1)))))
         assertEquals(4_600_000, total.tokens)
-        // Per session: input 0.005, cache writes 0.625 and 1, cache read 1, output 2.475.
-        assertEquals("4.6M tokens · ~\$10.21", total.summary)
-        assertEquals(listOf("2 sessions", "Input 2k", "Output 198k", "Cache read 4M", "Cache write 400k", "The cost is what the API would charge"), total.details)
-        assertNull(usageOf(listOf(session("silent", usage = null))))
-    }
-
-    @Test
-    fun `no cost is shown when the price of one model is unknown`() {
-        val total = checkNotNull(usageOf(listOf(session("a"), session("b", model = "local"))))
         assertEquals("4.6M tokens", total.summary)
+        assertEquals(listOf("2 sessions", "Input 2k", "Output 198k", "Cache read 4M", "Cache write 400k"), total.details)
+        assertNull(usageOf(listOf(session("silent", usage = null))))
     }
 
     @Test
