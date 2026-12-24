@@ -28,7 +28,7 @@ in `docs/internals/session-view.md`.
   - `QuestionAnswers.kt`: the answers being given. `PermissionText.kt`: `permissionText(request, current)`, `changedFile`,
     `suggestionText`, `denialText`, `PERMISSION_MODES`, `modeLabel`.
   - `Attachments.kt`: `attachFile`, `attachPixels`, `attached`, `imageType`. `RunningSettings` and
-    `changedFlags(first, now)` in `SettingChips.kt`. `SessionDrafts.kt`: `Draft`, `DraftImage`, `SessionDrafts(dir)` (`read`, `write`), `returned(messages, draft)`.
+    `changedFlags(first, now)` in `SettingChips.kt`. `SessionDrafts.kt`: `Draft`, `DraftImage`, `SessionDrafts(dir)` (`read`, `write`, `putBack`), `returned(messages, draft)`.
 - Swing, internal: `SessionComposer`, `CompletionPopup`, `SettingChips`, `RequestCard` with `PermissionCard` and `QuestionCard`.
 - `SandboxSessionInput.kt`: `SandboxStartup` (in `plugin.xml`) registers Tools › Try Session Input, Paste Stand-in Image and Copy to Stand-in (what a session view copies goes to the log, not to the clipboard) when `myair.sandbox` is
   set, which only `runIde` does.

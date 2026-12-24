@@ -33,7 +33,7 @@ import javax.swing.SwingConstants
  * [project] is the session's [dev.myair.claude.ClaudeSession.project], whose icon and colour the tab takes outside that project's window.
  * [profile]: the Claude Code configuration directory the process runs with and whose registry it is read from.
  * [restored]: the platform reopened the tab on startup through [ClaudeSessionFileSystem]; nobody checked it may start yet.
- * [look]: what the tab shows the session as; the tabs of folders always start with a terminal. [openAnyway]: the user chose to
+ * [look]: what the tab shows the session as; changed by [SessionTerminals.choose], which keeps a folder's. [openAnyway]: the user chose to
  * start it although another process runs the session.
  * [planStart]: a new session started from a plan's row, for [sessionPlan] before a scan has seen it; a restored tab has none.
  */

@@ -28,15 +28,18 @@ import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import dev.myair.service.ClaudeSessionsService
+import dev.myair.planview.FolderLookStore
 import dev.myair.planview.PlanFiles
 import dev.myair.projects.ProjectsService
 import dev.myair.bots.BotService
 import dev.myair.botview.BotTabs
 import dev.myair.reviewview.ReviewTabs
 import dev.myair.canvasview.CanvasTabs
+import dev.myair.sessioninput.SessionDrafts
 import dev.myair.sessionpage.SessionView
 import dev.myair.sessionpage.SessionViewTab
 import dev.myair.sessionview.SessionHost
+import dev.myair.sessionview.UserMessage
 import dev.myair.sessionview.streamArgs
 import dev.myair.sessionview.streamEnv
 import dev.myair.store.Homes
@@ -139,6 +142,9 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         /** Set while no process starts because the user has not said yet whether to trust the folder. */
         @Volatile
         var trustAsked: TrustAsked? = null
+
+        /** Messages sent to the session view while no process takes them: the next one gets them ([send]). */
+        val held = ArrayList<String>()
 
         /** The user's yes, which also covers the later starts of this session when it cannot be recorded. */
         var trusted: Path? = null
@@ -290,10 +296,43 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
             .notify(runtime.project)
     }
 
+    /** Shows [file]'s session as [look] from its next process on, and keeps that for the folder it manages. */
+    fun choose(file: ClaudeSessionVirtualFile, look: SessionLook) {
+        file.look = look
+        FolderLookStore.getInstance().keepOf(file)
+    }
+
+    /**
+     * Sends [text] to [file]'s session, which shows in the session view: at once when claude takes messages, else as soon
+     * as it does, starting it again when it ended. Not sent after all when that start fails or is given up: the text is then
+     * in the message field ([giveBack]). False when the session has no process here.
+     */
+    fun send(file: ClaudeSessionVirtualFile, text: String): Boolean {
+        ThreadingAssertions.assertEventDispatchThread()
+        val runtime = runtimes[file] ?: return false
+        if (runtime.process is Hosted && checkNotNull(runtime.view).send(text)) return true
+        runtime.held += text
+        if (!starting(file)) restart(file, runtime)
+        return true
+    }
+
+    /** Puts the messages [send] still holds back into the session's message field. */
+    private fun giveBack(file: ClaudeSessionVirtualFile, runtime: Runtime) {
+        if (runtime.held.isEmpty()) return
+        val held = runtime.held.toList()
+        runtime.held.clear()
+        log.info("${held.size} messages to session ${file.sessionId} were not sent and are in its message field")
+        val view = runtime.view
+        if (view != null) view.putBack(held)
+        else runCatching { SessionDrafts(Homes.myAir.resolve("drafts")).putBack(runtime.sessionId ?: file.sessionId, held.map { UserMessage(it, emptyList()) }) }
+            .onFailure { log.error("Messages to session ${file.sessionId} were not sent and cannot be kept: $held", it) }
+    }
+
     /** Ends [file]'s process now; nothing when it has none. */
     fun close(file: ClaudeSessionVirtualFile) {
         val runtime = runtimes.remove(file) ?: return
         endProcess(file, runtime)
+        giveBack(file, runtime)
         runtime.view?.let(Disposer::dispose)
         // It has no process whose end the watcher would see.
         if (runtime.trustAsked != null) ClaudeSessionsService.getInstance().refresh()
@@ -367,7 +406,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
             if (!current()) return@launch
             live.shownBy(file.pid, null)?.let { runtime.sessionId = it.key }
             log.info("session ${file.sessionId} goes from the ${file.look.title} (pid ${file.pid}) to the ${look.title}")
-            file.look = look
+            choose(file, look)
             restart(file, runtime)
         }
     }
@@ -550,11 +589,13 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
                     log.error("Failed to start claude for session $sessionId", e)
                     created?.takeIf { runtime.process === it }?.let { endProcess(file, runtime) }
                     runtime.ended = true
+                    giveBack(file, runtime)
                     checkNotNull(runtime.view).failed("Failed to start Claude: ${e.message ?: e.javaClass.simpleName}")
                     changed()
                 } else if (runtimes.remove(file, runtime)) {
                     runtime.watch?.cancel()
                     endSafely(sessionId, created)
+                    giveBack(file, runtime)
                     runtime.view?.let(Disposer::dispose)
                     if (e !is CancellationException) {
                         log.error("Failed to start claude for session $sessionId", e)
@@ -594,8 +635,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         val hook = if (plan != null) ProjectsService.getInstance().coordinatorHook(plan.folderId) else ProjectsService.getInstance().threadHook(sessionId)
         file.coordinates = plan?.folderId.takeIf { hook != null }
         return withContext(Dispatchers.IO) {
-            val texts = listOfNotNull(if (file.look == SessionLook.VIEW) figuresPrompt else null, prompt)
-            val promptFile = texts.joinToString("\n\n").ifEmpty { null }?.let { PromptFiles.write(Homes.myAir.resolve("prompts"), it) }?.also(wrote)
+            val promptFile = sessionPrompt(prompt, file.look)?.let { PromptFiles.write(Homes.myAir.resolve("prompts"), it) }?.also(wrote)
             val settingsFile = writeSessionSettings(Homes.myAir.resolve("hooks"), briefs, file.disabledMcpServers, hook)
             val flags = listOf("--append-system-prompt", appendedSystemPrompt(briefs, fileSessions)) +
                 (if (settingsFile != null) listOf("--settings", settingsFile.toString()) else emptyList()) +
@@ -649,6 +689,11 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         val view = checkNotNull(runtime.view)
         // Sent at once: claude reads it when it is ready.
         launch.prompt?.let(host::send)
+        // One by one: what a failure leaves is put back, and nothing sent already.
+        while (runtime.held.isNotEmpty()) {
+            host.send(runtime.held.first())
+            runtime.held.removeFirst()
+        }
         changed()
         fun later(run: () -> Unit) = ApplicationManager.getApplication().invokeLater { if (runtimes[file] === runtime && runtime.process === process) run() }
         answered.orTimeout(ANSWER_LIMIT_SECONDS, TimeUnit.SECONDS).whenComplete { capabilities, e ->
@@ -665,7 +710,10 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     /** [created] is told of the session at once, so a failure further on can end it. */
     private suspend fun startTerminal(file: ClaudeSessionVirtualFile, runtime: Runtime, prepared: Prepared, job: String?, created: (TabProcess) -> Unit) {
         val project = runtime.project
-        val command = if (job != null) listOf(prepared.claude.path, "attach", job) else listOf(prepared.claude.path) + prepared.flags + checkNotNull(prepared.launch).args
+        val command = if (job != null) listOf(prepared.claude.path, "attach", job)
+        else listOf(prepared.claude.path) + prepared.flags + withMessages(checkNotNull(prepared.launch), runtime.held).args.also { runtime.held.clear() }
+        // The job has a prompt of its own, which takes none.
+        giveBack(file, runtime)
         if (job != null) log.info("claude for session ${file.sessionId} attaches to its background job $job")
         val options = ShellStartupOptions.Builder()
             .workingDirectory(file.cwd.toString())

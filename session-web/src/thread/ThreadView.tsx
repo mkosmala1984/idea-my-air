@@ -31,6 +31,9 @@ export function ThreadView({ thread }: { thread: Thread }) {
   /** Whether a button is held down over the text: nothing may move under a selection being made. */
   const held = useRef(false);
   const lastTop = useRef(0);
+  const keep = useRef<KeepPlace>(null);
+  /** The size of the page and the height of the thread when [settle] last saw them. */
+  const lastSize = useRef({ width: 0, height: 0, thread: 0 });
   const [range, setRange] = useState<Range>({ first: Math.max(0, turns.length - 3), last: turns.length - 1 });
   const [pins, setPins] = useState<{ selection: [string, string] | null; focus: string | null }>({ selection: null, focus: null });
   const [away, setAway] = useState(false);
@@ -61,6 +64,8 @@ export function ThreadView({ thread }: { thread: Thread }) {
   /** Takes the drawn turns' heights, follows the end and draws the turns the viewport came to. */
   const settle = useCallback(() => {
     const el = scroller.current!;
+    if (el.clientWidth !== lastSize.current.width && !atEnd.current) keep.current!.restore();
+    lastSize.current = { width: el.clientWidth, height: el.clientHeight, thread: el.scrollHeight };
     for (const [id, element] of elements.current) heights.current.set(id, element.getBoundingClientRect().height);
     if (atEnd.current && !held.current) el.scrollTop = el.scrollHeight;
     else if (distance() <= 2) atEnd.current = true;
@@ -68,6 +73,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
     const next = rangeAt(latest.current(), el.scrollTop - OVERSCAN, el.scrollTop + el.clientHeight + OVERSCAN);
     setRange((was) => (was.first === next.first && was.last === next.last ? was : next));
     setAway(!atEnd.current && distance() > NEAR_END);
+    keep.current!.note();
   }, []);
 
   useLayoutEffect(settle);
@@ -82,7 +88,9 @@ export function ThreadView({ thread }: { thread: Thread }) {
 
   /** Notes where a scroll came to: up and away from the end leaves it, reaching it again follows it. */
   const scrolled = () => {
-    const { scrollTop } = scroller.current!;
+    const { scrollTop, clientWidth, clientHeight, scrollHeight } = scroller.current!;
+    // Not the reader but another size moved it, as of a font that has just loaded; [settle] follows the end again.
+    if (clientWidth !== lastSize.current.width || clientHeight !== lastSize.current.height || scrollHeight !== lastSize.current.thread) return;
     const left = distance();
     if (scrollTop < lastTop.current && left > 2) atEnd.current = false;
     else if (left <= (scrollTop > lastTop.current ? NEAR_END : 2)) atEnd.current = true;
@@ -143,7 +151,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
   return (
     <FoldsContext.Provider value={folds}>
       <LookContext.Provider value={look}>
-      <KeepPlace dark={thread.dark} look={look} scroller={currentScroller}>
+      <KeepPlace ref={keep} dark={thread.dark} look={look} scroller={currentScroller}>
       <div
         ref={scroller}
         className="scroller"

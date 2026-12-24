@@ -14,6 +14,7 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.dsl.builder.panel
 import dev.myair.editor.ClaudeSessionVirtualFile
+import dev.myair.editor.ManagerSession
 import dev.myair.editor.SessionPane
 import dev.myair.editor.SessionPaneHost
 import dev.myair.editor.SessionTerminals
@@ -51,7 +52,8 @@ fun ManagerTabEditor.takeOver(tab: SessionTab?, running: ClaudeSessionVirtualFil
 }
 
 /**
- * A folder's tab (a plan's, a review's): its content beside the terminal of its manager session. The manager starts once
+ * A folder's tab (a plan's, a review's): its content beside its manager session, which shows as a
+ * terminal or in the session view under a header of its own ([ManagerSession]). The manager starts once
  * the service has read the folders and the folder's plan or review is there; one gone (its folder deleted, its plan
  * removed while open, or before a restored tab was first shown) leaves only a notice, its manager's process ended.
  * A subclass calls [update] from its `init`, after its own fields, and on every change it follows.
@@ -68,17 +70,18 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
         private set
     final override var pane: SessionPane? = null
         private set
+    private var session: ManagerSession? = null
     /** The folder's plan or review went while this editor was open; it stays a notice, as the opener replaces it with a new editor. */
     var gone = false
         private set
     private var shown = false
-    /** Whether the content lies above the terminal (its divider drags the height) instead of beside it. */
+    /** Whether the content lies above the session (its divider drags the height) instead of beside it. */
     var stacked = false
         set(value) {
             field = value
             splitter.orientation = value
         }
-    /** Whether the left side shows; hidden, the manager's terminal takes the whole tab. */
+    /** Whether the left side shows; hidden, the manager's session takes the whole tab. */
     var contentVisible = true
         set(value) {
             field = value
@@ -128,7 +131,10 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
         if (!shown) readError()?.let { return waiting(it) }
         if (title != null && title != name) presentationChanged()
         title = name
-        if (shown) return render()
+        if (shown) {
+            session?.update()
+            return render()
+        }
         shown = true
         show(splitter.apply { firstComponent = content().apply { isVisible = contentVisible } })
         bindManager()
@@ -158,6 +164,7 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
         } ?: return bind()
         manager = null
         pane = null
+        session = null
         splitter.secondComponent = notice("Checking profile $profile...")
         profileChecks.request(profile)
     }
@@ -169,6 +176,7 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
     private fun refuse(reason: String) {
         manager = null
         pane = null
+        session = null
         forgetManager()
         splitter.secondComponent = refused(reason)
         render()
@@ -179,9 +187,9 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
         // Filing a new manager notifies the service's listeners, this editor among them, now: content shows already, so it renders.
         val manager = startManager().also { manager = it }
         // Checked whenever a process is about to start, not only for a restored tab; a detached one here is bound as it is.
-        val pane = SessionPane(project, manager, checkFirst = !SessionTerminals.getInstance().runs(manager), onCwdChanged = ::updateManagerCwd).also { pane = it }
+        val pane = SessionPane(project, manager, checkFirst = !SessionTerminals.getInstance().runs(manager), onCwdChanged = ::updateManagerCwd, onModelChanged = { session?.update() }).also { pane = it }
         Disposer.register(this, pane)
-        splitter.secondComponent = pane.component
+        splitter.secondComponent = ManagerSession(pane).also { session = it }
         render()
         active.tabFileChanged()
     }
@@ -194,6 +202,7 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
         forgetManager()
         pane?.let(Disposer::dispose)
         pane = null
+        session = null
         // Titled by the kind once its folder is gone; Remove Plan keeps the folder's name.
         if (title != null) presentationChanged()
         active.tabFileChanged()

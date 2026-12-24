@@ -8,8 +8,9 @@ interface Place { node: Node; offset: number; turn: Element | null; y: number }
 interface Props { dark: boolean; look: Look; scroller: () => HTMLElement; children: ReactNode }
 
 /**
- * Puts the look into the page and keeps the line being read where it is when text or column get another size. The browser
- * does that for a change above the reader, but not when the margins of what it holds on to change. It needs to be inside
+ * Puts the look into the page and keeps the line being read where it is when text or column get another size, by the look or
+ * by the page's own width ([note], [restore]). The browser does that for a change above the reader, but not when the margins
+ * of what it holds on to change, nor when the lines above in the same paragraph break elsewhere. It needs to be inside
  * the scroller's owner: its update comes before the owner's effects measure the page.
  */
 export class KeepPlace extends Component<Props> {
@@ -21,7 +22,20 @@ export class KeepPlace extends Component<Props> {
   }
 
   getSnapshotBeforeUpdate(before: Props): Place | null {
-    if (!resizes(before.look, this.props.look)) return null;
+    return resizes(before.look, this.props.look) ? this.now() : null;
+  }
+
+  /** Remembers the line being read: once the page has another width it is too late to ask. */
+  note() {
+    this.place = this.now();
+  }
+
+  /** Puts the line [note] took back where it was, after the page got another width. */
+  restore() {
+    if (this.place) this.hold(this.place);
+  }
+
+  private now(): Place | null {
     const scroller = this.props.scroller();
     // At the very top it is the top that is being read.
     if (scroller.scrollTop <= 0) return null;
@@ -36,11 +50,10 @@ export class KeepPlace extends Component<Props> {
     if (place) this.hold(place);
   }
 
-  /** Scrolls [place] back to where it was. */
+  /** Scrolls [place] back to where it was, to a pixel's part; its `y` stays, or those parts would add up while a divider is dragged. */
   private hold(place: Place) {
     const scroller = this.props.scroller();
     scroller.scrollTop += topOf(place) - scroller.getBoundingClientRect().top - place.y;
-    place.y = topOf(place) - scroller.getBoundingClientRect().top;
   }
 
   render() {

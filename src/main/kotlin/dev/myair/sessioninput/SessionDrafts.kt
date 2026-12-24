@@ -61,6 +61,9 @@ class SessionDrafts(private val dir: Path) {
         folder.listDirectoryEntries().filter { it.name != FILE && it.name !in files }.forEach { it.deleteIfExists() }
     }
 
+    /** Puts [messages], which nobody read, in front of the draft of [session]. */
+    fun putBack(session: String, messages: List<UserMessage>) = write(session, returned(messages, read(session)))
+
     private fun delete(folder: Path) {
         if (!folder.exists()) return
         // First, so what a crash leaves behind is no draft.

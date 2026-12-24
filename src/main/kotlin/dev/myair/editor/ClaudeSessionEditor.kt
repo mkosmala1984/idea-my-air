@@ -1,5 +1,6 @@
 package dev.myair.editor
 
+import com.intellij.util.ui.JBUI
 import dev.myair.store.DEFAULT_PROFILE
 import dev.myair.store.ProfileStore
 import com.intellij.icons.AllIcons
@@ -28,7 +29,6 @@ import dev.myair.actions.distillAndContinue
 import dev.myair.actions.showContinueMenu
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.SessionStatus
-import dev.myair.planview.tabFileOf
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.tabs.SessionHosts
 import dev.myair.toolwindow.PIN
@@ -37,6 +37,7 @@ import dev.myair.toolwindow.TURN_INTO_PLAN_TOOLTIP
 import dev.myair.toolwindow.canTurnIntoPlan
 import dev.myair.toolwindow.turnIntoPlan
 import java.awt.BorderLayout
+import java.awt.Dimension
 import java.awt.datatransfer.StringSelection
 import java.beans.PropertyChangeListener
 import javax.swing.JComponent
@@ -83,14 +84,8 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
         updateHeader()
     }
 
-    /** The session the tab shows now ([ClaudeSessionVirtualFile.sessionId] follows `/clear`); before the first scan only the file's title. */
     private fun updateHeader() {
-        val service = ClaudeSessionsService.getInstance()
-        val session = service.listed.firstOrNull { it.id == file.sessionId }
-        header.show(if (session == null) HeaderText(file.title, file.project, null, null, null, file.profile.name.takeIf { it != DEFAULT_PROFILE }) else headerText(session, service.branchOf(session)))
-        val working = service.live[file.sessionId]?.status == SessionStatus.WORKING
-        val model = SessionTerminals.getInstance().viewModel(file)
-        header.showCache { now -> session?.let { headerCache(it, working, model, now) } }
+        header.showSession(file)
     }
 
     override fun getComponent(): JComponent = root
@@ -103,6 +98,42 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
     override fun addPropertyChangeListener(listener: PropertyChangeListener) {}
     override fun removePropertyChangeListener(listener: PropertyChangeListener) {}
     override fun dispose() {}
+}
+
+/** The session [file] shows now ([ClaudeSessionVirtualFile.sessionId] follows `/clear`); before the first scan only the file's title. */
+private fun SessionHeader.showSession(file: ClaudeSessionVirtualFile) {
+    val service = ClaudeSessionsService.getInstance()
+    val session = service.listed.firstOrNull { it.id == file.sessionId }
+    show(if (session == null) HeaderText(file.title, file.project, null, null, null, file.profile.name.takeIf { it != DEFAULT_PROFILE }) else headerText(session, service.branchOf(session)))
+    val working = service.live[file.sessionId]?.status == SessionStatus.WORKING
+    val model = SessionTerminals.getInstance().viewModel(file)
+    showCache { now -> session?.let { headerCache(it, working, model, now) } }
+}
+
+/**
+ * [pane] of a folder's manager under the header a session tab has, with the actions that make sense for a manager: what
+ * files, settles or hands over a session is the folder's to offer. Whoever shows it calls [update] when the session changes.
+ */
+class ManagerSession(private val pane: SessionPane) : JPanel(BorderLayout()) {
+    private val header: SessionHeader = SessionHeader(
+        listOf(SwitchLookHeaderAction(pane.file), SessionFontHeaderAction(pane), CopySessionReferenceHeaderAction(pane.file), ToggleRepliesHeaderAction(pane)),
+    ) { update() }
+
+    init {
+        add(header, BorderLayout.NORTH)
+        add(pane.component, BorderLayout.CENTER)
+        update()
+    }
+
+    fun update() {
+        header.showSession(pane.file)
+    }
+
+    /**
+     * The splitter keeps both halves at these sizes: a long title in the header must not take the width of the content beside
+     * it, nor wide content the width the message field needs for its buttons.
+     */
+    override fun getMinimumSize() = Dimension(JBUI.scale(340), super.getMinimumSize().height)
 }
 
 private const val SWITCH_TO_VIEW = "Open in Session View"
@@ -118,24 +149,21 @@ private fun updateSwitch(presentation: Presentation, file: ClaudeSessionVirtualF
     presentation.isEnabled = terminals.runs(file) && (!terminals.starting(file) || terminals.waitsForTrust(file))
 }
 
-/** In a session tab's header: goes on with the session in the terminal or in the session view, whichever does not show it now. */
+/** In a session's header: goes on with the session in the terminal or in the session view, whichever does not show it now. */
 private class SwitchLookHeaderAction(private val file: ClaudeSessionVirtualFile) : DumbAwareAction(SWITCH_TO_VIEW, null, AllIcons.Actions.Preview) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) = updateSwitch(e.presentation, file)
     override fun actionPerformed(e: AnActionEvent) = SessionTerminals.getInstance().switch(file, file.look.other)
 }
 
-/**
- * As the header's button, on a session tab's menu and in ToolsMenu. A folder's tab offers it only to take a manager that came
- * from a session tab in the session view back to the terminal.
- */
+/** As the header's button, on the menu of a session's or a folder's tab and in ToolsMenu. */
 class SwitchSessionLookAction : DumbAwareAction() {
     private fun file(e: AnActionEvent) = sessionPaneOf(e)?.file
 
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) {
         val file = file(e)
-        e.presentation.isEnabledAndVisible = file != null && (file.look == SessionLook.VIEW || tabFileOf(file) === file)
+        e.presentation.isEnabledAndVisible = file != null
         if (file != null && e.presentation.isVisible) updateSwitch(e.presentation, file)
     }
 

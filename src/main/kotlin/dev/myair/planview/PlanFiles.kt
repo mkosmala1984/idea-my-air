@@ -121,6 +121,7 @@ class PlanFiles {
             previous = stored.byFolder[folderId]?.session
             stored.set(folderId, manager)
         }
+        tabs.keepLook(folderId, running)
         tabs.adopt(folderId, manager, running, firstArgs)
         return previous
     }

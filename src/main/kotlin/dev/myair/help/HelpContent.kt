@@ -515,7 +515,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
             <ul>
               <li><strong>Show Canvas Panel</strong> — show or hide the board beside the terminal.</li>
               <li><strong>Read-Only Board</strong> — lock editing and dragging while keeping clicks active.</li>
-              <li><strong>Canvas Above Terminal</strong> — stack the board above the terminal instead of side by side.</li>
+              <li><strong>Canvas Above Session</strong> — stack the board above the session instead of side by side.</li>
             </ul>
         """.trimIndent(),
     ),
@@ -709,7 +709,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li><code>Focus Claude Session...</code> — switch to a session open in any IDE window.</li>
               <li><code>Next Claude Session Needing Me</code> — jump to the next session needing attention.</li>
               <li><code>Show Replies Panel</code> / <code>Terminal Font...</code> — session tab view controls.</li>
-              <li><code>Show Canvas Panel</code> / <code>Read-Only Board</code> / <code>Canvas Above Terminal</code> — canvas tab controls.</li>
+              <li><code>Show Canvas Panel</code> / <code>Read-Only Board</code> / <code>Canvas Above Session</code> — canvas tab controls.</li>
               <li><code>Install My Air Build and Restart</code> — install <code>build/distributions/my-air-*.zip</code> and restart the IDE.</li>
               <li><code>My Air Help</code> — open this help guide.</li>
             </ul>

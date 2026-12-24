@@ -186,6 +186,9 @@ class SessionInput(
         focusTarget.requestFocusInWindow()
     }
 
+    /** Puts [messages], which were not sent, back in front of what is being written. */
+    fun putBack(messages: List<UserMessage>) = composer.putBack(returned(messages, null))
+
     /** Takes [host] of [session], not started yet, in place of the one before, which has ended. */
     fun attach(host: SessionHost, session: String) {
         check(!running) { "the session before still runs" }
@@ -246,7 +249,7 @@ class SessionInput(
         val unread = attached().unread
         // The tab is gone, so they go straight to its draft; this thread, as the IDE may be exiting.
         if (disposed) {
-            if (unread.isNotEmpty()) keeping { drafts.write(session, returned(unread, drafts.read(session))) }
+            if (unread.isNotEmpty()) keeping { drafts.putBack(session, unread) }
             return
         }
         edt {
@@ -255,7 +258,7 @@ class SessionInput(
             requests.clear()
             showRequest()
             chips.ended()
-            if (unread.isNotEmpty()) composer.putBack(returned(unread, null))
+            if (unread.isNotEmpty()) putBack(unread)
             show(working = false, queued = emptyList())
         }
     }

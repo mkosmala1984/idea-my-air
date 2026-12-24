@@ -26,6 +26,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.EditorNotificationPanel
+import com.intellij.util.ui.JBUI
 import dev.myair.MyAirSettings
 import dev.myair.sessioninput.SessionAppearance
 import dev.myair.sessioninput.SessionAppearanceListener
@@ -43,6 +44,7 @@ import dev.myair.sessionview.SessionHost
 import dev.myair.sessionview.SessionInfo
 import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.ToolItem
+import dev.myair.sessionview.UserMessage
 import dev.myair.store.Homes
 import dev.myair.store.SessionSettingsStore
 import java.awt.BorderLayout
@@ -89,7 +91,8 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     private var disposed = false
 
     private val top = JPanel(BorderLayout())
-    private val middle = JPanel(BorderLayout())
+    // Some lines of the thread stay in sight beside a request, in a folder's tab where the divider goes down to the smallest size.
+    private val middle = JPanel(BorderLayout()).apply { minimumSize = JBUI.size(0, 80) }
 
     private val input = SessionInput(tab.dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), SessionSettingsStore.getInstance(), this, ::closeEnlarged, tab::modelChanged)
 
@@ -161,6 +164,9 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     /** Puts [text] into the message field, for the user to finish and send. */
     fun insert(text: String) = input.insert(text)
+
+    /** Puts [messages], which were not sent, back in front of what is being written. */
+    fun putBack(messages: List<String>) = input.putBack(messages.map { UserMessage(it, emptyList()) })
 
     /** As [SessionInput.model]. */
     val model: String? get() = input.model

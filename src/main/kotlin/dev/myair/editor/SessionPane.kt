@@ -47,7 +47,7 @@ private val PASTE_MODE_LIMIT = 10.seconds
 internal fun messageToType(text: String, write: (String) -> Path): String =
     if ('\n' in text || text.length > MESSAGE_CHARS) "My message is in the file ${write(text)}: read it whole and do what it says." else text
 
-/** What embeds a [SessionPane]: a session tab, or a plan tab showing its manager session (none while loading or once its plan is gone). */
+/** What embeds a [SessionPane]: a session tab, or a folder's tab showing its manager session (none while loading or once its plan is gone). */
 interface SessionPaneHost {
     val pane: SessionPane?
 }
@@ -232,7 +232,7 @@ class SessionPane(
     /** Called by [SessionTerminals] when starting the process fails asynchronously. */
     fun showError(message: String) {
         if (disposed) return
-        val terminal = if (file.look == SessionLook.VIEW) "Open in Terminal" to { file.look = SessionLook.TERMINAL; attach() } else null
+        val terminal = if (file.look == SessionLook.VIEW) "Open in Terminal" to { SessionTerminals.getInstance().choose(file, SessionLook.TERMINAL); attach() } else null
         showNotice(notice(message, listOfNotNull("Try Again" to ::attach, terminal)))
     }
 
@@ -312,10 +312,10 @@ class SessionPane(
      * `claude` marks pastes; sent without the marks, the Enter would end up as a line break in an unsent prompt. So the
      * message waits until the view knows.
      *
-     * A session shown as its thread takes the text as it is.
+     * A session shown as its thread takes the text as it is, once claude runs if it does not yet ([SessionTerminals.send]).
      */
     fun send(text: String): Boolean {
-        thread?.let { return it.send(text) }
+        if (file.look == SessionLook.VIEW) return SessionTerminals.getInstance().send(file, text)
         val view = view ?: return false
         val message = messageToType(text) { PromptFiles.write(Homes.myAir.resolve("messages"), it) }
         fun sent() = view.createSendTextBuilder().requireBracketedPasteMode().useBracketedPasteMode().shouldExecute().trySend(message)
