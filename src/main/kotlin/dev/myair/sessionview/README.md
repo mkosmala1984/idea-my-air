@@ -21,12 +21,15 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
   `turns`, `working`, `queued`.
 - `Turn.kt`: `Turn`, `Prompt`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,
   `pageMessage(change, dark, fontSize)`, `turnJson(turn)`, `MAX_RESULT_CHARS`.
+- `Wake.kt`: what started a turn without a prompt and its notice (internal). `Rewound.kt`: `rewoundLines`, the lines of a
+  transcript a rewind left behind (internal).
 - `UserText.kt`, `Json.kt`: internal helpers.
 
 ## Invariants
 
 - A permission is granted only by `allow` or `answer`; an unknown or unreadable control request gets an error response.
 - Live events and the transcript give a turn and an item the same id.
+- A turn without a prompt starts with a notice saying what woke claude; a rewound message is not in the thread.
 - The session may be started elsewhere only once `close` completes. The caller checks that no other process runs the
   session before `start`.
 

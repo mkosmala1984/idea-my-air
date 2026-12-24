@@ -33,6 +33,17 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     /** The turn of a message that joined another one's, by the uuid of the message. */
     private val merged = HashMap<String, String>()
 
+    private val backgroundTasks = HashSet<String>()
+
+    /** What background tasks were started with, by task id. */
+    private val taskNames = HashMap<String, String>()
+
+    /** Finished background tasks no turn has told of yet. claude may also take note of one without a word. */
+    private val finished = ArrayList<FinishedTask>()
+
+    /** Messages of other sessions that claude read in the middle of a turn: they start none. */
+    private val absorbed = HashSet<String>()
+
     private var current: String? = null
 
     /** How [current] ends if nothing more comes: null while claude owes an answer. */
@@ -43,6 +54,9 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private val dirty = LinkedHashSet<String>()
     private var delta: ThreadChange.Delta? = null
     private var reset = false
+
+    /** [noted] once claude took note of it without an answer: a later answer without a prompt may still be about it. */
+    private class FinishedTask(val wake: Wake.Task, var noted: Boolean = false)
 
     /** The API message being streamed; [open] is the item of the block being written, [unfinished] those not read whole yet. */
     private class StreamedMessage(val id: String) {
@@ -59,18 +73,24 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     /** The messages sent while claude worked and not taken up yet, by uuid; they are no turns before that. */
     val queued: Map<String, Prompt> get() = unstarted.toMap()
 
-    /** Reads the whole transcript [file] of a session no process runs: a turn without an end counts as interrupted. */
+    /**
+     * Reads the whole transcript [file] of a session no process runs: a turn without an end counts as interrupted, and what
+     * was rewound is left out.
+     */
     fun load(file: Path): ThreadChange.Reset {
         check(byId.isEmpty()) { "the thread already has turns" }
+        val rewound = rewoundLines(file, onProblem)
         ClaudeSessionScanner.forEachCompleteLine(file, 0) { line ->
             if (HISTORY_TYPES.none { it in line }) return@forEachCompleteLine
             try {
-                historyLine(JsonParser.parseString(line).asJsonObject)
+                val json = JsonParser.parseString(line).asJsonObject
+                if (json.string("uuid") !in rewound) historyLine(json)
             } catch (e: RuntimeException) {
                 onProblem("cannot read a line of $file: ${line.take(200)}", e)
             }
         }
         endHistoryTurn()
+        finished.clear()
         dirty.clear()
         return ThreadChange.Reset(turns)
     }
@@ -98,11 +118,9 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             }
             "user" -> {
                 toolResults(line, "toolUseResult", time) { denial(line.string("toolDenialKind"), line.string("toolCallEnded")) }
-                if (line.flag("isMeta")) {
-                    // A message of another session or a continuation after a usage limit wakes an idle claude, as a finished task does.
-                    if (line.obj("origin")?.string("kind") in WAKING_ORIGINS) woken()
-                    return
-                }
+                // Claude was idle: what comes while it works is an attachment.
+                wakeOf(line)?.let { return woken(it, uuid, time) }
+                if (line.flag("isMeta")) return
                 val content = checkNotNull(line.obj("message")?.get("content")) { "no content in user line $uuid" }
                 val text = UserText.ofContent(content) ?: return
                 val joined = line["mergedSendUuids"]?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty() + uuid
@@ -120,16 +138,28 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             }
             is UserText.Output -> output(text, uuid, time)
             UserText.Interrupted -> interrupted(time)
-            UserText.Injected -> woken()
+            UserText.Injected -> {}
         }
     }
 
-    private fun woken() {
-        if (ending != null) endHistoryTurn()
+    private fun woken(wake: Wake, uuid: String, time: Instant) {
+        endHistoryTurn(answerDue = false)
+        when (wake) {
+            is Wake.Task -> finished += FinishedTask(wake, noted = true)
+            is Wake.Message -> openWoken(uuid, wake, time)
+        }
     }
 
-    private fun endHistoryTurn() {
-        if (current != null) end(ending ?: TurnState.INTERRUPTED)
+    /** [answerDue] is false when claude went on to something else, so a message it left without an answer needed none. */
+    private fun endHistoryTurn(answerDue: Boolean = true) {
+        val turn = current?.let(byId::getValue) ?: return
+        val unanswered = turn.prompt == null && turn.items.all { it is NoticeItem }
+        end(ending ?: if (unanswered && !answerDue) TurnState.DONE else TurnState.INTERRUPTED)
+    }
+
+    private fun openWoken(uuid: String, wake: Wake.Message, time: Instant) {
+        if (current != uuid) open(uuid, null, time)
+        put(uuid, NoticeItem("wake-$uuid", NoticeLevel.INFO, wake.text))
     }
 
     /** Takes note of a message written to the process; it becomes a turn when claude starts on it. */
@@ -151,6 +181,13 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             "result" -> result(line)
             "system" -> when (val subtype = line.required("subtype")) {
                 "compact_boundary", "informational" -> systemNotice(line, line.required("uuid"), time(line))
+                "task_started" -> line.string("description")?.let { taskNames[line.required("task_id")] = it }
+                "background_tasks_changed" -> line.objects("tasks").forEach { backgroundTasks += it.required("task_id") }
+                "task_notification" -> {
+                    // A command claude waited for is told of as well; it wakes nobody.
+                    val task = line.required("task_id")
+                    if (backgroundTasks.remove(task)) finished += FinishedTask(taskWake(line, taskNames[task]))
+                }
                 !in KNOWN_SYSTEM -> unknown("system/$subtype", line)
             }
             !in KNOWN_TYPES -> unknown(type, line)
@@ -172,7 +209,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         when (val state = line.required("state")) {
             "queued", "completed" -> {}
             "cancelled" -> unstarted.remove(uuid)
-            "started" -> takeUp(uuid, unstarted.remove(uuid) ?: echo?.takeIf { it.first == uuid }?.second, time(line))
+            "started" -> if (uuid !in absorbed) takeUp(uuid, unstarted.remove(uuid) ?: echo?.takeIf { it.first == uuid }?.second, time(line))
             else -> unknown("command_lifecycle/$state", line)
         }
     }
@@ -194,7 +231,13 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         open(id, prompt, time)
     }
 
+    /** Starts the turn of a message; claude read what it only took note of before. */
     private fun open(id: String, prompt: Prompt?, time: Instant) {
+        finished.removeAll { it.noted }
+        begin(id, prompt, time)
+    }
+
+    private fun begin(id: String, prompt: Prompt?, time: Instant) {
         lastTime = time
         ending = null
         current = id
@@ -219,7 +262,11 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
 
     /** The turn an answer belongs to; one that comes while claude was idle starts a turn without a prompt. */
     private fun turnFor(messageId: String, time: Instant): String {
-        if (current == null) open(messageId, null, time)
+        if (current == null) {
+            begin(messageId, null, time)
+            finished.forEachIndexed { i, task -> put(messageId, NoticeItem("wake-$messageId-$i", NoticeLevel.INFO, task.wake.text)) }
+            finished.clear()
+        }
         lastTime = time
         return checkNotNull(current)
     }
@@ -342,6 +389,18 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         toolResults(line, "tool_use_result", time) { id ->
             line.objects("tool_result_meta").firstOrNull { it.string("id") == id }?.let { denial(it.string("non_execution_kind"), it.string("call_ended")) }
         }
+        when (val wake = wakeOf(line)) {
+            is Wake.Message -> {
+                if (current == null || current == uuid) openWoken(uuid, wake, time) else absorbed += uuid
+                return
+            }
+            // Only one read in the middle of a turn has a line.
+            is Wake.Task -> {
+                finished.removeAll { it.wake.taskId == wake.taskId }
+                return
+            }
+            null -> {}
+        }
         val content = checkNotNull(line.obj("message")?.get("content")) { "no content in user line $uuid" }
         when (val text = UserText.ofContent(content)) {
             is UserText.Output -> if (seenLines.add(uuid)) output(text, uuid, time)
@@ -401,7 +460,22 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             val errors = line["errors"]?.takeIf { it.isJsonArray }?.asJsonArray?.joinToString("\n") { it.asString }?.ifBlank { null }
             addNotice(line.required("uuid"), NoticeLevel.ERROR, errors ?: line.string("result")?.ifBlank { null } ?: line.required("subtype"), now())
         }
+        explainWake(line.obj("origin"))
         if (current != null) end(if (failed) TurnState.FAILED else if (aborted || ending == TurnState.INTERRUPTED) TurnState.INTERRUPTED else TurnState.DONE)
+    }
+
+    /** The stream tells of some wakes only here, as of a hook's. */
+    private fun explainWake(origin: JsonObject?) {
+        val kind = origin?.string("kind") ?: return
+        val turn = current?.let(byId::getValue)
+        if (turn == null) {
+            if (kind == "task-notification") finished.firstOrNull { !it.noted }?.noted = true
+            return
+        }
+        val first = turn.items.firstOrNull()
+        if (turn.prompt != null || first is NoticeItem && first.id.startsWith("wake-")) return
+        val text = messageWake(origin)?.text ?: if (kind == "task-notification") UNNAMED_WAKE else return
+        edit(turn.id) { it.copy(items = listOf(NoticeItem("wake-${turn.id}-0", NoticeLevel.INFO, text)) + it.items) }
     }
 
     /** `/clear`: the process goes on in a new session, whose transcript starts with the turn of the command. */
@@ -412,6 +486,8 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         textCounts.clear()
         seenLines.clear()
         merged.clear()
+        finished.clear()
+        absorbed.clear()
         if (kept != null) byId[kept.id] = kept.copy(items = emptyList())
         reset = true
     }
@@ -473,7 +549,6 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         private const val SYNTHETIC = "<synthetic>"
         private const val NO_RESPONSE = "No response requested."
         private val HISTORY_TYPES = listOf("user", "assistant", "system", "attachment").map { "\"type\":\"$it\"" }
-        private val WAKING_ORIGINS = setOf("peer", "auto-continuation", "task-notification")
 
         /** Stream messages with nothing for the thread; the `control_` ones are the process's. */
         private val KNOWN_TYPES = setOf(
@@ -481,8 +556,8 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             "tool_use_summary", "auth_status", "prompt_suggestion",
         )
         private val KNOWN_SYSTEM = setOf(
-            "init", "status", "thinking_tokens", "commands_changed", "hook_started", "hook_progress", "hook_response", "background_tasks_changed",
-            "task_started", "task_progress", "task_updated", "task_notification", "api_retry", "session_state_changed", "files_persisted",
+            "init", "status", "thinking_tokens", "commands_changed", "hook_started", "hook_progress", "hook_response", "task_progress",
+            "task_updated", "api_retry", "session_state_changed", "session_title_changed", "files_persisted",
             "stop_hook_summary", "turn_duration", "local_command", "away_summary",
         )
 

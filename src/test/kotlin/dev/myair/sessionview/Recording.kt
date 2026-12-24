@@ -10,7 +10,7 @@ import kotlin.io.path.toPath
 /** A stream of claude 2.1.358 recorded with everything written to it, and the transcript claude wrote meanwhile. */
 class Recording(private val name: String) {
     val transcript: Path = resource("transcript")
-    private val lines = resource("stream").readLines().map { JsonParser.parseString(it).asJsonObject }
+    private val lines by lazy { resource("stream").readLines().map { JsonParser.parseString(it).asJsonObject } }
 
     /** Feeds the messages sent and the lines received to [thread], in the order they were recorded. */
     fun play(thread: SessionThread, until: (JsonObject) -> Boolean = { false }, changed: (List<ThreadChange>) -> Unit = {}) {
@@ -33,6 +33,9 @@ class Recording(private val name: String) {
     override fun toString() = name
 
     companion object {
-        val NAMES = listOf("permissions", "mid-turn", "queued", "clear", "image", "background", "api-error", "subagent", "skill")
+        val NAMES = listOf(
+            "permissions", "mid-turn", "queued", "clear", "image", "background", "api-error", "subagent", "skill",
+            "peer-idle", "peer-mid-turn", "task-mid-turn", "task-while-writing", "task-and-prompt", "agent-reports", "hook-wake",
+        )
     }
 }

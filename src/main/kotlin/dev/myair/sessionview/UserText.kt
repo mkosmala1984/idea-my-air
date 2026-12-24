@@ -53,6 +53,6 @@ internal sealed interface UserText {
         fun imageCount(content: JsonElement): Int =
             if (content.isJsonArray) content.asJsonArray.count { it.asJsonObject.string("type") == "image" } else 0
 
-        private fun tag(text: String, name: String) = Regex("<$name>([\\s\\S]*?)</$name>").find(text)?.groupValues?.get(1)
+        fun tag(text: String, name: String) = Regex("<$name>([\\s\\S]*?)</$name>").find(text)?.groupValues?.get(1)
     }
 }

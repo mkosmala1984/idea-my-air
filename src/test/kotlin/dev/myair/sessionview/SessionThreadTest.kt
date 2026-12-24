@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
 import java.time.Instant
 import kotlin.io.path.writeText
@@ -145,7 +146,75 @@ class SessionThreadTest {
         val woken = live("background")[1]
         assertNull(woken.prompt)
         assertEquals(TurnState.DONE, woken.state)
-        assertIs<TextItem>(woken.items.single())
+        assertEquals("Background task finished: Run sleep 5 then echo tick in background", (woken.items.first() as NoticeItem).text)
+        assertIs<TextItem>(woken.items.last())
+    }
+
+    /** The notices of every turn without a prompt; "-" is a turn with one, which has none. */
+    private fun wakes(turns: List<Turn>) = turns.map { turn ->
+        if (turn.prompt != null) "-".also { assertFalse(turn.items.any { it.id.startsWith("wake-") }) }
+        else turn.items.takeWhile { it is NoticeItem }.joinToString("; ") { (it as NoticeItem).text }
+    }
+
+    @Test fun `a turn nobody prompted says what woke claude`() {
+        val expected = mapOf(
+            "peer-idle" to listOf("-", "Message from session \"Other work\""),
+            "task-while-writing" to listOf("-", "Background task finished: job one; Background task finished: job two"),
+            "task-and-prompt" to listOf("-", "-", "Background task finished: job one"),
+            "agent-reports" to listOf("-", "Message from subagent \"general-purpose\"", "Message from subagent \"general-purpose\""),
+            "hook-wake" to listOf("-", UNNAMED_WAKE),
+        )
+        for ((name, wakes) in expected) {
+            assertEquals(wakes, wakes(live(name)), "$name live")
+            assertEquals(wakes, wakes(history(name)), "$name from the transcript")
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings = ["peer-mid-turn", "task-mid-turn"])
+    fun `what claude reads in the middle of a turn starts none`(name: String) = assertTrue(wakes(live(name)).all { it == "-" })
+
+    @Test fun `a turn after a usage limit says it was continued`() {
+        val file = dir.resolve("t.jsonl")
+        val lines = Recording("peer-idle").transcript.toFile().readText().replace(Regex("\"origin\":\\{\"kind\":\"peer\"[^}]*}"), "\"origin\":{\"kind\":\"auto-continuation\"}")
+        assertEquals(listOf("-", "Continued after the usage limit reset"), wakes(thread().load(file.apply { writeText(lines) }).turns))
+    }
+
+    @Test fun `a rewound message is gone with its answer`() {
+        assertContains(Recording("rewound").transcript.toFile().readText(), "banana")
+        val turns = history("rewound")
+        assertEquals(listOf("Remember the word apple. Answer only: ok one.", "Which fruits did I tell you to remember? Names only."), turns.map { it.prompt?.text })
+        assertEquals(listOf("ok one", "apple"), turns.map { (it.items.single() as TextItem).markdown })
+    }
+
+    private var lineNumber = 0
+
+    private fun line(uuid: String, parent: String?, text: String, more: String = "") =
+        """{"type":"user","uuid":"$uuid","parentUuid":${parent?.let { "\"$it\"" }},"timestamp":"2026-12-24T10:00:${10 + lineNumber++}Z","message":{"role":"user","content":"$text"}$more}"""
+
+    private fun boundary(uuid: String, logicalParent: String) =
+        """{"type":"system","subtype":"compact_boundary","uuid":"$uuid","parentUuid":null,"logicalParentUuid":"$logicalParent","timestamp":"2026-12-24T10:00:${10 + lineNumber++}Z","compactMetadata":{"trigger":"manual"}}"""
+
+    private fun prompts(vararg lines: String) =
+        thread().load(dir.resolve("t.jsonl").apply { writeText(lines.joinToString("\n", postfix = "\n")) }).turns.map { it.prompt?.text }
+
+    @Test fun `a compaction hides nothing said before it, and a rewind behind it takes it back`() {
+        val before = arrayOf(line("a", null, "one"), line("b", "a", "two"), boundary("c", "b"), line("d", "c", "three"))
+        assertEquals(listOf("one", "two", "three"), prompts(*before))
+        assertEquals(listOf("one", "four"), prompts(*before, line("e", "a", "four")))
+        // Part of the talk was kept, and the boundary names a line written after it.
+        assertEquals(listOf("one", "two", "three"), prompts(line("a", null, "one"), line("b", "a", "two"), boundary("c", "d"), line("d", "c", "three")))
+    }
+
+    @Test fun `parallel tools stay whole though only one of them leads on`() {
+        val tools = history("task-while-writing").first().items.filterIsInstance<ToolItem>()
+        assertEquals(listOf(ToolState.DONE, ToolState.DONE), tools.map { it.state })
+    }
+
+    @Test fun `a transcript whose tree is broken is reported and shown whole`() {
+        val problems = mutableListOf<String>()
+        val file = dir.resolve("t.jsonl").apply { writeText(line("a", null, "one") + "\n" + line("b", "lost", "two") + "\n") }
+        assertEquals(2, SessionThread({ problem, _ -> problems += problem }).load(file).turns.size)
+        assertEquals(1, problems.size)
     }
 
     @Test fun `images count and need no text`() = assertEquals(listOf(1 to false, 1 to true), live("image").map { it.prompt!!.images to it.prompt!!.text.isEmpty() })

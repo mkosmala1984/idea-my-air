@@ -54,9 +54,24 @@ The process goes on under a new session id: `conversation_reset`, then `init` wi
 `SessionThread.load` reads the transcript of a session no process runs, `event` takes the stream. Both give the same ids (see its KDoc), so overlap changes nothing; `SessionThreadTest` checks for every recording that live, transcript, and one after the other give the same turns. The times of a turn's start differ by milliseconds.
 
 - The transcript has no line for the end of a turn. One that ends in an answer is done, one with the interrupt line interrupted, one with an API error failed, and any other was cut off with its process and counts as interrupted.
-- A turn without a prompt was started by a finished background task, a message of another session or a continuation after a usage limit.
 - A tool is `denied` when it did not run (`toolDenialKind`, live `non_execution_kind`); one stopped while it ran carries the same kind and is told apart by `toolCallEnded` / `call_ended` `stopped_during_run`.
-- Not handled: a conversation rewound in the terminal keeps its abandoned branch in the file, and the thread shows both. A notice of the host itself (a refused control request, an unexpected end) is not in the transcript and is gone after reopening.
+- A notice of the host itself (a refused control request, an unexpected end) and some `informational` ones of claude are not in the transcript and are gone after reopening.
+
+## Turns nobody prompted
+
+Such a turn starts with an info notice (`Wake.kt`), the same live and from the transcript: `Background task finished: <name>` (or `failed`, `stopped`), `Message from session "<name>"`, `Message from subagent "<name>"`, `Continued after the usage limit reset`, or `Woken by a hook or a background task` when claude names nothing, as for a hook with `asyncRewake`. Its id starts with `wake-`.
+
+- **A message** of another session, or a background subagent's report, is a `user` line with `origin.kind` `peer` and one uuid in both sources, which is the turn's id. Between sessions a `command_lifecycle` `started` comes before it, for a subagent nothing does.
+- **A background task** is a `user` line with a `<task-notification>` in the transcript, but the stream shows only `system/task_notification`, at the moment the task ends and with another uuid; the turn has the id of its first answer. claude takes it up after the turn it works on and after the prompts that wait. It may take note of one without a word (a `result` with that origin and no answer): the next answer without a prompt then names both. A foreground command gets a `task_notification` too; `background_tasks_changed` tells which are in the background.
+- **A hook's** wake shows in the stream only as the `origin` of the `result`, so live its notice comes when the turn ends.
+- **Read in the middle of a turn**, any of them is an attachment in the transcript, and a `user` line with an `origin` in the stream; it starts no turn and gives no notice.
+- The continuation after a usage limit was seen in transcripts only, never live.
+
+## Rewound conversations
+
+A rewind in the terminal (Esc Esc, `/rewind`) deletes nothing: the next message gets the line before the rewound one as its `parentUuid`. `rewoundLines` follows the parents from the last line and leaves out a message (a prompt, a wake, a compaction) off that path with everything after it. Being off the path is not enough by itself: results of parallel tools, hook output and the text of skills are side leaves of a talk nobody rewound. At a `compact_boundary`, whose parent is null, it goes on from `logicalParentUuid`, or from the line before when that one was written later. An unknown parent on the path is reported and the thread shown whole.
+
+A rewind followed by nothing, whose claude was then killed, leaves no trace in the tree, and the thread still shows the message; `/exit` writes lines on the new branch.
 
 ## Checking against the real claude
 
@@ -66,4 +81,4 @@ The process goes on under a new session id: `conversation_reset`, then `init` wi
 MY_AIR_REAL_CLAUDE=C:/tmp/scratch ./gradlew test --tests '*RealClaudeTest' -i
 ```
 
-The recordings in `src/test/resources/sessionview` are real streams with the transcripts claude wrote meanwhile, without personal paths, signatures and tool lists.
+The recordings in `src/test/resources/sessionview` are real streams with the transcripts claude wrote meanwhile, without personal paths, signatures and tool lists; `rewound` is a transcript of the terminal alone.
