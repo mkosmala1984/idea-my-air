@@ -33,7 +33,7 @@ enum class RemovalMode {
 }
 
 /**
- * A worktree to remove. [accepted]: what the user, asked with [removalQuestion], agreed to lose; anything else that only
+ * A worktree to remove. [accepted]: what the user, asked with [RemovalQuestion], agreed to lose; anything else that only
  * the worktree holds stops its removal.
  */
 data class WorktreeRemovalInstruction(
@@ -156,40 +156,83 @@ private fun forceDeleteSingle(path: Path) {
     }
 }
 
+/** One worktree in a [RemovalText]: its name, branch and repository, and below it one line per note. */
+data class RemovalRow(val title: String, val notes: List<String>)
+
+/** What a dialog about a removal says: [headline] and [lead] above the list of [rows], [after] below it. */
+data class RemovalText(val headline: String, val lead: String?, val rows: List<RemovalRow>, val after: List<String> = emptyList())
+
 /**
- * What to ask before [instructions] run: each worktree by name, branch and repository, and under it what is lost with it,
- * what outlives it, or why it stays. Losses are named to be agreed to when [acceptLosses], else they keep the worktree.
+ * What to ask before [instructions] run. [going] are removed on a yes; the others stay as they are, each for the reason
+ * its row names. Losses are named to be agreed to when [acceptLosses], else they keep the worktree. The rows of
+ * worktrees that lose something come first, then those of the ones that stay, as a long list may be read only so far.
  */
-fun removalQuestion(instructions: List<WorktreeRemovalInstruction>, acceptLosses: Boolean): String = buildString {
-    val trees = counted(instructions.size, "worktree")
-    appendLine(
-        when (instructions.first().mode) {
-            RemovalMode.SAFE -> "Remove $trees?"
-            RemovalMode.STASH_AND_REMOVE -> "Stash the uncommitted changes of $trees, then remove?"
-            RemovalMode.FORCE_DISCARD -> "Remove $trees, discarding what is kept nowhere else?"
-        },
-    )
-    for (instruction in instructions) {
-        val item = instruction.item
-        appendLine()
-        appendLine("• ${item.name} (${item.branch ?: "detached"}) in ${item.projectName}")
-        val lost = instruction.lost.describe(names = 10)
-        when {
-            item.isHardBlocked -> appendLine("    Stays: ${item.hardBlockReasons.joinToString("; ") { describeBlockReason(it) }}.")
-            instruction.mode == RemovalMode.SAFE && item.isDirty -> appendLine("    Stays: ${counted(item.details!!.uncommitted.size, "uncommitted file")}.")
-            lost.isNotEmpty() && !acceptLosses -> appendLine("    Stays: ${lost.joinToString("; ")}.")
-            else -> lost.forEach { appendLine("    Lost for good: $it.") }
-        }
-        if (item.unmergedCommits > 0) appendLine("    Branch ${item.branch} stays, with ${counted(item.unmergedCommits, "unmerged commit")}.")
+class RemovalQuestion(instructions: List<WorktreeRemovalInstruction>, acceptLosses: Boolean) {
+    val going: List<WorktreeRemovalInstruction>
+    /** Whether a yes destroys anything. */
+    val loses: Boolean
+    val text: RemovalText
+
+    init {
+        val reasons = instructions.associateWith { staysBecause(it, acceptLosses) }
+        going = instructions.filter { reasons.getValue(it) == null }
+        val staying = instructions - going.toSet()
+        val (losing, plain) = going.partition { !it.lost.isEmpty }
+        loses = losing.isNotEmpty()
+        val trees = counted(going.size, "worktree")
+        val branches = going.filter { it.deleteBranch && it.item.canDeleteLocalBranch }.map { it.item.branch }
+        val settled = going.filter { it.settleSessions }.sumOf { it.item.sessions.unsettledIds.size }
+        val bytes = going.sumOf { it.item.diskSizeBytes ?: 0L }
+        text = RemovalText(
+            headline = when {
+                going.isEmpty() -> "Nothing to remove: ${counted(staying.size, "worktree")} must stay"
+                instructions.first().mode == RemovalMode.SAFE -> "Remove $trees?"
+                instructions.first().mode == RemovalMode.STASH_AND_REMOVE -> "Stash the uncommitted changes of $trees, then remove?"
+                else -> "Remove $trees, discarding what is kept nowhere else?"
+            },
+            lead = listOfNotNull(
+                "${losing.size} of ${going.size} will lose what is kept nowhere else.".takeIf { loses },
+                "${staying.size} of the ${instructions.size} chosen will stay.".takeIf { staying.isNotEmpty() && going.isNotEmpty() },
+            ).joinToString(" ").ifEmpty { null },
+            rows = (losing + staying + plain).map { instruction ->
+                val item = instruction.item
+                val reason = reasons.getValue(instruction)
+                RemovalRow(
+                    removalTitle(item),
+                    if (reason != null) listOf("Stays: $reason.") else buildList {
+                        instruction.lost.describe(names = 10).forEach { add("Lost for good: $it.") }
+                        if (item.unmergedCommits > 0) add("Branch ${item.branch} stays, with ${counted(item.unmergedCommits, "unmerged commit")}.")
+                    },
+                )
+            },
+            after = buildList {
+                if (branches.isNotEmpty()) add("Merged branches deleted: ${branches.joinToString()}.")
+                if (settled > 0) add("${counted(settled, "session")} settled.")
+                if (bytes > 0) add("About ${formatBytes(bytes)} freed.")
+            },
+        )
     }
-    val branches = instructions.filter { it.deleteBranch && it.item.canDeleteLocalBranch }.map { it.item.branch }
-    val settled = instructions.filter { it.settleSessions }.sumOf { it.item.sessions.unsettledIds.size }
-    val bytes = instructions.sumOf { it.item.diskSizeBytes ?: 0L }
-    if (branches.isNotEmpty() || settled > 0 || bytes > 0) appendLine()
-    if (branches.isNotEmpty()) appendLine("Merged branches deleted: ${branches.joinToString()}.")
-    if (settled > 0) appendLine("${counted(settled, "session")} settled.")
-    if (bytes > 0) appendLine("About ${formatBytes(bytes)} freed.")
-}.trim()
+
+    private fun staysBecause(instruction: WorktreeRemovalInstruction, acceptLosses: Boolean): String? {
+        val item = instruction.item
+        return when {
+            item.isHardBlocked -> item.hardBlockReasons.joinToString("; ") { describeBlockReason(it) }
+            instruction.mode == RemovalMode.SAFE && item.isDirty -> counted(item.details!!.uncommitted.size, "uncommitted file")
+            !acceptLosses && !instruction.lost.isEmpty -> instruction.lost.describe(names = 10).joinToString("; ")
+            else -> null
+        }
+    }
+}
+
+private fun removalTitle(item: WorktreeItem) = "${item.name} (${item.branch ?: "detached"}) in ${item.projectName}"
+
+/** What went wrong in [report]; null when nothing did. */
+fun removalProblems(report: WorktreeRemovalReport): RemovalText? = if (!report.hasErrors) null else RemovalText(
+    headline = report.summaryLine(),
+    lead = null,
+    rows = report.failedWorktrees.map { RemovalRow(removalTitle(it.item), listOf("Not removed: ${it.worktreeError}")) } +
+        report.failedBranches.map { RemovalRow(removalTitle(it.item), listOf("Removed, but its branch was kept: ${it.branchError}")) },
+)
 
 /** One of the instructions under way: what was done, and [error] once a step failed, after which the rest is skipped. */
 private class Attempt(val instruction: WorktreeRemovalInstruction) {

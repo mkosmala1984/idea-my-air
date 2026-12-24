@@ -13,6 +13,8 @@ import dev.myair.claude.LiveSession
 import dev.myair.service.gitWorktrees
 import dev.myair.store.Pins
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.isDirectory
 
@@ -106,6 +108,10 @@ fun rereadWorktrees(items: List<WorktreeItem>): List<WorktreeItem> {
         .zip(items) { now, before -> now.copy(details = now.details?.copy(diskSizeBytes = before.diskSizeBytes)) }
 }
 
+private val READS = Executors.newCachedThreadPool { Thread(it, "myair-worktree-read").apply { isDaemon = true } }
+
+private fun <T> reading(read: () -> T): CompletableFuture<Result<T>> = CompletableFuture.supplyAsync({ runCatching(read) }, READS)
+
 /**
  * Phase 2 (off EDT): enriches a single [WorktreeItem] with full git details (always reading `branchFate` and
  * `commitsAhead`, even for dirty/active worktrees), uncommitted files + noise hints, branch stash count, and disk size.
@@ -120,33 +126,25 @@ fun inspectWorktreeDetails(
     val mainRoot = item.mainRoot
     val branch = item.branch
 
-    var gitError: String? = null
-    val uncommitted: List<DirtyFileInfo> = if (item.isPrunable || !treePath.isDirectory()) {
-        emptyList()
-    } else {
-        runCatching {
-            val state = Git.state(treePath)
-            if (state?.uncommitted != null) {
-                state.uncommitted.map { fc ->
-                    DirtyFileInfo(fc, classifyFileHint(fc.path, includedFiles))
-                }
-            } else {
-                // Fallback if base resolution had a problem: still read uncommitted paths directly.
-                Git.uncommitted(treePath).map { abs ->
-                    val rel = runCatching { treePath.relativize(abs).toString().replace('\\', '/') }.getOrElse { abs.toString() }
-                    val change = FileChange(rel, FileChange.Kind.MODIFIED, 0, 0, FileChange.Stage.UNCOMMITTED)
-                    DirtyFileInfo(change, classifyFileHint(rel, includedFiles))
-                }
+    // The reads need nothing of each other, and each runs a row of git processes the user waits for.
+    val readingFiles = reading {
+        if (item.isPrunable || !treePath.isDirectory()) return@reading emptyList()
+        // Without a state (its base could not be resolved) the changed paths are still told.
+        Git.state(treePath)?.uncommitted?.map { DirtyFileInfo(it, classifyFileHint(it.path, includedFiles)) }
+            ?: Git.uncommitted(treePath).map { file ->
+                val path = treePath.relativize(file).toString().replace('\\', '/')
+                DirtyFileInfo(FileChange(path, FileChange.Kind.MODIFIED, 0, 0, FileChange.Stage.UNCOMMITTED), classifyFileHint(path, includedFiles))
             }
-        }.getOrElse { err ->
-            gitError = err.message ?: err.toString()
-            emptyList()
-        }
     }
-    val losses = runCatching { worktreeLosses(mainRoot, item.tree) }.getOrElse { err ->
-        gitError = err.message ?: err.toString()
-        WorktreeLosses()
-    }
+    val readingLosses = reading { worktreeLosses(mainRoot, item.tree) }
+    val readingFate = reading { branch?.let { Git.branchFate(mainRoot, it) } }
+    val readingStashes = reading { branch?.let { Git.stashCount(mainRoot, it) } ?: 0 }
+
+    // A tree whose files or losses cannot be read is blocked, so never taken for one that holds nothing.
+    var gitError: String? = null
+    fun <T> Result<T>.orBlocked(otherwise: T): T = getOrElse { gitError = it.message ?: it.toString(); otherwise }
+    val uncommitted = readingFiles.join().orBlocked(emptyList())
+    val losses = readingLosses.join().orBlocked(WorktreeLosses())
     // Repositories lying untracked in the worktree and changes in submodules, which the diff above leaves out.
     val changed = uncommitted + (losses.uncommitted - uncommitted.mapTo(HashSet()) { it.change.path }).map { path ->
         DirtyFileInfo(FileChange(path, FileChange.Kind.UNTRACKED, 0, 0, FileChange.Stage.UNCOMMITTED), classifyFileHint(path, includedFiles))
@@ -156,9 +154,7 @@ fun inspectWorktreeDetails(
     val base = if (branch != null) {
         runCatching { Git.storedBase(mainRoot, branch) ?: defaultBranch }.getOrNull()
     } else null
-    val fate = if (branch != null) {
-        runCatching { Git.branchFate(mainRoot, branch) }.getOrNull()
-    } else null
+    val fate = readingFate.join().getOrNull()
     val commitsAhead = if (branch != null && base != null) {
         runCatching { Git.commitsAhead(mainRoot, branch, base) }.getOrNull()
     } else null
@@ -166,9 +162,7 @@ fun inspectWorktreeDetails(
     val isZeroAheadAncestor = branch != null && !item.isDefaultBranch && !isMerged &&
         commitsAhead == 0 && base != null &&
         runCatching { Git.isAncestorRef(mainRoot, "refs/heads/$branch", base) }.getOrDefault(false)
-    val stashCount = if (branch != null) {
-        runCatching { Git.stashCount(mainRoot, branch) }.getOrDefault(0)
-    } else 0
+    val stashCount = readingStashes.join().getOrDefault(0)
     val diskSize = if (measureDiskSize && !item.isPrunable && treePath.isDirectory()) {
         computeDiskSizeBytes(treePath)
     } else null

@@ -43,7 +43,6 @@ import dev.myair.actions.showUncommittedDiff
 import dev.myair.worktrees.RemovalMode
 import dev.myair.worktrees.WorktreeRemovalInstruction
 import dev.myair.worktrees.openWorktreesManager
-import dev.myair.worktrees.removalProblems
 import dev.myair.worktrees.removeWorktreesAsking
 import dev.myair.worktrees.worktreeItem
 import dev.myair.worktrees.worktreeScanInputs
@@ -2110,12 +2109,11 @@ class DashboardEditor(private val project: Project, private val file: DashboardV
         val instructions = targets.map {
             WorktreeRemovalInstruction(worktreeItem(it.mainRoot, it.tree, inputs), mode, deleteBranch = false, settleSessions = settleSessions)
         }
-        removeWorktreesAsking(project, instructions, acceptLosses = mode == RemovalMode.FORCE_DISCARD, alwaysAsk = true) { report ->
+        removeWorktreesAsking(project, instructions, acceptLosses = mode == RemovalMode.FORCE_DISCARD, alwaysAsk = true, stale = { updateWorktrees(force = true) }) { report ->
             val removed = report.removedPaths
             if (removed.isNotEmpty()) worktreeScan = worktreeScan?.withoutWorktrees(removed)
             if (report.settledSessionIds.isNotEmpty()) service.updatePins { it.settle(report.settledSessionIds) }
-            removalProblems(report)?.let { Messages.showWarningDialog(project, it, "Worktree Removal Incomplete") }
-            if (removed.isNotEmpty()) service.notifyWorktreesChanged() else updateWorktrees(force = true)
+            if (removed.isNotEmpty()) service.notifyWorktreesChanged()
             rebuild(forceInspector = true)
         }
     }

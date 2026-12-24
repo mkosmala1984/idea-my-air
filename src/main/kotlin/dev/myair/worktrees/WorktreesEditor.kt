@@ -1330,7 +1330,7 @@ class WorktreesEditor(
 
     private fun remove(items: List<WorktreeItem>, mode: RemovalMode, acceptLosses: Boolean = true, alwaysAsk: Boolean = false) {
         val instructions = items.map { WorktreeRemovalInstruction(it, mode, deleteBranch = deleteBranchesCheck.isSelected, settleSessions = settleSessionsCheck.isSelected) }
-        removeWorktreesAsking(project, instructions, acceptLosses, alwaysAsk) { report ->
+        removeWorktreesAsking(project, instructions, acceptLosses, alwaysAsk, stale = ::startScan) { report ->
             if (report.settledSessionIds.isNotEmpty()) {
                 service.updatePins { it.settle(report.settledSessionIds) }
             }
@@ -1348,9 +1348,7 @@ class WorktreesEditor(
             service.refresh()
             refreshProjectCombo()
             rebuildAll()
-            val problems = removalProblems(report)
-            if (problems != null) Messages.showWarningDialog(project, problems, "Worktree Removal Report")
-            else NotificationGroupManager.getInstance()
+            if (!report.hasErrors) NotificationGroupManager.getInstance()
                 .getNotificationGroup("My Air")
                 .createNotification("Worktrees Manager", report.summaryLine(), NotificationType.INFORMATION)
                 .notify(project)

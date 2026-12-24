@@ -343,30 +343,41 @@ class WorktreeScannerAndActionsTest {
         val items = scanned(repo).associateBy { it.name }.mapValues { (_, item) -> item.copy(details = item.details!!.copy(diskSizeBytes = null)) }
         val all = listOf("empty", "ahead", "loose").map { WorktreeRemovalInstruction(items.getValue(it)) }
         assertEquals(
-            """
-            Remove 3 worktrees?
-
-            • empty (empty) in repo
-
-            • ahead (ahead) in repo
-                Branch ahead stays, with 1 unmerged commit.
-
-            • loose (detached) in repo
-                Lost for good: 1 commit on no branch.
-                Lost for good: 1 ignored file missing or different in the main checkout (.env).
-
-            Merged branches deleted: empty.
-            """.trimIndent(),
-            removalQuestion(all, acceptLosses = true),
+            RemovalText(
+                "Remove 3 worktrees?",
+                "1 of 3 will lose what is kept nowhere else.",
+                listOf(
+                    RemovalRow("loose (detached) in repo", listOf("Lost for good: 1 commit on no branch.", "Lost for good: 1 ignored file missing or different in the main checkout (.env).")),
+                    RemovalRow("empty (empty) in repo", emptyList()),
+                    RemovalRow("ahead (ahead) in repo", listOf("Branch ahead stays, with 1 unmerged commit.")),
+                ),
+                listOf("Merged branches deleted: empty."),
+            ),
+            RemovalQuestion(all, acceptLosses = true).text,
         )
-        val kept = removalQuestion(all, acceptLosses = false)
-        assertContains(kept, "    Stays: 1 commit on no branch; 1 ignored file")
-        assertFalse("Lost for good" in kept)
+        val kept = RemovalQuestion(all, acceptLosses = false)
+        assertFalse(kept.loses)
+        assertEquals(listOf("empty", "ahead"), kept.going.map { it.item.name })
+        assertEquals("Remove 2 worktrees?", kept.text.headline)
+        assertEquals("1 of the 3 chosen will stay.", kept.text.lead)
+        assertContains(kept.text.rows.first().notes.single(), "Stays: 1 commit on no branch; 1 ignored file")
+    }
 
-        temp.resolve("empty/new.txt").writeText("x")
-        val dirty = scanned(repo).single { it.name == "empty" }
-        assertContains(removalQuestion(listOf(WorktreeRemovalInstruction(dirty)), acceptLosses = true), "Stays: 1 uncommitted file.")
-        val discarded = removalQuestion(listOf(WorktreeRemovalInstruction(dirty, RemovalMode.FORCE_DISCARD)), acceptLosses = true)
-        assertContains(discarded, "Lost for good: 1 uncommitted file (new.txt).")
+    @Test
+    fun `a question about a worktree that must stay promises nothing of it`(@TempDir temp: Path) {
+        val repo = temp.resolve("repo").createDirectories()
+        initRepo(repo)
+        Git.addBranchWorktree(repo, temp.resolve("tree"), "tree", "main")
+        temp.resolve("tree/new.txt").writeText("x")
+        val dirty = scanned(repo).single { it.name == "tree" }
+        val question = RemovalQuestion(listOf(WorktreeRemovalInstruction(dirty)), acceptLosses = true)
+        assertTrue(question.going.isEmpty())
+        assertEquals(
+            RemovalText("Nothing to remove: 1 worktree must stay", null, listOf(RemovalRow("tree (tree) in repo", listOf("Stays: 1 uncommitted file.")))),
+            question.text,
+        )
+        val discarded = RemovalQuestion(listOf(WorktreeRemovalInstruction(dirty, RemovalMode.FORCE_DISCARD)), acceptLosses = true)
+        assertEquals(listOf("Lost for good: 1 uncommitted file (new.txt)."), discarded.text.rows.single().notes)
+        assertContains(discarded.text.after, "Merged branches deleted: tree.")
     }
 }

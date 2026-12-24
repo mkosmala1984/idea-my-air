@@ -34,28 +34,35 @@ fun worktreeScanInputs(mainRoots: Set<Path> = emptySet()): WorktreeScanInputs {
 
 /**
  * The one way the user removes worktrees, from the manager and from the dashboard: [instructions] are read anew
- * ([rereadWorktrees]), asked about ([removalQuestion]) and run ([executeWorktreeRemovals]). With [acceptLosses] a yes
- * agrees to the losses the question names; without it a worktree with any stays. With [alwaysAsk] false one that loses
- * nothing and has no unmerged commits goes without a question. [done] gets the report on the EDT; it is not called after
- * a no or when git or a session registry could not be read, which shows its message and removes nothing. EDT.
+ * ([rereadWorktrees]), asked about ([RemovalQuestion]) and those that need not stay run ([executeWorktreeRemovals]). With
+ * [acceptLosses] a yes agrees to the losses the question names; without it a worktree with any stays. With [alwaysAsk]
+ * false one that loses nothing and has no unmerged commits goes without a question. [done] gets the report on the EDT,
+ * its problems shown already; it is not called after a no or when git or a session registry could not be read, which
+ * shows its message and removes nothing. [stale] is called last when a worktree had to stay, so that what the caller
+ * lists is behind what is on disk. EDT.
  */
 fun removeWorktreesAsking(
-    project: Project, instructions: List<WorktreeRemovalInstruction>, acceptLosses: Boolean, alwaysAsk: Boolean, done: (WorktreeRemovalReport) -> Unit,
+    project: Project, instructions: List<WorktreeRemovalInstruction>, acceptLosses: Boolean, alwaysAsk: Boolean,
+    stale: () -> Unit, done: (WorktreeRemovalReport) -> Unit,
 ) {
     if (instructions.isEmpty()) return
     background(project, "Checking worktrees", { instructions.zip(rereadWorktrees(instructions.map { it.item })) { instruction, item -> instruction.copy(item = item) } }) { read ->
-        val loses = read.any { !it.lost.isEmpty }
-        if (alwaysAsk || loses || read.any { it.item.unmergedCommits > 0 }) {
+        val question = RemovalQuestion(read, acceptLosses)
+        val someStay = question.going.size < read.size
+        if (alwaysAsk || question.loses || someStay || read.any { it.item.unmergedCommits > 0 }) {
             val yes = when (read.first().mode) {
                 RemovalMode.SAFE -> "Remove"
                 RemovalMode.STASH_AND_REMOVE -> "Stash and Remove"
                 RemovalMode.FORCE_DISCARD -> "Discard and Remove"
             }
-            val icon = if (acceptLosses && loses) Messages.getWarningIcon() else Messages.getQuestionIcon()
-            val answer = Messages.showYesNoDialog(project, removalQuestion(read, acceptLosses), "Remove Worktrees", yes, "Cancel", icon)
-            if (answer != Messages.YES) return@background
+            val icon = if (question.loses) Messages.getWarningIcon() else Messages.getQuestionIcon()
+            val agreed = RemovalDialog(project, "Remove Worktrees", icon, question.text, yes.takeIf { question.going.isNotEmpty() }).showAndGet()
+            if (!agreed) {
+                if (someStay) stale()
+                return@background
+            }
         }
-        val agreed = if (acceptLosses) read.map { it.copy(accepted = it.lost) } else read
+        val agreed = if (acceptLosses) question.going.map { it.copy(accepted = it.lost) } else question.going
         // Collected after the answer: the question may have stood open for long.
         val refs = collectActiveWorktreeRefsOnEdt().map { it.dir }
         val openProjects = collectOpenProjectDirsOnEdt()
@@ -66,24 +73,10 @@ fun removeWorktreesAsking(
                 inUse = { tree -> inUse.any { isPathAtOrUnder(it, tree) } },
                 isOpenProject = { tree -> openProjects.any { isPathAtOrUnder(it, tree) } },
             )
-        }, done)
+        }) { report ->
+            removalProblems(report)?.let { RemovalDialog(project, "Worktree Removal Report", Messages.getWarningIcon(), it, yes = null).show() }
+            done(report)
+            if (someStay || report.failedWorktrees.isNotEmpty()) stale()
+        }
     }
-}
-
-/** What went wrong in [report], for a dialog; null when nothing did. */
-fun removalProblems(report: WorktreeRemovalReport): String? {
-    if (!report.hasErrors) return null
-    return buildString {
-        appendLine(report.summaryLine())
-        if (report.failedWorktrees.isNotEmpty()) {
-            appendLine()
-            appendLine("Worktrees not removed:")
-            for (o in report.failedWorktrees) appendLine("• ${o.item.name} (${o.item.branch ?: "detached"}): ${o.worktreeError}")
-        }
-        if (report.failedBranches.isNotEmpty()) {
-            appendLine()
-            appendLine("Branches kept:")
-            for (o in report.failedBranches) appendLine("• ${o.item.branch}: ${o.branchError}")
-        }
-    }.trim()
 }
