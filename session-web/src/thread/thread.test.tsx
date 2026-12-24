@@ -1,0 +1,161 @@
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openPage, text, TIME, tool, turn, type Page } from "../testing";
+import { sampleTurns } from "../sample";
+import { rowsOf } from "./DiffView";
+import { parts, rangeAt } from "./window";
+import { clock, duration } from "./work";
+
+let page: Page;
+beforeEach(() => void (page = openPage()));
+afterEach(() => {
+  page.close();
+  vi.useRealTimers();
+});
+
+const PATCH = { file: "E:/x/Scanner.kt", hunks: [{ oldStart: 7, newStart: 7, lines: [" a", "-b", "+c", "+d"] }] };
+const work = () => page.root.querySelector<HTMLElement>(".work > button")!;
+
+describe("a turn's tool work", () => {
+  const tools = [tool("1", "Read"), tool("2", "Read"), tool("3", "Bash"), tool("4", "mcp__x__y"), tool("5", "Bash", { state: "denied" })];
+
+  it("is one line that says what was done and for how long", () => {
+    page.reset(turn([text("a", "First."), tools[0], text("b", "Then."), ...tools.slice(1)]));
+    expect(page.root.querySelectorAll(".work")).toHaveLength(1);
+    expect(work().textContent).toBe("Worked 48 s: 2 reads, 2 commands, 1 other tool call, 1 denied");
+    expect(page.root.textContent).not.toContain("result of 1");
+  });
+
+  it("opens to its steps, and a step to its input and result", () => {
+    page.reset(turn(tools));
+    act(() => work().click());
+    expect(page.root.querySelectorAll(".steps .step")).toHaveLength(5);
+    page.click(/Read 1/);
+    expect(page.root.querySelector(".steps")!.textContent).toContain("result of 1");
+    expect(page.root.querySelector(".step.denied")!.textContent).toContain("denied");
+  });
+
+  it("stays open while the turn goes on", () => {
+    page.reset(turn([tools[0]], { state: "working", ended: null }));
+    act(() => work().click());
+    page.click(/Read 1/);
+    page.apply({ type: "turn", turn: turn([...tools, text("z", "End")]) });
+    expect(page.root.querySelectorAll(".steps .step")).toHaveLength(5);
+    expect(page.root.textContent).toContain("result of 1");
+  });
+
+  it("counts the time and names what runs now while the turn works", () => {
+    vi.useFakeTimers({ now: Date.parse(TIME) + 21_000 });
+    page.reset(turn([tools[0], tool("9", "Edit", { state: "running", summary: "Scanner.kt", result: null })], { state: "working", ended: null }));
+    expect(work().textContent).toBe("Working for 21 s: 1 read, 1 edit");
+    expect(page.root.querySelector(".now")!.textContent).toBe("Editing Scanner.kt");
+    act(() => vi.advanceTimersByTime(3000));
+    expect(work().textContent).toContain("Working for 24 s");
+  });
+
+  it("shows a failed step open in the thread, and lets the reader close it", () => {
+    page.reset(turn([tool("1", "Bash", { state: "error", result: "Exit code 1", truncated: true })]));
+    const step = page.root.querySelector(".failed-step")!;
+    expect(step.textContent).toContain("Exit code 1");
+    expect(step.textContent).toContain("Cut");
+    act(() => step.querySelector("button")!.click());
+    expect(step.textContent).not.toContain("Exit code 1");
+  });
+
+  it("asks for a step's file at the line it was read from", () => {
+    page.reset(turn([tool("1", "Read", { input: { file_path: "E:/x/a.kt", offset: 30 } })]));
+    act(() => work().click());
+    page.click(/Read 1/);
+    page.click("Open file");
+    expect(page.posted.at(-1)).toEqual({ type: "openFile", path: "E:/x/a.kt", line: 30 });
+  });
+});
+
+describe("an edit", () => {
+  it("is a diff in the thread that opens in the IDE", () => {
+    page.reset(turn([tool("e", "Edit", { patch: PATCH })]));
+    expect(page.root.querySelector(".fig-head")!.textContent).toContain("Scanner.kt+2−1");
+    page.click("Open diff");
+    expect(page.posted.at(-1)).toEqual({ type: "openDiff", turn: "t", item: "e" });
+  });
+
+  it("numbers a removed line as in the old file and the others as in the new one", () => {
+    expect(rowsOf(PATCH).map((row) => [row!.sign, row!.number])).toEqual([[" ", 7], ["-", 8], ["+", 8], ["+", 9]]);
+  });
+
+  it("shows no diff when it was denied", () => {
+    page.reset(turn([tool("e", "Edit", { patch: PATCH, state: "denied" })]));
+    expect(page.root.querySelector(".diff")).toBeNull();
+  });
+});
+
+describe("a turn", () => {
+  it("says how it ended when it did not end well", () => {
+    page.reset(turn([], { id: "a", state: "interrupted" }), turn([], { id: "b", state: "failed" }), turn([], { id: "c" }));
+    expect([...page.root.querySelectorAll(".ending")].map((e) => e.textContent)).toEqual(["Interrupted after 48 s", "Failed after 48 s"]);
+  });
+
+  it("shows its prompt as plain text with its images, and none when there was none", () => {
+    page.reset(turn([], { id: "a", prompt: { text: "**x** <b>", images: 2, time: TIME } }), turn([], { id: "b", prompt: null }));
+    expect(page.root.querySelectorAll(".prompt")).toHaveLength(1);
+    expect(page.root.querySelector(".prompt-text")!.innerHTML).toBe("**x** &lt;b&gt;");
+    expect(page.root.querySelector(".prompt-foot")!.textContent).toContain("2 images");
+  });
+
+  it("looks the same watched to its end as read back", () => {
+    const whole = sampleTurns()[0];
+    const answer = whole.items.at(-1)!;
+    if (answer.kind !== "text") throw new Error("the sample's last item is its answer");
+    page.reset(whole);
+    const read = page.root.querySelector(".thread")!.innerHTML;
+    page.reset({ ...whole, state: "working", ended: null, items: [...whole.items.slice(0, -1), { ...answer, markdown: "", streaming: true }] });
+    for (let i = 0; i < answer.markdown.length; i += 11) page.apply({ type: "delta", turn: whole.id, item: answer.id, text: answer.markdown.slice(i, i + 11) });
+    page.apply({ type: "turn", turn: whole });
+    expect(page.root.querySelector(".thread")!.innerHTML).toBe(read);
+  });
+
+  it("tells a screen reader that it started and ended", () => {
+    page.reset();
+    page.apply({ type: "turn", turn: turn([], { state: "working", ended: null }) });
+    page.apply({ type: "turn", turn: turn([]) });
+    expect(page.root.querySelector("[role=status]")!.textContent).toBe("Claude has finished");
+  });
+});
+
+it("follows the theme and font size it is given", () => {
+  page.reset();
+  page.apply({ type: "theme", dark: true, fontSize: 17 });
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(document.documentElement.style.fontSize).toBe("17px");
+});
+
+it("keeps selected text selected while the answer grows", () => {
+  page.reset(turn([text("a", "Some words here", true)], { state: "working", ended: null }));
+  const node = page.root.querySelector(".md p")!.firstChild!;
+  getSelection()!.setBaseAndExtent(node, 5, node, 10);
+  page.apply({ type: "delta", turn: "t", item: "a", text: " and more" });
+  expect(page.root.querySelector(".md p")!.textContent).toBe("Some words here and more");
+  expect(getSelection()!.toString()).toBe("words");
+});
+
+describe("the turns in the page", () => {
+  const heights = [100, 200, 300, 400, 500];
+
+  it("are those the viewport touches", () => {
+    expect(rangeAt(heights, 0, 50)).toEqual({ first: 0, last: 0 });
+    expect(rangeAt(heights, 100, 601)).toEqual({ first: 1, last: 3 });
+    expect(rangeAt(heights, 5000, 6000)).toEqual({ first: 4, last: 4 });
+    expect(rangeAt([], 0, 100)).toEqual({ first: -1, last: -1 });
+  });
+
+  it("keep the room of the ones left out", () => {
+    expect(parts(heights, [{ first: 1, last: 1 }, { first: 4, last: 4 }])).toEqual([{ gap: 100, after: -1 }, { turn: 1 }, { gap: 700, after: 1 }, { turn: 4 }]);
+  });
+});
+
+it("writes times and durations for people", () => {
+  expect([400, 48_000, 60_000, 185_000, 4_320_000, 7_200_000].map(duration)).toEqual(["0 s", "48 s", "1 min", "3 min 5 s", "1 h 12 min", "2 h"]);
+  const noon = new Date(2026, 11, 24, 12, 5);
+  expect(clock(noon.toISOString(), new Date(2026, 11, 24, 20))).toBe("12:05");
+  expect(clock(noon.toISOString(), new Date(2026, 11, 25))).toBe("24 Dec, 12:05");
+});

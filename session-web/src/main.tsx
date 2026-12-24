@@ -1,0 +1,16 @@
+import { createRoot } from "react-dom/client";
+import "./session.css";
+import { App } from "./App";
+import { installBridge } from "./bridge";
+import { ThreadStore } from "./store";
+import { showSample } from "./sample";
+
+const store = new ThreadStore();
+const bridge = installBridge(window, (message) => store.apply(message));
+// React reports what no Guard caught here and then takes the page down; the plugin must hear of it.
+createRoot(document.getElementById("root")!, { onUncaughtError: (error) => bridge.report(error) }).render(<App store={store} bridge={bridge} />);
+
+// A plain browser opens the built file or the dev server. JCEF serves loadHTML from file:///jbcefbrowser/ or the address
+// the plugin gives.
+const plainBrowser = location.hostname === "localhost" || (location.protocol === "file:" && !location.pathname.startsWith("/jbcefbrowser/"));
+if (plainBrowser) showSample(window);

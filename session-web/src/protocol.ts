@@ -1,0 +1,141 @@
+// What the plugin and the page say to each other, and the check of what the plugin sends: an unknown type, a missing
+// field or one too many throws. The names are in protocol.json, which the plugin's tests read too.
+import contract from "./protocol.json";
+
+export interface Prompt { text: string; images: number; time: string }
+export interface Hunk { oldStart: number; newStart: number; lines: string[] }
+export interface Patch { file: string; hunks: Hunk[] }
+export interface TextItem { kind: "text"; id: string; markdown: string; streaming: boolean }
+export interface ToolItem {
+  kind: "tool"; id: string; name: string; summary: string; state: "running" | "done" | "error" | "denied";
+  /** The tool's input as Claude wrote it, a JSON object. */
+  input: Record<string, unknown>;
+  result: string | null; truncated: boolean; patch: Patch | null;
+}
+export interface NoticeItem { kind: "notice"; id: string; level: "info" | "error"; text: string }
+export type Item = TextItem | ToolItem | NoticeItem;
+export interface Turn {
+  id: string; prompt: Prompt | null; state: "working" | "done" | "interrupted" | "failed";
+  started: string; ended: string | null; items: Item[];
+}
+
+export type PluginMessage =
+  | { type: "reset"; turns: Turn[]; dark: boolean; fontSize: number }
+  | { type: "turn"; turn: Turn }
+  | { type: "delta"; turn: string; item: string; text: string }
+  | { type: "theme"; dark: boolean; fontSize: number };
+
+export type PageMessage =
+  | { type: "ready" }
+  | { type: "openUrl"; url: string }
+  | { type: "openFile"; path: string; line: number | null }
+  | { type: "openDiff"; turn: string; item: string }
+  | { type: "copy"; text: string }
+  | { type: "scriptError"; message: string };
+
+type Fields = Record<string, unknown>;
+
+function fail(where: string, what: string): never {
+  throw new Error(`session protocol: ${where} ${what}`);
+}
+
+/** [value] as an object with exactly the fields [names]. */
+function record(value: unknown, where: string, names: readonly string[]): Fields {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) fail(where, "is not an object");
+  for (const name of names) if (!(name in value)) fail(where, `has no field ${name}`);
+  for (const name of Object.keys(value)) if (!names.includes(name)) fail(where, `has an unknown field ${name}`);
+  return value as Fields;
+}
+
+/** The names listed under the [tag] ("type" or "kind") of [value], which must be one of [table]. */
+function tagged(value: unknown, where: string, tag: string, table: Record<string, readonly string[]>): Fields {
+  const name = (value as Fields | null)?.[tag];
+  if (typeof name !== "string" || !Object.hasOwn(table, name)) fail(where, `has an unknown ${tag} ${JSON.stringify(name)}`);
+  return record(value, where, [tag, ...table[name]]);
+}
+
+function is(type: "string" | "number" | "boolean", value: unknown, where: string) {
+  if (typeof value !== type) fail(where, `is not a ${type}`);
+}
+
+function oneOf(names: readonly string[], value: unknown, where: string) {
+  if (!names.includes(value as string)) fail(where, `is unknown: ${JSON.stringify(value)}`);
+}
+
+function time(value: unknown, where: string) {
+  if (typeof value !== "string" || Number.isNaN(Date.parse(value))) fail(where, "is not an ISO-8601 time");
+}
+
+function list(value: unknown, where: string): unknown[] {
+  if (!Array.isArray(value)) fail(where, "is not a list");
+  return value;
+}
+
+function checkPatch(value: unknown, where: string) {
+  const patch = record(value, where, contract.patch);
+  is("string", patch.file, `${where}.file`);
+  list(patch.hunks, `${where}.hunks`).forEach((h, i) => {
+    const at = `${where}.hunks[${i}]`;
+    const hunk = record(h, at, contract.hunk);
+    is("number", hunk.oldStart, `${at}.oldStart`);
+    is("number", hunk.newStart, `${at}.newStart`);
+    for (const line of list(hunk.lines, `${at}.lines`)) {
+      if (typeof line !== "string" || !" +-".includes(line[0] ?? "x")) fail(`${at}.lines`, `has a line without its sign: ${JSON.stringify(line)}`);
+    }
+  });
+}
+
+function checkItem(value: unknown, where: string): string {
+  const item = tagged(value, where, "kind", contract.items);
+  is("string", item.id, `${where}.id`);
+  if (item.kind === "text") {
+    is("string", item.markdown, `${where}.markdown`);
+    is("boolean", item.streaming, `${where}.streaming`);
+  } else if (item.kind === "tool") {
+    is("string", item.name, `${where}.name`);
+    is("string", item.summary, `${where}.summary`);
+    oneOf(contract.toolStates, item.state, `${where}.state`);
+    if (typeof item.input !== "object" || item.input === null || Array.isArray(item.input)) fail(`${where}.input`, "is not an object");
+    if (item.result !== null) is("string", item.result, `${where}.result`);
+    is("boolean", item.truncated, `${where}.truncated`);
+    if (item.patch !== null) checkPatch(item.patch, `${where}.patch`);
+  } else {
+    oneOf(contract.noticeLevels, item.level, `${where}.level`);
+    is("string", item.text, `${where}.text`);
+  }
+  return item.id as string;
+}
+
+function unique(ids: string[], where: string) {
+  if (new Set(ids).size !== ids.length) fail(where, "has an id twice");
+}
+
+function checkTurn(value: unknown, where: string): string {
+  const turn = record(value, where, contract.turn);
+  is("string", turn.id, `${where}.id`);
+  oneOf(contract.turnStates, turn.state, `${where}.state`);
+  time(turn.started, `${where}.started`);
+  if (turn.ended !== null) time(turn.ended, `${where}.ended`);
+  if (turn.prompt !== null) {
+    const prompt = record(turn.prompt, `${where}.prompt`, contract.prompt);
+    is("string", prompt.text, `${where}.prompt.text`);
+    is("number", prompt.images, `${where}.prompt.images`);
+    time(prompt.time, `${where}.prompt.time`);
+  }
+  unique(list(turn.items, `${where}.items`).map((item, i) => checkItem(item, `${where}.items[${i}]`)), `${where}.items`);
+  return turn.id as string;
+}
+
+/** The message in [json]; throws on anything the contract does not name. */
+export function parseMessage(json: string): PluginMessage {
+  const value: unknown = JSON.parse(json);
+  const message = tagged(value, "message", "type", contract.toPage);
+  if (message.type === "reset") unique(list(message.turns, "reset.turns").map((t, i) => checkTurn(t, `reset.turns[${i}]`)), "reset.turns");
+  if (message.type === "turn") checkTurn(message.turn, "turn.turn");
+  if (message.type === "delta") for (const name of contract.toPage.delta) is("string", message[name], `delta.${name}`);
+  if ("dark" in message) {
+    is("boolean", message.dark, "dark");
+    if (typeof message.fontSize !== "number" || !(message.fontSize > 0)) fail("fontSize", "is not a positive number");
+  }
+  return value as PluginMessage;
+}
