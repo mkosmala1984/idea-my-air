@@ -34,8 +34,9 @@ export function ThreadView({ thread }: { thread: Thread }) {
   const width = scroller.current?.clientWidth ?? innerWidth;
   const heightOf = (turn: Turn) => heights.current.get(turn.id) ?? estimate(turn, width, fontSize);
   const all = turns.map(heightOf);
-  const latest = useRef(all);
-  latest.current = all;
+  /** The heights as measured now, not as they were when last drawn: a smaller text would leave a gap in sight. */
+  const latest = useRef(() => all);
+  latest.current = () => turns.map(heightOf);
 
   const distance = () => {
     const el = scroller.current!;
@@ -57,7 +58,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
     if (atEnd.current && !held.current) el.scrollTop = el.scrollHeight;
     else if (distance() <= 2) atEnd.current = true;
     lastTop.current = el.scrollTop;
-    const next = rangeAt(latest.current, el.scrollTop - OVERSCAN, el.scrollTop + el.clientHeight + OVERSCAN);
+    const next = rangeAt(latest.current(), el.scrollTop - OVERSCAN, el.scrollTop + el.clientHeight + OVERSCAN);
     setRange((was) => (was.first === next.first && was.last === next.last ? was : next));
     setAway(!atEnd.current && distance() > NEAR_END);
   }, []);

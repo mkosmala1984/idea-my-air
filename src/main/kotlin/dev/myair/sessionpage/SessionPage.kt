@@ -23,8 +23,11 @@ import org.cef.handler.CefLoadHandlerAdapter
 import org.cef.handler.CefRequestHandler
 import org.cef.handler.CefRequestHandlerAdapter
 import org.cef.network.CefRequest
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
 import java.util.concurrent.TimeUnit
 import javax.swing.JComponent
+import javax.swing.Timer
 
 /**
  * A session's thread (`session/index.html`, built from `session-web/`) in a JCEF browser. What the page posts arrives at
@@ -42,12 +45,23 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
     private var begun = false
     private var scheduled = false
 
+    /**
+     * After a change of size JCEF starts an empty image and copies into it only what the browser painted anew
+     * (`JBCefOsrHandler.onPaint`): while an answer grows that may be its last paragraph, with the rest of the page blank until
+     * something repaints it. So the whole page is asked for once the size holds still.
+     */
+    private val repaint = Timer(REPAINT_MS) { if (!browser.isDisposed) browser.cefBrowser.invalidate() }.apply { isRepeats = false }
+
     val component: JComponent get() = browser.component
 
     init {
         Disposer.register(parent, browser)
         Disposer.register(browser, query)
         Disposer.register(browser) { writer.shutdownNow() }
+        Disposer.register(browser) { repaint.stop() }
+        browser.component.addComponentListener(object : ComponentAdapter() {
+            override fun componentResized(e: ComponentEvent) = repaint.restart()
+        })
         browser.setProperty(JBCefBrowserBase.Properties.NO_CONTEXT_MENU, true)
         background()
         query.addHandler { json ->
@@ -116,6 +130,7 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
 
     private fun restyle() {
         background()
+        repaint.restart()
         if (synchronized(queue) { begun } && !writer.isShutdown) writer.execute { send(listOf(themeMessage(dark(), fontSize()))) }
     }
 
@@ -128,6 +143,7 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
     companion object {
         private const val PAGE_URL = "https://myair.session/"
         private const val FLUSH_MS = 30L
+        private const val REPAINT_MS = 150
 
         private val html: String by lazy {
             checkNotNull(SessionPage::class.java.getResourceAsStream("/session/index.html")) { "session/index.html missing; run npm run build in session-web" }
