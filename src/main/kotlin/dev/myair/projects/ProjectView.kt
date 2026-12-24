@@ -2,7 +2,6 @@ package dev.myair.projects
 
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
-import dev.myair.claude.SessionStatus
 import dev.myair.folders.Plan
 import dev.myair.folders.PlanStatus
 import dev.myair.folders.PlanTask
@@ -36,9 +35,7 @@ fun projectViewOf(snapshot: ProjectSnapshot, plan: Plan, threads: List<ThreadVie
             ThreadState.STARTING -> "starting"
             ThreadState.WORKING -> session?.brief?.current?.content
             ThreadState.FAILED -> view.problem
-            ThreadState.NEEDS_INPUT ->
-                if (view.live == SessionStatus.NEEDS_INPUT) live.ofThread(view.record)?.waitingFor ?: "waits for your answer"
-                else task?.next ?: "waits for you"
+            ThreadState.NEEDS_INPUT -> live.ofThread(view.record)?.waitingFor ?: "waits for your answer"
             ThreadState.READY, ThreadState.IDLE, ThreadState.RESOLVED -> report?.text
         }
         ThreadRow(view, task?.title ?: view.record.name, note?.let(::firstLine), listOfNotNull(view.record.started, report?.at, session?.lastMessage).max())

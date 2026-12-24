@@ -433,11 +433,12 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li>Go on with something else; the tab may be closed. Each report wakes the coordinator, which updates the task and tells you the outcome in a few lines. Its session is then unread; the threads' sessions are not.</li>
               <li>When a thread needs a permission, only you can answer: click it under <strong>Needs you</strong>.</li>
               <li>Look at the result under <strong>Ready for review</strong>. Tell the coordinator what to correct; the same thread goes on with it.</li>
-              <li>Tell the coordinator you accept the result, or choose <strong>Resolve</strong>. Merge the branch yourself, then <strong>Remove Worktree...</strong>.</li>
+              <li>The coordinator closes a task when nothing of it is left to review or merge. Otherwise tell it you accept the result, or choose <strong>Resolve</strong>. Merge the branch yourself, then <strong>Remove Worktree...</strong>.</li>
             </ol>
+            <p>Under the progress the tab shows how many tokens the project's sessions used together, cache reads included; the tooltip splits the number.</p>
             <h2>The Threads Card</h2>
             <ul>
-              <li><strong>Needs you</strong> — a thread waits for a permission, its start or turn failed, or its task waits for you. Click it to open the session.</li>
+              <li><strong>Needs you</strong> — a thread waits for a permission, or its start or turn failed. Click it to open the session. What the coordinator needs you to decide is in the yellow box above.</li>
               <li><strong>Ready for review</strong> — its branch has changes: <strong>Show Changes vs Base</strong> or <strong>Start Review</strong> from its menu.</li>
               <li><strong>Working</strong>, <strong>Idle</strong> and <strong>Resolved</strong> (its task is done or canceled).</li>
               <li><strong>Suggested</strong> — tasks that could get a thread now; <strong>Start</strong> gives them one. Any task's menu has <strong>Start Thread</strong> too.</li>
