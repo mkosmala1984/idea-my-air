@@ -33,5 +33,5 @@
   "hunk": ["oldStart", "newStart", "lines"],
   "turnStates": ["working", "done", "interrupted", "failed"],
   "toolStates": ["running", "done", "error", "denied"],
-  "noticeLevels": ["info", "error"]
+  "noticeLevels": ["info", "wake", "error"]
 }

@@ -14,7 +14,8 @@ export interface ToolItem {
   input: Record<string, unknown>;
   result: string | null; truncated: boolean; patch: Patch | null;
 }
-export interface NoticeItem { kind: "notice"; id: string; level: "info" | "error"; text: string }
+/** "wake" is what made claude work without a prompt, at the start of its turn. */
+export interface NoticeItem { kind: "notice"; id: string; level: "info" | "wake" | "error"; text: string }
 export type Item = TextItem | ToolItem | NoticeItem;
 export interface Turn {
   id: string; prompt: Prompt | null; state: "working" | "done" | "interrupted" | "failed";

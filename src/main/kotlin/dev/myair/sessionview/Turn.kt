@@ -8,7 +8,8 @@ enum class TurnState(val wire: String) { WORKING("working"), DONE("done"), INTER
 
 enum class ToolState(val wire: String) { RUNNING("running"), DONE("done"), ERROR("error"), DENIED("denied") }
 
-enum class NoticeLevel(val wire: String) { INFO("info"), ERROR("error") }
+/** [WAKE]: what made claude work without a message of the user, at the start of its turn. */
+enum class NoticeLevel(val wire: String) { INFO("info"), WAKE("wake"), ERROR("error") }
 
 /** [prompt] is null for a turn no message of the user started, e.g. one a finished background task woke. */
 data class Turn(

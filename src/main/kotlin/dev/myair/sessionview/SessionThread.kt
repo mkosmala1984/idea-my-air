@@ -191,7 +191,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
 
     private fun openWoken(uuid: String, wake: Wake.Message, time: Instant) {
         if (current != uuid) open(uuid, null, time)
-        put(uuid, NoticeItem("wake-$uuid", NoticeLevel.INFO, wake.text))
+        put(uuid, NoticeItem("wake-$uuid", NoticeLevel.WAKE, wake.text))
     }
 
     /** Takes note of a message written to the process; it becomes a turn when claude starts on it. */
@@ -296,7 +296,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private fun turnFor(messageId: String, time: Instant): String {
         if (current == null) {
             begin(messageId, null, time)
-            finished.forEachIndexed { i, task -> put(messageId, NoticeItem("wake-$messageId-$i", NoticeLevel.INFO, task.wake.text)) }
+            finished.forEachIndexed { i, task -> put(messageId, NoticeItem("wake-$messageId-$i", NoticeLevel.WAKE, task.wake.text)) }
             finished.clear()
         }
         lastTime = time
@@ -526,9 +526,9 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             return
         }
         val first = turn.items.firstOrNull()
-        if (turn.prompt != null || first is NoticeItem && first.id.startsWith("wake-")) return
+        if (turn.prompt != null || first is NoticeItem && first.level == NoticeLevel.WAKE) return
         val text = messageWake(origin)?.text ?: if (kind == "task-notification") UNNAMED_WAKE else return
-        edit(turn.id) { it.copy(items = listOf(NoticeItem("wake-${turn.id}-0", NoticeLevel.INFO, text)) + it.items) }
+        edit(turn.id) { it.copy(items = listOf(NoticeItem("wake-${turn.id}-0", NoticeLevel.WAKE, text)) + it.items) }
     }
 
     /** `/clear`: the process goes on in a new session, whose transcript starts with the turn of the command. */

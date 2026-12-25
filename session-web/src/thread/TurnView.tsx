@@ -93,10 +93,18 @@ function useHigher(long: boolean) {
 function ItemView({ turn, item }: { turn: string; item: Item }) {
   switch (item.kind) {
     case "text": return <Guard source={item.markdown}><Markdown text={item.markdown} streaming={item.streaming} /></Guard>;
-    case "notice": return <div className={`notice ${item.level}`}>{item.level === "error" && <b>Error: </b>}{item.text}</div>;
+    case "notice":
+      if (item.level === "wake") return <Wake fold={`${turn}/${item.id}`} text={item.text} />;
+      return <div className={`notice ${item.level}`}>{item.level === "error" && <b>Error: </b>}{item.text}</div>;
     case "tool":
       return item.patch && item.state === "done" ? <DiffView turn={turn} item={item.id} patch={item.patch} /> : null;
   }
+}
+
+/** What woke claude, on one line that opens where it does not fit. */
+function Wake({ fold, text }: { fold: string; text: string }) {
+  const [open, toggle] = useFold(fold);
+  return <button type="button" className="wake" title={text} aria-expanded={open} onClick={toggle}>{text}</button>;
 }
 
 /** The turn's tool work as one line, which opens to every step in its order. */

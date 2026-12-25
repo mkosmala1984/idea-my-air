@@ -514,7 +514,7 @@ async function lines() {
       });
     }, [change, promptStyle]);
     check(`${width} ${font} ${promptStyle}: a word is a block of one line, its time above it in the room between turns`,
-      prompts.length === 3 && prompts.every((p) => Math.abs(p.text - 1.6) < 0.05 && Math.abs(p.lines - (promptStyle === "plain" ? 0 : 1.2)) < 0.05 && p.above && p.clear > 0 && p.right < 1 && p.left >= 0 && Math.abs(p.between) < 0.05 && p.color === "rgb(100, 104, 116)"),
+      prompts.length === 3 && prompts.every((p, i) => Math.abs(p.text - 1.6) < 0.05 && Math.abs(p.lines - (promptStyle === "plain" ? 0 : 1.2)) < 0.05 && p.above && p.clear > 0 && p.right < 1 && p.left >= 0 && Math.abs(p.between - (i ? 2.25 : 0)) < 0.05 && p.color === "rgb(100, 104, 116)"),
       prompts.map((p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, typeof v === "number" ? Math.round(v * 100) / 100 : v]))));
   }
 
@@ -908,6 +908,47 @@ async function messages() {
   await close();
 }
 
+/** Turns nobody prompted go on with the talk: close to what was said before, their reason on one line. */
+async function continuing() {
+  const { page, errors, close } = await open("t=light&stream=0", { width: 1000, height: 900 });
+  for (const [name, change] of [["14px", {}], ["Google Sans 19px", { fontFamily: "Google Sans", fontSize: 19, width: 900 }]]) for (const width of [1000, 420]) {
+    await page.setViewportSize({ width, height: 900 });
+    const seen = await page.evaluate(async (change) => {
+      const time = new Date().toISOString();
+      const text = (markdown) => ({ kind: "text", id: "a", markdown, streaming: false });
+      const tool = { kind: "tool", id: "t", name: "Bash", summary: "ls", state: "done", input: {}, result: "x", truncated: false, patch: null };
+      const wake = { kind: "notice", id: "w", level: "wake", text: `Background task finished: ${"env -u A ./gradlew compileKotlin --rerun ".repeat(9)}` };
+      const turn = (id, items, prompt = null) => ({ id, prompt, state: "done", started: time, ended: time, items });
+      const ends = ["A paragraph.", "- a\n- list", "1. a\n\n2. loose list", "```\ncode\n```", "| a |\n|---|\n| 1 |", "> quote"];
+      const turns = [turn("first", [text("Go")], { text: "Do it", images: 0, time, pastes: [] })];
+      ends.forEach((end, i) => turns.push(turn(`p${i}`, [text(`Words.\n\n${end}`)]), turn(`w${i}`, i % 2 ? [wake, tool] : [wake, text("Next.")])));
+      turns.push(turn("work", [tool]), turn("plain", [text("Goes on.")]), turn("asked", [text("Yes")], { text: "And?", images: 0, time, pastes: [] }));
+      send({ type: "reset", dark: false, look: look(change), turns });
+      await frame(); await frame();
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const drawn = [...document.querySelectorAll(".turn")];
+      const solid = (turn) => [...turn.querySelectorAll("p, li, .fig, .table, blockquote, .work, .wake, .prompt")].map((e) => e.getBoundingClientRect());
+      const gaps = drawn.slice(1).map((turn, i) => [turn.dataset.turn, (Math.min(...solid(turn).map((b) => b.top)) - Math.max(...solid(drawn[i]).map((b) => b.bottom))) / rem]);
+      const line = document.querySelector(".wake"), size = () => line.getBoundingClientRect().height / parseFloat(getComputedStyle(line).lineHeight);
+      const closed = { lines: Math.round(size() * 10) / 10, cut: line.scrollWidth > line.clientWidth, whole: line.title === wake.text && line.textContent === wake.text };
+      line.click();
+      await frame(); await frame();
+      const all = [...document.querySelectorAll(".turn")], sum = all.reduce((n, t) => n + t.getBoundingClientRect().height, 0);
+      const same = Math.abs(sum - (all.at(-1).getBoundingClientRect().bottom - all[0].getBoundingClientRect().top)) < 0.5;
+      return { gaps, closed, opened: size(), same, count: all.length === turns.length };
+    }, change);
+    const asked = seen.gaps.pop();
+    check(`${name}, ${width} wide: a turn without a prompt begins a paragraph's room below, one with a prompt further down`,
+      seen.count && seen.gaps.length === 14 && seen.gaps.every(([, gap]) => gap > 0.85 && gap < 1.15) && asked[1] > 3 && asked[1] < 3.4, { gaps: seen.gaps.map(([id, gap]) => [id, Math.round(gap * 100) / 100]), asked });
+    check(`${name}, ${width} wide: what woke claude is one line, whole in its tooltip and when opened, and heights stay all a turn takes`,
+      seen.closed.lines === 1 && seen.closed.cut && seen.closed.whole && seen.opened >= 2 && seen.same, seen.closed);
+    await page.evaluate(async () => { document.querySelector(".wake").click(); scroller().scrollTop = 0; await frame(); });
+    await shot(page, `continuing-${name.split(" ")[0]}-${width}`);
+  }
+  check("continuing: no errors", errors.length === 0, errors);
+  await close();
+}
+
 /** The scrollbars, seen as what is painted in their strip: the page cannot be asked how they look. */
 async function scrollbars() {
   const lab = await browser.newPage();
@@ -1271,7 +1312,7 @@ async function measuring() {
   await close();
 }
 
-const parts = { looks, measuring, appearance, dragging, lines, prose, messages, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+const parts = { looks, measuring, appearance, dragging, lines, prose, messages, continuing, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

@@ -67,10 +67,10 @@ Turn   { id, prompt: { text, images: n, time, pastes: [{ from, to }] } | null, s
 Item   { kind: "text", id, markdown, streaming }
        { kind: "tool", id, name, summary, state: "running" | "done" | "error" | "denied",
          input, result: string | null, truncated, patch: { file, hunks: [{ oldStart, newStart, lines }] } | null }
-       { kind: "notice", id, level: "info" | "error", text }
+       { kind: "notice", id, level: "info" | "wake" | "error", text }
 ```
 
-`pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
+`pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. A notice of level `wake` says what made claude work without a prompt and starts its turn. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
 
 Plugin to page, `window.mySession.apply(json)`:
 
