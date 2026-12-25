@@ -280,7 +280,8 @@ dd { margin: 0; white-space: pre-wrap; max-height: 16rem; overflow: auto; }
 .notice.error { border-color: var(--bad); background: var(--bad-soft); color: var(--ink); }
 .now { display: flex; gap: 0.6rem; align-items: baseline; margin-top: 0.8rem; color: var(--mut); }
 .now > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pulse { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--acc); animation: pulse 1.6s ease-in-out infinite; }
+/* In steps: a smooth change is a frame of the page each time the screen allows one, painted by the IDE's event thread all through a turn. */
+.pulse { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--acc); animation: pulse 1.6s steps(3) infinite; }
 @keyframes pulse { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
 .ending { margin-top: 0.8rem; font-weight: 500; color: var(--warn); }

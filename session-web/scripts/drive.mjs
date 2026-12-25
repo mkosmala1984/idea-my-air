@@ -103,6 +103,17 @@ async function streaming() {
     check(`${theme}: no errors while streaming`, errors.length === 0, errors);
     await close();
   }
+  const { page, close } = await open("t=light&stream=0", { width: 1000, height: 700 });
+  const moving = await page.evaluate(async () => {
+    send({ type: "turn", turn: live("First words of the answer") });
+    await frame(); await frame();
+    const endless = document.getAnimations().filter((a) => a.effect.getTiming().iterations === Infinity).map((a) => a.effect.target.className);
+    const dot = getComputedStyle(document.querySelector(".pulse")), seen = [], end = performance.now() + 3200;
+    while (performance.now() < end) { await frame(); if (dot.opacity !== seen.at(-1)) seen.push(dot.opacity); }
+    return { endless, changes: seen.length };
+  });
+  check("all that moves through a turn is the dot, a few times a second", moving.endless.join() === "pulse" && moving.changes > 6 && moving.changes <= 16, moving);
+  await close();
 }
 
 async function survival() {
