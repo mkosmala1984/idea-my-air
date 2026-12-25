@@ -15,6 +15,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import dev.myair.editor.ClaudeSessionOpener
+import dev.myair.editor.NO_FIELD_WITH_JOB
 import dev.myair.editor.SessionPane
 import dev.myair.editor.SessionPaneHost
 import dev.myair.service.ClaudeSessionsService
@@ -74,9 +75,14 @@ class PutRemarks(private val scope: CoroutineScope) {
                 if (!show(project, session)) return@launch kept(project, of, "The session is not open in this IDE.")
                 // The tab may only be opening, and claude's terminal takes text only once it shows its prompt.
                 val written = withTimeoutOrNull(FIELD_LIMIT) {
-                    while (paneOf(session)?.append(text) != true) delay(200.milliseconds)
+                    while (paneOf(session)?.append(text) != true) {
+                        // No waiting helps: the field is back only once the job has ended.
+                        if (paneOf(session)?.followsJob == true) return@withTimeoutOrNull false
+                        delay(200.milliseconds)
+                    }
                     true
                 }
+                if (written == false) return@launch kept(project, of, NO_FIELD_WITH_JOB)
                 if (written == null) return@launch kept(project, of, "The session shows no message field now: Claude may be asking something, or has not started.")
                 Remarks.getInstance().written(session, remarks).await()
             } catch (e: Exception) {

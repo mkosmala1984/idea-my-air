@@ -25,6 +25,9 @@ import javax.swing.Timer
 
 private const val TITLE = "Add to Claude Session"
 
+/** Why a text cannot go into the message field of a session whose background job the tab follows, and what to do. */
+const val NO_FIELD_WITH_JOB = "The session runs in the background and has no message field here. Open its terminal, or stop its job in the tab."
+
 /** How long a terminal may take to show claude's prompt: one that ran already, and one whose claude starts only now. */
 private const val PROMPT_LIMIT_MS = 3_000
 private const val START_LIMIT_MS = 30_000
@@ -99,6 +102,8 @@ private fun put(project: Project, session: SessionPlace<ClaudeSessionVirtualFile
     FileEditorManagerEx.getInstanceEx(project).openFile(tabFileOf(file), null, FileEditorOpenOptions(requestFocus = true, reuseOpen = true))
     fun placed() = panes(project, file).any { it.place(piece) }
     if (placed()) return told(project, file)
+    // No waiting helps: the field is back only once the job has ended.
+    if (panes(project, file).any { it.followsJob }) return refused(project, session, text)
     val end = System.nanoTime() + limit * 1_000_000L
     Timer(LOOK_EVERY_MS, null).apply {
         addActionListener {
@@ -123,6 +128,9 @@ private fun refused(project: Project, session: SessionPlace<ClaudeSessionVirtual
     val file = session.tab
     val again = "Try Again" to { put(project, session, text) }
     val terminals = SessionTerminals.getInstance()
+    if (panes(project, file).any { it.followsJob }) {
+        return tell(project, "Nothing was added. $NO_FIELD_WITH_JOB", again, "Open in Terminal" to { terminals.switch(file, SessionLook.TERMINAL) })
+    }
     if (!terminals.runs(file)) return tell(project, "\"${file.title}\" does not run in its tab, so nothing was added. Start it there first.", again)
     if (file.look == SessionLook.VIEW) return tell(project, "\"${file.title}\" does not show its message field, so nothing was added. Look into its tab.", again)
     tell(

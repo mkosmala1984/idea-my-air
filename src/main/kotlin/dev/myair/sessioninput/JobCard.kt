@@ -2,6 +2,7 @@ package dev.myair.sessioninput
 
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.WrapLayout
 import dev.myair.claude.SessionStatus
 import dev.myair.prompt.Rounded
 import java.awt.BorderLayout
@@ -50,16 +51,19 @@ class JobCard(state: JobState, openInTerminal: () -> Unit, stop: () -> Unit) : J
             border = JBUI.Borders.empty(10, 14)
             add(wrapped(state.title, SessionLooks::boldFont), BorderLayout.NORTH)
             add(wrapped(state.meaning, color = MUTED), BorderLayout.CENTER)
-            if (state.status != null && !state.stopping) add(clear(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                val buttons = listOf(
-                    button("Open in Terminal", primary = !idle, tooltip = "Shows the job's own terminal; the job goes on") { openInTerminal() },
-                    button("Stop Job and Write Here", primary = idle, tooltip = "Ends the background job; the conversation goes on in this view") { stop() },
-                )
-                (if (idle) buttons.reversed() else buttons).forEach(::add)
-            }, BorderLayout.SOUTH)
+            if (state.status != null && !state.stopping) add(jobButtons(idle, openInTerminal, stop), BorderLayout.SOUTH)
         })
     }
 
     /** As [SessionInput.refreshLooks]. */
     fun refreshLooks() = refreshFonts(this)
+}
+
+/** The likelier one first; below each other in a narrow tab. */
+internal fun jobButtons(idle: Boolean, openInTerminal: () -> Unit, stop: () -> Unit): JPanel = clear(WrapLayout(FlowLayout.LEFT, 0, 0)).apply {
+    val buttons = listOf(
+        button("Open in Terminal", primary = !idle, tooltip = "Shows the job's own terminal; the job goes on") { openInTerminal() },
+        button("Stop Job and Write Here", primary = idle, tooltip = "Ends the background job; the conversation goes on in this view") { stop() },
+    )
+    (if (idle) buttons.reversed() else buttons).forEach(::add)
 }

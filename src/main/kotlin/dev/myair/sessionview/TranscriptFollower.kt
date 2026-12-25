@@ -22,21 +22,23 @@ internal class TranscriptFollower(val file: Path, private val onProblem: OnProbl
      * that which finds nothing new, as the last lines may come a moment after claude says it is idle.
      */
     fun read(idle: Boolean): List<ThreadChange> {
-        val from = position ?: return anew()
+        val from = position ?: return anew(idle)
         val size = Files.size(file)
-        if (size < from) return anew()
+        if (size < from) return anew(idle)
         val lines = ArrayList<String>()
         if (size > from) position = ClaudeSessionScanner.forEachCompleteLine(file, from, lines::add)
         if (lines.isEmpty()) return if (idle) thread.rest() else emptyList()
         // A message may have been sent after going back in the terminal, which leaves turns shown here behind.
-        if (lines.any(::mayRewind) && leftBehind()) return anew()
+        if (lines.any(::mayRewind) && leftBehind()) return anew(idle = false)
         return lines.flatMap { thread.written(it, file) }
     }
 
-    private fun anew(): List<ThreadChange> {
+    private fun anew(idle: Boolean): List<ThreadChange> {
         val shown = position != null
         thread = SessionThread(onProblem)
         position = thread.follow(file)
+        // What was written long ago is not shown as work for a moment.
+        if (idle) thread.rest()
         return if (shown || thread.turns.isNotEmpty()) listOf(ThreadChange.Reset(thread.turns)) else emptyList()
     }
 
