@@ -58,6 +58,13 @@ class TranscriptFollowerTest {
         assertEquals(history(file), follower.thread.turns)
     }
 
+    @Test fun `a job that is idle when the tab opens shows its last turn as ended at once`() {
+        file.writeText(Recording("permissions").transcript.readText())
+        val follower = TranscriptFollower(file, ::failOnProblem)
+        assertEquals(history(file), assertIs<ThreadChange.Reset>(follower.read(idle = true).single()).turns)
+        assertFalse(follower.thread.working)
+    }
+
     @Test fun `the turn of a job that works is open, with the tool it waits for`() {
         val lines = Recording("permissions").transcript.readLines()
         file.writeText(lines.take(lines.indexOfFirst { "\"tool_use\"" in it } + 1).joinToString("") { it + "\n" })

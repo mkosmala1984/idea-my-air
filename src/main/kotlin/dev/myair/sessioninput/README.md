@@ -13,7 +13,7 @@ in `docs/internals/session-view.md`.
   content, so it goes to the south of a `BorderLayout`.
 - `LimitsLabel.kt`: `accountLimits(profile)`, the `AccountLimits` all views of a profile share. Internal: `limitTexts` and `limitLines`, what the row and the tooltip say (pure), `LimitsLabel` and the `LimitsRow` that gives it the room the chips leave.
 - `TrustCard.kt`: `TrustCard`, the question whether to trust a folder, and `trustQuestion(folder, dir)`.
-- `JobCard.kt`: `JobCard(state, openInTerminal, stop)`, what stands in place of the field while a background job runs the session; `JobState(status, asks, stopping)` and `jobAsks(waitingFor, tool, summary)`, what it says.
+- `JobCard.kt`: `JobCard(state, openInTerminal, stop)`, what stands in place of the field while a background job runs the session; `JobState(status, asks, stopping)` and `jobAsks(waitingFor, tool, summary)`, what it says; `jobButtons(idle, openInTerminal, stop)`, its buttons, which wrap.
 - `Appearance.kt`: `SessionAppearance` (`stored()`, `parse(stored)`, `columnWidth(fontSize)`, `resized(...)`) with `ThemeColor`, `Rgb`, `PromptStyle`,
   `SessionWidth`: how every session view looks; `contrast(a, b)`, `contrastWarnings(looks)`. Pure; kept by `MyAirSettings`.
 - `AppearanceEditor.kt`: `AppearanceEditor(changed)`, its controls, and `showAppearancePopup(anchor)`.

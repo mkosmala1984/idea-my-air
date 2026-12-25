@@ -7,6 +7,7 @@ import com.intellij.diff.editor.ChainDiffVirtualFile
 import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.ide.BrowserUtil
 import com.intellij.ide.IdeEventQueue
+import com.intellij.ide.ui.LafManagerListener
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -27,6 +28,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.EditorNotificationPanel
+import com.intellij.util.IJSwingUtilities
 import com.intellij.util.ui.JBUI
 import dev.myair.MyAirSettings
 import dev.myair.remarks.RemarkedSession
@@ -156,6 +158,10 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
         }, BorderLayout.SOUTH)
         bottom.add(input)
         ApplicationManager.getApplication().messageBus.connect(this).subscribe(SessionAppearanceListener.TOPIC, SessionAppearanceListener(::restyle))
+        // The IDE gives a new theme only to what a window holds, not to the field while a card stands in its place.
+        ApplicationManager.getApplication().messageBus.connect(this).subscribe(LafManagerListener.TOPIC, LafManagerListener {
+            if (input.parent == null) IJSwingUtilities.updateComponentTreeUI(input)
+        })
         resizeText()
     }
 

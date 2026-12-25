@@ -626,7 +626,10 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
                 if (host != null) {
                     created = Hosted(host)
                     startHosted(file, runtime, host, prepared, thread)
-                } else startTerminal(file, runtime, prepared, job) { created = it }
+                } else {
+                    startTerminal(file, runtime, prepared, job) { created = it }
+                    if (job != null) ClaudeSessionsService.getInstance().refresh()
+                }
                 // It counts for one start: a later one would again put a second process beside whatever runs then.
                 file.openAnyway = false
             } catch (e: Throwable) {
@@ -825,6 +828,8 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         giveBack(file, runtime)
         log.info("session ${file.sessionId} shows its background job ${live?.job ?: "that starts"}")
         changed()
+        // The job writes nothing because a tab shows it, so no file event brings the tab its status back.
+        ClaudeSessionsService.getInstance().refresh()
     }
 
     private suspend fun watch(file: ClaudeSessionVirtualFile, runtime: Runtime, host: SessionHost, watch: JobWatch, sessionId: String, thread: ThreadSession?) {
@@ -838,7 +843,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
             try {
                 val sight = watch.look(registry(file), { thread?.starting() == true }, { runtime.takesOver || thread?.stopped() == true }, Instant.now())
                 if (transcript == null) transcript = transcriptOf(sessionId, file.profile.dir)
-                transcript?.let { host.follow(it, idle = sight == JobSight.Ended || sight is JobSight.Runs && sight.live.status == SessionStatus.IDLE) }
+                transcript?.let { host.follow(it, idle = sight !is JobSight.Runs || sight.live.status == SessionStatus.IDLE) }
                 when (sight) {
                     JobSight.Ended -> {
                         val stopped = thread?.stopped() == true
