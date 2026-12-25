@@ -258,4 +258,10 @@ One `SessionAppearance` (`sessioninput/Appearance.kt`) for all session views: fo
 MY_AIR_REAL_CLAUDE=C:/tmp/scratch ./gradlew test --tests '*RealClaudeTest' -i
 ```
 
+`RealThreadTest` (package `projects`) does the same for a thread of a Claude project: it follows a real background job up to its permission, stops it, goes on with the session as the view does (mode, prompt, report hook) and wakes it again. Its directory must be one claude trusts, such as one under this repository's `build/`:
+
+```bash
+MY_AIR_REAL_THREAD=<repository>/build/real-thread ./gradlew test --tests '*RealThreadTest' -i
+```
+
 The recordings in `src/test/resources/sessionview` are real streams with the transcripts claude wrote meanwhile, without personal paths, signatures and tool lists; `rewound` is a transcript of the terminal alone.
