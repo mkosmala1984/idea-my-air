@@ -14,7 +14,7 @@ class ThreadOutline(private val view: JComponent, private val focus: PageFocus<C
     /** The user asked for the list, or for it to go. */
     fun ask() {
         val page = page() ?: return
-        focus.asked(ownerBeside(view, page))
+        focus.asked(ownerBeside(view, page.component))
         page.component.requestFocusInWindow()
         page.outline()
     }

@@ -41,7 +41,7 @@ class ThreadFind(private val view: JComponent, private val focus: PageFocus<Comp
 
         override fun actionPerformed(e: AnActionEvent) {
             val page = page() ?: return
-            focus.asked(ownerBeside(view, page), taking = step == FindStep.OPEN)
+            focus.asked(ownerBeside(view, page.component), taking = step == FindStep.OPEN)
             if (step == FindStep.OPEN) page.component.requestFocusInWindow()
             page.find(step)
         }
