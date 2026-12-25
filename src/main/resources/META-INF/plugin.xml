@@ -166,6 +166,11 @@
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
+    <action id="dev.myair.ShowWork" class="dev.myair.editor.ShowWorkAction" text="Show Claude's Work"
+            description="Show commands, other tool calls and finished background tasks in every session view, or hide them">
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
     <action id="dev.myair.ToggleCanvasPanel" class="dev.myair.canvasview.ToggleCanvasPanelAction" text="Show Canvas Panel"
             description="Show or hide the canvas page beside the manager's session">
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>

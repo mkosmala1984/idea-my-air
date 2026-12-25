@@ -1,6 +1,7 @@
 // Puts messages of real sessions (TranscriptMessages.kt writes them) into the built page in a headless Chrome: opens each,
 // scrolls through all of it both ways, changes the width and the size of the text and streams an answer at its end. Prints
-// counts and kinds of errors only, never text of a session. Usage: npm run drive:real -- <directory of the messages>
+// counts and kinds of errors only, never text of a session. Usage: npm run drive:real -- <directory of the messages>;
+// HIDE_WORK=1 does it with claude's work hidden.
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,7 +29,7 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!only.
     });
     await page.goto(`${PAGE}#stream=0`);
     await page.waitForSelector(".turn");
-    const look = { ...message.look, ...change };
+    const look = { ...message.look, ...change, showWork: process.env.HIDE_WORK !== "1" };
     const at = {};
     const step = async (name, fn, arg) => {
       if (at.dead) return;

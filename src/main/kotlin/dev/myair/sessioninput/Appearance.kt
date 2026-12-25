@@ -73,6 +73,8 @@ data class SessionAppearance(
     val codeFamily: String? = null, val code: ThemeColor = ThemeColor(),
     /** Whether text of the thread is copied by being selected. */
     val copySelection: Boolean = true,
+    /** Whether the thread tells of claude's tool calls and of its background tasks that ended. */
+    val showWork: Boolean = true,
 ) {
     init {
         for (family in listOfNotNull(fontFamily, codeFamily)) require(isFontFamily(family)) { "\"$family\" is no name of a font" }
@@ -105,6 +107,7 @@ data class SessionAppearance(
         if (width != default.width) o.addProperty("width", width.wire)
         if (widthPx != default.widthPx) o.addProperty("widthPx", widthPx)
         if (copySelection != default.copySelection) o.addProperty("copySelection", copySelection)
+        if (showWork != default.showWork) o.addProperty("showWork", showWork)
         return if (o.isEmpty) null else o.toString()
     }
 
@@ -135,7 +138,7 @@ data class SessionAppearance(
                 string("width")?.let { wire -> requireNotNull(SessionWidth.entries.find { it.wire == wire }) { "unknown width \"$wire\"" } } ?: default.width,
                 int("widthPx") ?: default.widthPx,
                 string("codeFamily"), ThemeColor(color("codeLight"), color("codeDark")),
-                flag("copySelection") ?: default.copySelection,
+                flag("copySelection") ?: default.copySelection, flag("showWork") ?: default.showWork,
             )
             require(left.isEmpty()) { "unknown ${left.joinToString()}" }
             return read

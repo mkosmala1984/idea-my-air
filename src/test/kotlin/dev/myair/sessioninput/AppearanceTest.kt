@@ -10,7 +10,7 @@ class AppearanceTest {
     private val all = SessionAppearance(
         "Segoe UI", 18, ThemeColor(Rgb(0x112233), Rgb(0xDDEEFF)), PromptStyle.PLAIN, ThemeColor(Rgb(0xFFEECC), Rgb(0x000102)),
         promptBold = true, promptMarkdown = true, width = SessionWidth.CUSTOM, widthPx = 1234,
-        codeFamily = "Cascadia Mono", code = ThemeColor(Rgb(0x223344), Rgb(0xCCDDEE)), copySelection = false,
+        codeFamily = "Cascadia Mono", code = ThemeColor(Rgb(0x223344), Rgb(0xCCDDEE)), copySelection = false, showWork = false,
     )
 
     @Test fun `every setting comes back as it was stored`() {
@@ -26,6 +26,7 @@ class AppearanceTest {
         assertEquals(looks, SessionAppearance.parse(stored))
         assertNull(looks.codeFamily)
         assertEquals(true, SessionAppearance.parse(stored).copySelection)
+        assertEquals(true, SessionAppearance.parse(stored).showWork)
     }
 
     @Test fun `the defaults store nothing, and nothing stored is the defaults`() {

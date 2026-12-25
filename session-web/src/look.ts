@@ -25,5 +25,5 @@ export function applyLook(dark: boolean, look: Look) {
 /** Whether a turn may take another height in [b] than in [a]. */
 export function resizes(a: Look, b: Look): boolean {
   return a.fontFamily !== b.fontFamily || a.codeFamily !== b.codeFamily || a.fontSize !== b.fontSize || a.width !== b.width ||
-    a.promptStyle !== b.promptStyle || a.promptBold !== b.promptBold || a.promptMarkdown !== b.promptMarkdown;
+    a.promptStyle !== b.promptStyle || a.promptBold !== b.promptBold || a.promptMarkdown !== b.promptMarkdown || a.showWork !== b.showWork;
 }

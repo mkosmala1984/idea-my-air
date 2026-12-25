@@ -15,8 +15,8 @@ export interface ToolItem {
   input: Record<string, unknown>;
   result: string | null; truncated: boolean; patch: Patch | null;
 }
-/** "wake" is what made claude work without a prompt, at the start of its turn. */
-export interface NoticeItem { kind: "notice"; id: string; level: "info" | "wake" | "error"; text: string }
+/** "wake" and "task" are what made claude work without a prompt, at the start of its turn: a message, or work of its own that ended. [short] stands for a long [text] until opened. */
+export interface NoticeItem { kind: "notice"; id: string; level: "info" | "wake" | "task" | "error"; text: string; short: string | null }
 export type Item = TextItem | ToolItem | NoticeItem;
 export interface Turn {
   id: string; prompt: Prompt | null; state: "working" | "done" | "interrupted" | "failed";
@@ -35,6 +35,8 @@ export interface Look {
   width: number | null;
   /** Whether text is copied by being selected. */
   copySelection: boolean;
+  /** Whether tool calls and the tasks that ended show; edits and errors always do. */
+  showWork: boolean;
 }
 
 export type PluginMessage =
@@ -130,6 +132,7 @@ function checkItem(value: unknown, where: string): string {
   } else {
     oneOf(contract.noticeLevels, item.level, `${where}.level`);
     is("string", item.text, `${where}.text`);
+    if (item.short !== null) is("string", item.short, `${where}.short`);
   }
   return item.id as string;
 }
@@ -180,7 +183,7 @@ function checkLook(value: unknown) {
   within(1, 200, look.fontSize, "look.fontSize");
   for (const name of ["textColor", "codeColor", "promptColor"]) if (look[name] !== null) matching(COLOR, look[name], `look.${name}`);
   oneOf(contract.promptStyles, look.promptStyle, "look.promptStyle");
-  for (const name of ["promptBold", "promptMarkdown", "copySelection"]) is("boolean", look[name], `look.${name}`);
+  for (const name of ["promptBold", "promptMarkdown", "copySelection", "showWork"]) is("boolean", look[name], `look.${name}`);
   if (look.width !== null) within(1, 20000, look.width, "look.width");
 }
 

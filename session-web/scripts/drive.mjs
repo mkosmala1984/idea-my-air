@@ -45,7 +45,7 @@ async function open(hash, viewport = { width: 1200, height: 900 }) {
     window.drawn = async () => { while (document.querySelector('[aria-label="Code, mermaid"]')) await frame(); await frame(); };
     // A diagram is in a shadow tree of its own.
     window.drawings = (within = document) => [...within.querySelectorAll(".picture")].map((e) => e.shadowRoot.querySelector("svg"));
-    window.look = (changes) => ({ fontFamily: null, fontSize: 14, textColor: null, codeFamily: null, codeColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812, copySelection: true, ...changes });
+    window.look = (changes) => ({ fontFamily: null, fontSize: 14, textColor: null, codeFamily: null, codeColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812, copySelection: true, showWork: true, ...changes });
     window.send = (message) => mySession.apply(JSON.stringify(message));
   });
   await page.goto(`${PAGE}#${hash}`);
@@ -145,7 +145,7 @@ async function hostile() {
 \`\`\``;
     const turn = live(markdown, false);
     turn.prompt.text = turn.items[0].result = turn.items[0].summary = markdown;
-    turn.items.push({ kind: "notice", id: "n", level: "error", text: markdown });
+    turn.items.push({ kind: "notice", id: "n", level: "error", text: markdown, short: null });
     send({ type: "turn", turn });
     await frame(); await frame();
   });
@@ -917,7 +917,7 @@ async function continuing() {
       const time = new Date().toISOString();
       const text = (markdown) => ({ kind: "text", id: "a", markdown, streaming: false });
       const tool = { kind: "tool", id: "t", name: "Bash", summary: "ls", state: "done", input: {}, result: "x", truncated: false, patch: null };
-      const wake = { kind: "notice", id: "w", level: "wake", text: `Background task finished: ${"env -u A ./gradlew compileKotlin --rerun ".repeat(9)}` };
+      const wake = { kind: "notice", id: "w", level: "task", text: `Background task finished: ${"env -u A ./gradlew compileKotlin --rerun ".repeat(9)}`, short: null };
       const turn = (id, items, prompt = null) => ({ id, prompt, state: "done", started: time, ended: time, items });
       const ends = ["A paragraph.", "- a\n- list", "1. a\n\n2. loose list", "```\ncode\n```", "| a |\n|---|\n| 1 |", "> quote"];
       const turns = [turn("first", [text("Go")], { text: "Do it", images: [], time, pastes: [] })];
@@ -946,6 +946,115 @@ async function continuing() {
     await shot(page, `continuing-${name.split(" ")[0]}-${width}`);
   }
   check("continuing: no errors", errors.length === 0, errors);
+  await close();
+}
+
+/** Claude's work hidden and shown again: no gaps, the same place, a feed of what shows only. */
+async function hiding() {
+  const { page, errors, close } = await open("t=light&stream=0", { width: 1000, height: 900 });
+  const shown = await page.evaluate(async () => {
+    const time = new Date(Date.now() - 60000).toISOString();
+    const text = (id, markdown) => ({ kind: "text", id, markdown, streaming: false });
+    const tool = (id, rest) => ({ kind: "tool", id, name: "Bash", summary: "ls", state: "done", input: { command: "ls" }, result: "x\n".repeat(40), truncated: false, patch: null, ...rest });
+    const edit = tool("e", { name: "Edit", patch: { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["-a", "+b"] }] } });
+    const task = { kind: "notice", id: "w", level: "task", text: "Background task finished: cd E:/dev/a && ./gradlew test", short: "Background task finished: ./gradlew test" };
+    const turn = (id, items, prompt = null) => ({ id, prompt: prompt && { text: prompt, images: [], time, pastes: [] }, state: "done", started: time, ended: time, items });
+    const words = (i, n) => Array.from({ length: n }, (_, k) => `w${i}x${k}`).join(" ");
+    window.talk = Array.from({ length: 60 }, (_, i) => [
+      turn(`p${i}`, [text("a", words(i, 90)), tool("t"), tool("u"), text("b", "Then **this**."), edit, text("c", words(`${i}c`, 30))], `Prompt ${i}`),
+      turn(`h${i}`, [task, tool("t")]), turn(`i${i}`, [task, tool("t"), tool("u")]),
+      turn(`s${i}`, [task, tool("t"), text("a", `Said ${words(`${i}s`, 40)}`)]), turn(`j${i}`, [tool("t")]),
+    ]).flat();
+    window.work = async (showWork, rest = {}) => { send({ type: "theme", dark: false, look: look({ showWork, ...rest }) }); for (let i = 0; i < 6; i++) await frame(); };
+    window.hole = () => [...document.querySelectorAll("[data-gap]")].some((g) => { const b = g.getBoundingClientRect(); return b.bottom > 1 && b.top < innerHeight - 1; });
+    send({ type: "reset", dark: false, look: look({ showWork: false }), turns: talk });
+    for (let i = 0; i < 6; i++) await frame();
+    const drawn = [...document.querySelectorAll(".turn")], rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const solid = (turn) => [...turn.querySelectorAll("p, .fig, .prompt")].map((e) => e.getBoundingClientRect());
+    const gap = (a, b) => (Math.min(...solid(b).map((r) => r.top)) - Math.max(...solid(a).map((r) => r.bottom))) / rem;
+    // Of neighbours only: the end of the thread is drawn too.
+    const gaps = drawn.slice(1).filter((t, i) => t.previousElementSibling === drawn[i]).map((t) => [t.dataset.turn[0], gap(t.previousElementSibling, t)]);
+    const inside = drawn.filter((t) => t.dataset.turn[0] === "p").map((t) => { const [a, b] = t.querySelectorAll("p"); return (b.getBoundingClientRect().top - a.getBoundingClientRect().bottom) / rem; });
+    const feed = drawn.map((t) => [+t.getAttribute("aria-posinset"), +t.getAttribute("aria-setsize")]);
+    const heights = drawn.every((t) => t.getBoundingClientRect().height > 20);
+    return { gaps, inside, feed: feed.every(([p, n]) => n === 120 && p >= 1 && p <= 120) && feed.at(-1)[0] === 120, heights, work: document.querySelectorAll(".work, .wake").length, end: left(), count: drawn.length };
+  });
+  check("hidden work leaves no gap: a paragraph's room between answers, a message's before one",
+    shown.gaps.length > 4 && shown.gaps.every(([kind, gap]) => kind === "p" ? gap > 3 && gap < 3.4 : gap > 0.85 && gap < 1.15) && shown.inside.every((gap) => gap > 0.7 && gap < 1.1) && shown.work === 0 && shown.heights, shown);
+  check("the feed counts what shows, and the page opens at its end", shown.feed && shown.end <= 2, shown);
+
+  const kept = await page.evaluate(async () => {
+    await work(true);
+    const out = {};
+    const at = (node) => node.getBoundingClientRect().top;
+    const measure = async (name, node, times) => { const start = at(node); let worst = 0; for (let i = 0; i < times; i++) { await work(i % 2 === 1); worst = Math.max(worst, node.isConnected ? Math.abs(at(node) - start) : 9999, hole() ? 9998 : 0); } out[name] = Math.round(worst * 10) / 10; await work(true); };
+    const go = async (selector, id, past) => {
+      scroller().scrollTop = scroller().scrollHeight * 0.45; for (let i = 0; i < 6; i++) await frame();
+      const node = [...document.querySelectorAll(`[data-turn^="${id}"] ${selector}`)].find((n) => at(n) > 100);
+      scroller().scrollTop += at(node) + past; for (let i = 0; i < 6; i++) await frame();
+      return node;
+    };
+    await measure("in a text", await go(".md p", "p", 5), 6);
+    await measure("in an answer after hidden turns", await go(".md p", "s", 5), 6);
+    // On work itself: what comes after it stays.
+    const line = await go(".work", "p", 0);
+    await measure("on a work line", line.nextElementSibling.querySelector("p"), 1);
+    const alone = await go(".work", "h", 0);
+    const next = [...document.querySelectorAll('[data-turn^="s"] .md p')].find((n) => at(n) > at(alone));
+    await measure("on a turn that goes", next, 1);
+    const open = await go(".work", "h", 0);
+    open.querySelector(".fold").click(); await frame();
+    open.querySelector(".step .fold").click(); await frame(); await frame();
+    scroller().scrollTop += 200; await frame(); await frame();
+    const below = [...document.querySelectorAll('[data-turn^="s"] .md p')].find((n) => at(n) > at(open));
+    await work(false);
+    out.opened = below.isConnected && at(below) > -5 && at(below) < innerHeight && !hole();
+    out.top = await (async () => { scroller().scrollTop = 0; await work(true); await work(false); return scroller().scrollTop; })();
+    scroller().scrollTop = scroller().scrollHeight; await frame(); await frame();
+    out.ends = []; for (const on of [true, false, true, false]) { await work(on); out.ends.push(left()); }
+    let holes = 0; for (let y = 0; y < scroller().scrollHeight; y += 700) { scroller().scrollTop = y; await frame(); if (hole()) holes++; }
+    out.holes = holes;
+    return out;
+  });
+  check("the place being read stays when claude's work goes and comes",
+    ["in a text", "in an answer after hidden turns", "on a work line", "on a turn that goes"].every((name) => kept[name] <= 2) && kept.opened && kept.top === 0 && kept.ends.every((px) => px <= 2) && kept.holes === 0, kept);
+
+  const selected = await page.evaluate(async () => {
+    posted.length = 0;
+    scroller().scrollTop = 0; await work(false);
+    const [a, b] = [document.querySelector('[data-turn="p0"] .md p'), document.querySelector('[data-turn="s0"] .md p')];
+    a.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1 }));
+    getSelection().setBaseAndExtent(a.firstChild, 0, b.firstChild, 4);
+    b.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
+    for (let i = 0; i < 8; i++) await frame();
+    const text = posted.findLast((m) => m.type === "copy")?.text;
+    // Hidden again with the ends of the selection on what goes.
+    await work(true);
+    const [c, d] = [document.querySelector('[data-turn="h0"] .work .fold > span:last-child'), document.querySelector('[data-turn="j0"] .work .fold > span:last-child')];
+    getSelection().setBaseAndExtent(c.firstChild, 0, d.firstChild, 3);
+    for (let i = 0; i < 4; i++) await frame();
+    await work(false); await work(true);
+    getSelection().removeAllRanges();
+    return { text: text && [text.startsWith("w0x0"), text.endsWith("Said"), /Worked|Background/.test(text)], alive: document.querySelectorAll(".turn").length > 0 };
+  });
+  check("a selection across hidden turns is copied without them", JSON.stringify(selected.text) === "[true,true,false]" && selected.alive, selected);
+
+  const live = await page.evaluate(async () => {
+    await work(false);
+    const now = new Date().toISOString(), before = scroller().scrollHeight;
+    scroller().scrollTop = scroller().scrollHeight; await frame();
+    const running = (state) => ({ id: "live", prompt: null, state, started: now, ended: state === "done" ? now : null, items: [{ kind: "tool", id: "l", name: "Bash", summary: "secret.sh", state: state === "done" ? "done" : "running", input: {}, result: null, truncated: false, patch: null }] });
+    send({ type: "turn", turn: running("working") }); await frame(); await frame();
+    const said = document.querySelector(".now").textContent;
+    send({ type: "turn", turn: running("done") }); await frame(); await frame();
+    return { said, gone: !document.querySelector('[data-turn="live"]'), same: Math.abs(scroller().scrollHeight - before) <= 1, end: left() };
+  });
+  check("a turn at work says so without its command, and leaves nothing when that was all", /^Working for \d+ s · Running a command$/.test(live.said) && live.gone && live.same && live.end <= 2, live);
+  for (const dark of [false, true]) for (const showWork of [true, false]) {
+    await page.evaluate(async ([dark, showWork]) => { scroller().scrollTop = 0; send({ type: "theme", dark, look: look({ showWork }) }); await frame(); await frame(); }, [dark, showWork]);
+    await shot(page, `work-${showWork ? "shown" : "hidden"}-${dark ? "dark" : "light"}`);
+  }
+  check("hiding: no errors", errors.length === 0, errors);
   await close();
 }
 
@@ -1410,7 +1519,7 @@ async function measuring() {
     // Turns that begin with something that has a margin of its own: a text, a notice, a list, a heading, a diff, tool work.
     const starts = ["An answer that begins the turn.", "- a list\n- of points", "# A heading", "> a quote", "```kt\nval a = 1\n```", "| a | b |\n|---|---|\n| 1 | 2 |"];
     const tool = { kind: "tool", id: "t", name: "Edit", summary: "a.kt", state: "done", input: {}, result: "ok", truncated: false, patch: { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["-a", "+b"] }] } };
-    const items = (i) => i % 8 === 6 ? [tool] : i % 8 === 7 ? [{ kind: "notice", id: "n", level: "info", text: "A notice" }] : [{ kind: "text", id: "a", streaming: false, markdown: `${starts[i % 8]}\n\n${"Words of an answer. ".repeat(i * 7 % 90)}` }];
+    const items = (i) => i % 8 === 6 ? [tool] : i % 8 === 7 ? [{ kind: "notice", id: "n", level: "info", text: "A notice", short: null }] : [{ kind: "text", id: "a", streaming: false, markdown: `${starts[i % 8]}\n\n${"Words of an answer. ".repeat(i * 7 % 90)}` }];
     window.unprompted = (count) => Array.from({ length: count }, (_, i) => ({ id: `u${i}`, prompt: i % 5 ? null : { text: `Prompt ${i}`, images: [], time, pastes: [] }, state: "done", started: time, ended: time, items: items(i) }));
     send({ type: "reset", dark: true, look: look(), turns: unprompted(8) });
   });
@@ -1449,7 +1558,7 @@ async function measuring() {
   await close();
 }
 
-const parts = { looks, measuring, appearance, dragging, lines, prose, messages, continuing, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+const parts = { looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

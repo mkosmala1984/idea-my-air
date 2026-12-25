@@ -1,5 +1,5 @@
-import type { Turn } from "../protocol";
-import { clock, moment, duration, showsInThread, tookMs, toolsOf } from "./work";
+import type { Item, Turn } from "../protocol";
+import { clock, moment, duration, shownItems, tookMs, toolsOf } from "./work";
 
 /**
  * Where the time of an answer stands: in the line the turn ends with, beside its last text or on the work line of one
@@ -7,13 +7,15 @@ import { clock, moment, duration, showsInThread, tookMs, toolsOf } from "./work"
  */
 export type GivenPlace = "text" | "work" | "ending" | "after" | null;
 
-export function givenPlace(turn: Turn): GivenPlace {
+export function givenPlace(turn: Turn, showWork: boolean): GivenPlace {
   if (turn.state === "working" || turn.ended === null) return null;
   if (turn.state !== "done") return "ending";
-  const text = turn.items.findLastIndex((item) => item.kind === "text" && item.markdown.trim() !== "");
-  if (text < 0) return toolsOf(turn).length > 0 ? "work" : "after";
-  if (turn.items.slice(text + 1).some(showsInThread)) return "after";
-  return turn.items.findIndex((item) => item.kind === "tool") > text ? "work" : "text";
+  const isText = (item: Item) => item.kind === "text" && item.markdown.trim() !== "";
+  const text = turn.items.findLastIndex(isText);
+  if (text < 0) return showWork && toolsOf(turn).length > 0 ? "work" : "after";
+  const shown = shownItems(turn, showWork);
+  if (shown.length > shown.findLastIndex(isText) + 1) return "after";
+  return showWork && turn.items.findIndex((item) => item.kind === "tool") > text ? "work" : "text";
 }
 
 /**

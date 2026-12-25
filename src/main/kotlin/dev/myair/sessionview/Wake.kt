@@ -6,8 +6,8 @@ import com.google.gson.JsonObject
 internal sealed interface Wake {
     val text: String
 
-    /** A `<task-notification>`; its line in the transcript has a uuid the stream never tells. */
-    data class Task(val taskId: String?, override val text: String) : Wake
+    /** A `<task-notification>`; its line in the transcript has a uuid the stream never tells. [short] is [text] with less of a command in it. */
+    data class Task(val taskId: String?, override val text: String, val short: String? = null) : Wake
 
     /** A line of its own in both the stream and the transcript, with the same uuid. */
     data class Message(override val text: String) : Wake
@@ -27,7 +27,7 @@ internal fun wakeOf(line: JsonObject): Wake? {
     val text = if (content.isJsonPrimitive) content.asString else content.asJsonArray.firstNotNullOfOrNull { it.asJsonObject.string("text") } ?: return null
     if (kind != "task-notification" && !text.startsWith("<task-notification>")) return null
     val status = UserText.tag(text, "status") ?: return Wake.Task(null, UNNAMED_WAKE)
-    return Wake.Task(UserText.tag(text, "task-id"), taskText(status, UserText.tag(text, "summary")?.let(::quoted)?.let(::unescape)))
+    return ended(UserText.tag(text, "task-id"), status, UserText.tag(text, "summary")?.let(::quoted)?.let(::unescape))
 }
 
 /** The wake by a message [origin] tells of, or null. */
@@ -43,16 +43,17 @@ internal fun messageWake(origin: JsonObject?): Wake.Message? = when (origin?.str
 
 /** The wake a `system` / `task_notification` line announces; [description] is what the task was started with. */
 internal fun taskWake(line: JsonObject, description: String?) =
-    Wake.Task(line.required("task_id"), taskText(line.required("status"), line.string("summary")?.let(::quoted) ?: description))
+    ended(line.required("task_id"), line.required("status"), line.string("summary")?.let(::quoted) ?: description)
 
-private fun taskText(status: String, name: String?): String {
+private fun ended(taskId: String?, status: String, name: String?): Wake.Task {
     val how = when (status) {
         "completed" -> "finished"
         "failed" -> "failed"
         "killed", "stopped" -> "stopped"
         else -> "ended"
     }
-    return "Background task $how" + name?.let { ": ${oneLine(it)}" }.orEmpty()
+    fun told(name: String) = "Background task $how: ${oneLine(name)}"
+    return if (name == null) Wake.Task(taskId, "Background task $how") else Wake.Task(taskId, told(name), shortCommand(name)?.let(::told))
 }
 
 /** The name claude quotes in `Background command "name" completed (exit code 0)`. */

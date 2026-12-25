@@ -24,7 +24,7 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 - `PromptImages.kt`: `PromptImage` (which image of which message), `readImage(transcripts, image)`, `checkedImage(bytes)`, `OpenedImage`, `NoImage` (why one cannot be shown).
 - `Turn.kt`: `Turn`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,
   `pageMessage(change, dark, look)`, `turnJson(turn)`, `MAX_RESULT_CHARS`.
-- `Wake.kt`: what started a turn without a prompt and its notice (internal). `Rewound.kt`: `rewoundLines`, the lines of a
+- `Wake.kt`: what started a turn without a prompt and its notice, `CommandName.kt`: `shortCommand`, a command's short name there (both internal). `Rewound.kt`: `rewoundLines`, the lines of a
   transcript a rewind left behind (internal).
 - `UserText.kt`, `Json.kt`: internal helpers.
 

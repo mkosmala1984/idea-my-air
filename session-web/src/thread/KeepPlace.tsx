@@ -4,6 +4,8 @@ import type { Look } from "../protocol";
 
 /** A character of the text, or an element, and how far below the top of the scroller it stands. */
 interface Place { node: Node; offset: number; turn: Element | null; y: number }
+/** What may stay when what is read goes: the blocks after it, then those before it from the nearest on. */
+interface Snapshot { place: Place; others: Place[] }
 
 interface Props { dark: boolean; look: Look; scroller: () => HTMLElement; children: ReactNode }
 
@@ -21,8 +23,9 @@ export class KeepPlace extends Component<Props> {
     applyLook(this.props.dark, this.props.look);
   }
 
-  getSnapshotBeforeUpdate(before: Props): Place | null {
-    return resizes(before.look, this.props.look) ? this.now() : null;
+  getSnapshotBeforeUpdate(before: Props): Snapshot | null {
+    const place = resizes(before.look, this.props.look) ? this.now() : null;
+    return place && { place, others: before.look.showWork && !this.props.look.showWork ? this.around(place) : [] };
   }
 
   /** Remembers the line being read: once the page has another width it is too late to ask. */
@@ -44,10 +47,26 @@ export class KeepPlace extends Component<Props> {
     return placeAt(scroller, top);
   }
 
-  componentDidUpdate(before: Props, _state: unknown, place: Place | null) {
+  componentDidUpdate(before: Props, _state: unknown, taken: Snapshot | null) {
     if (before.dark !== this.props.dark || before.look !== this.props.look) applyLook(this.props.dark, this.props.look);
-    this.place = place ?? this.place;
-    if (place) this.hold(place);
+    if (!taken) return;
+    this.place = taken.place.node.isConnected ? taken.place : taken.others.find((other) => other.node.isConnected) ?? taken.place;
+    this.hold(this.place);
+  }
+
+  /** The blocks drawn around [place], each where it stands; one out of sight below comes to where [place] was. */
+  private around(place: Place): Place[] {
+    const scroller = this.props.scroller();
+    const top = scroller.getBoundingClientRect().top;
+    const before: Place[] = [];
+    const after: Place[] = [];
+    for (const node of scroller.querySelectorAll(".turn > *, .turn > .md > *")) {
+      if (node.contains(place.node)) continue;
+      const y = node.getBoundingClientRect().top - top;
+      const follows = place.node.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING;
+      (follows ? after : before).push({ node, offset: 0, turn: node.closest(".turn"), y: follows && y > scroller.clientHeight ? place.y : y });
+    }
+    return [...after, ...before.reverse()];
   }
 
   /** Scrolls [place] back to where it was, to a pixel's part; its `y` stays, or those parts would add up while a divider is dragged. */

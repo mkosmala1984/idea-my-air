@@ -296,7 +296,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private fun turnFor(messageId: String, time: Instant): String {
         if (current == null) {
             begin(messageId, null, time)
-            finished.forEachIndexed { i, task -> put(messageId, NoticeItem("wake-$messageId-$i", NoticeLevel.WAKE, task.wake.text)) }
+            finished.forEachIndexed { i, task -> put(messageId, NoticeItem("wake-$messageId-$i", NoticeLevel.TASK, task.wake.text, task.wake.short)) }
             finished.clear()
         }
         lastTime = time
@@ -526,9 +526,10 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             return
         }
         val first = turn.items.firstOrNull()
-        if (turn.prompt != null || first is NoticeItem && first.level == NoticeLevel.WAKE) return
-        val text = messageWake(origin)?.text ?: if (kind == "task-notification") UNNAMED_WAKE else return
-        edit(turn.id) { it.copy(items = listOf(NoticeItem("wake-${turn.id}-0", NoticeLevel.WAKE, text)) + it.items) }
+        if (turn.prompt != null || first is NoticeItem && first.level in setOf(NoticeLevel.WAKE, NoticeLevel.TASK)) return
+        val id = "wake-${turn.id}-0"
+        val notice = messageWake(origin)?.let { NoticeItem(id, NoticeLevel.WAKE, it.text) } ?: if (kind == "task-notification") NoticeItem(id, NoticeLevel.TASK, UNNAMED_WAKE) else return
+        edit(turn.id) { it.copy(items = listOf(notice) + it.items) }
     }
 
     /** `/clear`: the process goes on in a new session, whose transcript starts with the turn of the command. */

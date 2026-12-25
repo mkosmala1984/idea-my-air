@@ -143,7 +143,7 @@ export function sampleTurns(): Turn[] {
         text("t2c", "The test expects the cache file, which the fixture never wrote. I'll add it."),
         tool("t2d", "Write", "ClaudeSessionScannerTest.kt", { file_path: LONG_PATCH.file, content: "// …" }, { result: "File created.", patch: LONG_PATCH }),
         tool("t2e", "Bash", "git push", { command: "git push" }, { state: "denied", result: "The user does not want to push yet." }),
-        { kind: "notice", id: "t2f", level: "info", text: "The context was compacted." },
+        { kind: "notice", id: "t2f", level: "info", text: "The context was compacted.", short: null },
         text("t2g", "The list now shows **at once** from the cache, and the scan fills it in the background."),
       ],
     },
@@ -154,7 +154,7 @@ export function sampleTurns(): Turn[] {
     {
       id: "t4", prompt: { text: `Here is the log:\n${Array.from({ length: 30 }, (_, i) => `2026-12-24 14:0${i % 10}:11 INFO  scanned directory ${i + 1}`).join("\n")}`, images: [null], time: at(12 * MINUTE), pastes: [] },
       state: "failed", started: at(12 * MINUTE), ended: at(12 * MINUTE + 3000),
-      items: [{ kind: "notice", id: "t4a", level: "error", text: "API error 529: overloaded. Try again in a moment." }],
+      items: [{ kind: "notice", id: "t4a", level: "error", text: "API error 529: overloaded. Try again in a moment.", short: null }],
     },
     {
       id: "t5", prompt: null, state: "done", started: at(14 * MINUTE), ended: at(14 * MINUTE + 7000),

@@ -43,7 +43,7 @@ Real, long transcripts find what samples do not. `TranscriptMessages` writes wha
 
 ```bash
 MY_AIR_TRANSCRIPTS=C:/tmp/list.txt MY_AIR_MESSAGES=C:/tmp/messages ./gradlew test --tests '*TranscriptMessages' -i   # list.txt: a path per line
-cd session-web && npm run drive:real -- C:/tmp/messages
+cd session-web && npm run drive:real -- C:/tmp/messages                      # HIDE_WORK=1 before it: with claude's work hidden
 ```
 
 `session-web`'s page opened in a browser shows a sample thread; `#t=dark`, `#turns=500`, `#stream=0`, `#size=16`, `#prompt=bubble` and `#markdown=1` after the address pick a variant.

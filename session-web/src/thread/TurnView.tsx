@@ -9,20 +9,22 @@ import { Guard } from "./Guard";
 import { ImageCount, ImageMarks, MarkedText } from "./PromptImages";
 import { Step } from "./Step";
 import { beginning, isLong, partsOf } from "./prompt";
-import { activity, clock, countLine, duration, showsInThread, tookMs, toolsOf } from "./work";
+import { activity, clock, countLine, duration, shownItems, tookMs, toolsOf } from "./work";
 
 export const TurnView = memo(function TurnView({ turn }: { turn: Turn }) {
-  const firstTool = turn.items.findIndex((item) => item.kind === "tool");
-  const place = givenPlace(turn);
+  const { showWork } = useContext(LookContext);
+  const firstTool = turn.items.find((item) => item.kind === "tool");
+  const shown = new Set(shownItems(turn, showWork));
+  const place = givenPlace(turn, showWork);
   const given = place && <Given turn={turn} />;
   const lastText = place === "text" ? turn.items.findLast((item) => item.kind === "text") : null;
   return (
     <>
       {turn.prompt && <PromptView turn={turn.id} prompt={turn.prompt} />}
-      {turn.items.map((item, i) => (
+      {turn.items.map((item) => (
         <Fragment key={item.id}>
-          {i === firstTool && <Work turn={turn} given={place === "work" && given} />}
-          <ItemView turn={turn.id} item={item} tail={item === lastText && given} />
+          {showWork && item === firstTool && <Work turn={turn} given={place === "work" && given} />}
+          {shown.has(item) && <ItemView turn={turn.id} item={item} tail={item === lastText && given} />}
         </Fragment>
       ))}
       <Ending turn={turn} given={place === "ending" && given} />
@@ -102,17 +104,17 @@ function ItemView({ turn, item, tail }: { turn: string; item: Item; tail: ReactN
   switch (item.kind) {
     case "text": return <Guard source={item.markdown}><Markdown text={item.markdown} streaming={item.streaming} tail={tail} /></Guard>;
     case "notice":
-      if (item.level === "wake") return <Wake fold={`${turn}/${item.id}`} text={item.text} />;
+      if (item.level === "wake" || item.level === "task") return <Wake fold={`${turn}/${item.id}`} text={item.text} short={item.short} />;
       return <div className={`notice ${item.level}`}>{item.level === "error" && <b>Error: </b>}{item.text}</div>;
     case "tool":
-      return showsInThread(item) && item.patch ? <DiffView turn={turn} item={item.id} patch={item.patch} /> : null;
+      return item.patch ? <DiffView turn={turn} item={item.id} patch={item.patch} /> : null;
   }
 }
 
-/** What woke claude, on one line that opens where it does not fit. */
-function Wake({ fold, text }: { fold: string; text: string }) {
+/** What woke claude, on one line that opens to the whole of it. */
+function Wake({ fold, text, short }: { fold: string; text: string; short: string | null }) {
   const [open, toggle] = useFold(fold);
-  return <button type="button" className="wake" title={text} aria-expanded={open} onClick={toggle}>{text}</button>;
+  return <button type="button" className="wake" title={text} aria-expanded={open} onClick={toggle}>{open ? text : short ?? text}</button>;
 }
 
 /** The turn's tool work as one line, which opens to every step in its order. */
@@ -147,8 +149,9 @@ function Elapsed({ since }: { since: string }) {
 }
 
 function Ending({ turn, given }: { turn: Turn; given: ReactNode }) {
+  const { showWork } = useContext(LookContext);
   if (turn.state === "done") return null;
-  if (turn.state === "working") return <div className="now"><span className="pulse" aria-hidden="true" /><span>{activity(turn)}</span></div>;
+  if (turn.state === "working") return <div className="now"><span className="pulse" aria-hidden="true" /><span>{!showWork && <>Working for <Elapsed since={turn.started} /> · </>}{activity(turn, showWork)}</span></div>;
   const took = tookMs(turn);
   const word = turn.state === "failed" ? "Failed" : "Interrupted";
   return <div className={`ending ${turn.state} line`}><span>{took === null ? word : `${word} after ${duration(took)}`}</span>{given}</div>;

@@ -62,6 +62,7 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
     private val pixels = JSpinner(SpinnerNumberModel(WIDTHS_PX.first, WIDTHS_PX.first, WIDTHS_PX.last, 10))
     /** Named as the terminal's own setting. */
     private val copySelection = JBCheckBox("Copy to clipboard on selection")
+    private val showWork = JBCheckBox("Show Claude's work")
     private val told = note("", color = UIUtil.getErrorForeground())
     private var problem: String? = null
 
@@ -106,6 +107,7 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
             cell(width)
             cell(pixels)
         }.rowComment("Of the thread, the message field and the requests together; never wider than the tab.")
+        row { cell(showWork) }.rowComment("Commands, other tool calls and background tasks that finished. Edits, and errors that end a turn, always show.")
         row { cell(copySelection) }.rowComment("Text selected in the thread, not in the message field.")
         row { cell(told).align(com.intellij.ui.dsl.builder.AlignX.FILL) }
         row { button("Reset to Defaults") { problem = null; show(SessionAppearance(), null); changed(value) } }
@@ -120,6 +122,7 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
         markdown.addActionListener { choose { copy(promptMarkdown = markdown.isSelected) } }
         width.addActionListener { choose { copy(width = this@AppearanceEditor.width.item) } }
         copySelection.addActionListener { choose { copy(copySelection = this@AppearanceEditor.copySelection.isSelected) } }
+        showWork.addActionListener { choose { copy(showWork = this@AppearanceEditor.showWork.isSelected) } }
         pixels.addChangeListener { choose { copy(widthPx = pixels.value as Int) } }
         ApplicationManager.getApplication().executeOnPooledThread {
             val fonts = pageFonts()
@@ -165,6 +168,7 @@ internal class AppearanceEditor(private val changed: (SessionAppearance) -> Unit
             width.selectedItem = value.width
             pixels.value = value.widthPx
             copySelection.isSelected = value.copySelection
+            showWork.isSelected = value.showWork
             pixels.isEnabled = value.width == SessionWidth.CUSTOM
         } finally {
             syncing = false

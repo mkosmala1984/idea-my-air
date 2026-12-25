@@ -229,6 +229,66 @@ describe("the turns in the page", () => {
   });
 });
 
+describe("claude's work, when the user hid it", () => {
+  const PATCH_DONE = { patch: { file: "a", hunks: [{ oldStart: 1, newStart: 1, lines: ["+a"] }] } };
+  const notice = (level: "wake" | "task" | "error", text: string, short: string | null = null) => ({ kind: "notice" as const, id: `n ${text}`, level, text, short });
+  const show = (showWork: boolean) => page.apply({ type: "theme", dark: false, look: { ...PLAIN_LOOK, showWork } });
+  const turns = () => [...page.root.querySelectorAll<HTMLElement>("[data-turn]")].map((t) => `${t.dataset.turn} ${t.getAttribute("aria-posinset")}/${t.getAttribute("aria-setsize")}`);
+  const only = (id: string, items: Turn["items"], rest: Partial<Turn> = {}) => turn(items, { id, prompt: null, ...rest });
+
+  it("leaves the messages, texts, edits, errors and other notices, and comes back as it was", () => {
+    page.reset(
+      turn([text("a", "First."), tool("1", "Bash"), tool("2", "Edit", PATCH_DONE), text("b", "Last.")]),
+      only("task", [notice("task", "Background task finished: x"), tool("3", "Bash", { state: "error" })]),
+      only("told", [notice("task", "Background task finished: y"), tool("4", "Bash"), text("c", "It works.")]),
+      only("peer", [notice("wake", "Message from session \"z\""), tool("5", "Bash")]),
+      only("failed", [tool("6", "Bash"), notice("error", "API error")], { state: "failed" }),
+      only("stopped", [tool("7", "Bash")], { state: "interrupted" }),
+      only("tools", [tool("8", "Bash")]),
+    );
+    const before = page.root.querySelector(".thread")!.innerHTML;
+    expect(turns()).toHaveLength(7);
+    show(false);
+    expect(turns()).toEqual(["t 1/5", "told 2/5", "peer 3/5", "failed 4/5", "stopped 5/5"]);
+    expect(page.root.querySelector(".work")).toBeNull();
+    const shown = page.root.querySelector(".thread")!.textContent!;
+    for (const words of ["First.", "Last.", "It works.", "Message from session", "API error", "Failed", "Interrupted"]) expect(shown).toContain(words);
+    for (const words of ["Worked", "Background task", "command"]) expect(shown).not.toContain(words);
+    expect(page.root.querySelectorAll(".fig")).toHaveLength(1);
+    show(true);
+    expect(page.root.querySelector(".thread")!.innerHTML).toBe(before);
+  });
+
+  it("says that claude works, for how long and with what kind of thing, and no command", () => {
+    vi.useFakeTimers({ now: Date.parse(TIME) + 12_000 });
+    show(false);
+    const running = tool("9", "Bash", { state: "running", summary: "secret.sh", result: null });
+    page.apply({ type: "turn", turn: only("t", [notice("task", "Background task finished: secret"), running], { state: "working", ended: null }) });
+    expect(page.root.querySelector(".thread")!.textContent).toBe("Working for 12 s · Running a command");
+    page.apply({ type: "turn", turn: only("t", [running, { ...running, id: "10", name: "mcp__x__secret" }], { state: "working", ended: null }) });
+    expect(page.root.querySelector(".thread")!.textContent).toBe("Working for 12 s · Using a tool");
+    page.apply({ type: "turn", turn: only("t", [tool("9", "Bash")]) });
+    expect(page.root.querySelector(".thread")!.textContent).toBe("");
+  });
+
+  it("puts the time of an answer on its last text, and below the message of a turn without any", () => {
+    show(false);
+    page.apply({ type: "turn", turn: turn([text("a", "One"), tool("1", "Bash")]) });
+    expect(page.root.querySelectorAll(".given")).toHaveLength(1);
+    expect(page.root.querySelector(".md p > .given")).not.toBeNull();
+    page.apply({ type: "turn", turn: turn([tool("1", "Bash")]) });
+    expect(page.root.querySelector(".prompt + .given")).not.toBeNull();
+  });
+});
+
+it("names a finished command in short until opened", () => {
+  page.reset(turn([{ kind: "notice", id: "w", level: "task", text: "Background task finished: cd a && ./gradlew test", short: "Background task finished: ./gradlew test" }], { prompt: null }));
+  const line = page.button(/^Background task/);
+  expect([line.textContent, line.title]).toEqual(["Background task finished: ./gradlew test", "Background task finished: cd a && ./gradlew test"]);
+  act(() => line.click());
+  expect(line.textContent).toBe(line.title);
+});
+
 describe("the time of an answer", () => {
   const PLACES: [string, Turn, string][] = [
     ["a paragraph", turn([text("a", "One\n\nTwo")]), "p:last-of-type > .given"],
