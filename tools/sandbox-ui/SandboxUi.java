@@ -349,14 +349,14 @@ public class SandboxUi {
         }
     }
 
-    /** file=<path> dropped on the text field nth, as from a file manager: the drop's data only, no mouse and no clipboard. */
-    private static String drop(Window window, Map<String, String> args) {
+    /** file=<path> dropped on the text field nth, as from a file manager; with as=text its text, which goes the way a paste does. The data only, no mouse and no clipboard. */
+    private static String drop(Window window, Map<String, String> args) throws Exception {
         var fields = new ArrayList<Component>();
         fields(window, fields);
         var target = (javax.swing.JComponent) fields.get(Integer.parseInt(args.getOrDefault("nth", "0")));
         var file = new File(args.get("file"));
         if (!file.exists()) throw new IllegalArgumentException("no file " + file);
-        var data = new Transferable() {
+        Transferable data = "text".equals(args.get("as")) ? new java.awt.datatransfer.StringSelection(java.nio.file.Files.readString(file.toPath())) : new Transferable() {
             public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[]{DataFlavor.javaFileListFlavor}; }
             public boolean isDataFlavorSupported(DataFlavor flavor) { return DataFlavor.javaFileListFlavor.equals(flavor); }
             public Object getTransferData(DataFlavor flavor) { return List.of(file); }

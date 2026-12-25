@@ -11,6 +11,7 @@
 #   ui.sh key key=ESCAPE                   also mods=alt (ctrl, shift, joined by +)
 #   ui.sh wheel x=600 y=400 turns=-1 mods=ctrl    the mouse wheel over a place of the window, up below 0
 #   ui.sh drop file=C:/tmp/a.png           a file dropped on text field nth=0, without the mouse or the clipboard
+#   ui.sh drop file=C:/tmp/a.txt as=text   the text of the file, as a paste would bring it
 #   ui.sh action id=dev.myair.TrySessionInput    an action by its id
 #   ui.sh size width=600 height=700        resizes a window
 #   ui.sh theme name=Light                 switches the theme; an unknown name lists them
