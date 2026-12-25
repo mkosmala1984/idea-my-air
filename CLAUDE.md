@@ -39,7 +39,7 @@ cd session-web && npm ci && npm test && npm run build
 npm run drive -- C:/tmp/shots                                # session-web only: checks the built page in a headless Chrome of its own, with screenshots
 ```
 
-Real, long transcripts find what samples do not. `TranscriptMessages` writes what the page gets for each of them (kept outside the repository, it is private text), and `drive:real` opens, scrolls, resizes and streams into them and prints counts only:
+Real, long transcripts find what samples do not. `TranscriptMessages` writes what the page gets for each of them (kept outside the repository, it is private text) and counts how much is known of the files their turns changed, and `drive:real` opens, scrolls, resizes and streams into them and prints counts only:
 
 ```bash
 MY_AIR_TRANSCRIPTS=C:/tmp/list.txt MY_AIR_MESSAGES=C:/tmp/messages ./gradlew test --tests '*TranscriptMessages' -i   # list.txt: a path per line

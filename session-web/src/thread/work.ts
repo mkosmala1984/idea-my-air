@@ -48,7 +48,7 @@ export function shownItems(turn: Turn, showWork: boolean): Item[] {
 
 /** Whether anything of [turn] shows. One that only worked with tools does not while claude's work is hidden. */
 export function showsTurn(turn: Turn, showWork: boolean): boolean {
-  return showWork || turn.prompt !== null || turn.state !== "done" || shownItems(turn, false).some((item) => item.kind !== "text" || item.markdown.trim() !== "");
+  return showWork || turn.prompt !== null || turn.state !== "done" || turn.changes !== null || shownItems(turn, false).some((item) => item.kind !== "text" || item.markdown.trim() !== "");
 }
 
 /** What the turn does at this moment; without [showWork] only the kind of it. */

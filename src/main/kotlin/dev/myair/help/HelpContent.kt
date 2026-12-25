@@ -281,6 +281,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li><strong>Find Claude Session Branch and Worktree...</strong> — extracts branch names and worktrees from clipboard text, offering <code>Start Here</code>, <code>New Worktree</code>, and <code>Recreate Worktree</code>.</li>
               <li><strong>New Session Here</strong> — opens a new session in the target session's directory and folder with a quick effort choice (<code>low</code>, <code>medium</code>, <code>high</code>).</li>
               <li><strong>Rewind to here / New session from here</strong> — in the session view, beside the time of each of your messages and in its context menu. The first takes the conversation back to before the message and puts it into the message field; the second opens a new session with the conversation up to there, with a model and effort of its own, and leaves this one as it is.</li>
+              <li><strong>Files changed in a turn</strong> — in the session view, a line under Claude's answer counts the files the turn changed and opens to their list. A file shows its content before and after that turn in the IDE's diff, whatever changed later; <code>Open file</code> opens the file as it is now, <code>Open all diffs</code> goes through all of them. Files changed only by commands, subagents or MCP tools may be missing, and the list says so when any ran.</li>
             </ul>
         """.trimIndent(),
     ),

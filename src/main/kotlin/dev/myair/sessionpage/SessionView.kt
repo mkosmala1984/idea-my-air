@@ -49,6 +49,7 @@ import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.ToolItem
 import dev.myair.sessionview.UserMessage
 import dev.myair.sessionview.UnknownNews
+import dev.myair.sessionview.turnVersions
 import dev.myair.store.Homes
 import dev.myair.store.Profile
 import dev.myair.store.SessionSettingsStore
@@ -226,7 +227,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** Shows the thread, once a tab has this view. */
     fun open() {
         if (page != null) return
-        page = SessionPage(this, ::requested, ::crashed).also { middle.add(it.component) }
+        page = SessionPage(this, tab.dir, ::requested, ::crashed).also { middle.add(it.component) }
         revalidate()
     }
 
@@ -351,6 +352,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
             is PageRequest.OpenUrl -> if (isWebUrl(request.url)) BrowserUtil.browse(request.url) else notify("Only http and https links open from a session, not ${request.url}")
             is PageRequest.OpenFile -> openFile(request)
             is PageRequest.OpenDiff -> openDiff(request)
+            is PageRequest.OpenTurnDiff -> openTurnDiff(request)
             is PageRequest.OpenImage -> openImage(request)
             is PageRequest.Copy -> copyOut(request.text)
             is PageRequest.Enlarged -> {
@@ -396,6 +398,23 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
                 val diff = SimpleDiffRequest(title, contents.create(project, texts.before, type), contents.create(project, texts.after, type), "Before the edit", "After the edit")
                 FileEditorManagerEx.getInstanceEx(project)
                     .openFile(ChainDiffVirtualFile(SimpleDiffRequestChain(diff), title), null, FileEditorOpenOptions(requestFocus = true, reuseOpen = true, usePreviewTab = true))
+            }
+        }
+    }
+
+    private fun openTurnDiff(request: PageRequest.OpenTurnDiff) {
+        val project = tab.project
+        val dir = tab.dir
+        val host = checkNotNull(host) { "no session to take changes from" }
+        val turns = host.turns
+        val messages = host.messagesOf(request.turn)
+        inBackground {
+            val all = turnVersions(turns, request.turn, messages, tab.transcripts(), tab.profile.dir.resolve("file-history"))
+            val asked = all.filter { request.path == null || it.file.path == request.path }
+            check(asked.isNotEmpty()) { "turn ${request.turn} did not change ${request.path}" }
+            edt {
+                if (!project.isDisposed) FileEditorManagerEx.getInstanceEx(project)
+                    .openFile(turnDiffFile(project, asked, dir), null, FileEditorOpenOptions(requestFocus = true, reuseOpen = true, usePreviewTab = true))
             }
         }
     }

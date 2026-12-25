@@ -21,6 +21,7 @@ shows it. How it fits together is in `docs/internals/session-view.md`, "The tab"
   `pointsMessage`, `rewindConsequences`, `newSessionSettings`, `keptEffort`: when they are offered and what is said (`Points.COMPACTED` stands in `session-web/src/thread/points.ts` too).
 - `PageQueue.kt`: `PageQueue`, which joins the changes that wait for the page.
 - `EditDiff.kt`: `editTexts(patch, current)`, the two sides of an edit's diff.
+- `TurnDiffs.kt`: `turnDiff(versions, dir)` (`TurnDiff`), what a diff of a turn shows and says above it.
 - `ScreenText.kt`: `screenText(...)`, `requestText(request)`: the thread's end as plain lines, for the remote control.
 
 ## Invariants

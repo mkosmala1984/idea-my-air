@@ -26,6 +26,7 @@ import org.cef.handler.CefRequestHandlerAdapter
 import org.cef.network.CefRequest
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import javax.swing.JComponent
 import javax.swing.Timer
@@ -34,9 +35,9 @@ import javax.swing.Timer
  * A session's thread (`session/index.html`, built from `session-web/`) in a JCEF browser. What the page posts arrives at
  * [onRequest] on the EDT; it begins with [PageRequest.Ready], which is answered with [begin], and until then changes are
  * dropped. The page follows the IDE's theme and, once told by [restyle], the look the user set. It makes no request of its own (its Content-Security-Policy), and is never
- * left: links open only through [PageRequest.OpenUrl]. [onCrash] is told on the EDT when the page's process died.
+ * left: links open only through [PageRequest.OpenUrl]. Files in [dir] are named from there on. [onCrash] is told on the EDT when the page's process died.
  */
-class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Unit, private val onCrash: (String) -> Unit) {
+class SessionPage(parent: Disposable, private val dir: Path, private val onRequest: (PageRequest) -> Unit, private val onCrash: (String) -> Unit) {
     private val browser = JBCefBrowser()
     private val query = JBCefJSQuery.create(browser as JBCefBrowserBase)
 
@@ -118,7 +119,7 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
         try {
             val dark = dark()
             val look = look(dark)
-            send(changes.map { pageMessage(it, dark, look) })
+            send(changes.map { pageMessage(it, dark, look, dir) })
         } catch (e: RuntimeException) {
             // Nobody reads the Future, so an exception would vanish with it.
             thisLogger().error("Cannot show a session's thread", e)

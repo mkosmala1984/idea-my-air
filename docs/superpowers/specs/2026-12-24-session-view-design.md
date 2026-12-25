@@ -64,7 +64,9 @@ A turn:
 
 ```
 Turn   { id, prompt: { text, images: (number | null)[], time, pastes: [{ from, to }] } | null, state: "working" | "done" | "interrupted" | "failed",
-         started, ended | null, items: Item[] }
+         started, ended | null, items: Item[],
+         changes: { files: File[], partial } | null }
+File   { path, shown, state: "changed" | "created" | "deleted", added: number | null, removed: number | null }
 Item   { kind: "text", id, markdown, streaming }
        { kind: "tool", id, name, summary, state: "running" | "done" | "error" | "denied",
          input, result: string | null, truncated, patch: { file, hunks: [{ oldStart, newStart, lines }] } | null }
@@ -72,6 +74,8 @@ Item   { kind: "text", id, markdown, streaming }
 ```
 
 `images` has an entry for each image of the message: the number of claude's mark for it in the text (`[Image #3]`), or null when it is not certain which mark is its own. `pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. A notice of level `wake` (a message) or `task` (work of claude's own that ended) says what made claude work without a prompt and starts its turn; `short` stands for a long `text` until the notice is opened. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
+
+`changes` is null while the turn works and when it is not known to have changed a file. `path` is as claude named it, `shown` from the session's folder on when the file is in it. `added` and `removed` are the lines of the whole turn, both null when they are not known. `partial` is true when something ran that may have changed files claude does not record; the page then says that some may be missing.
 
 Plugin to page, `window.mySession.apply(json)`:
 
@@ -98,7 +102,7 @@ Look   { fontFamily: string | null, fontSize, textColor: "#rrggbb" | null,
 
 Page to plugin, `window.mySessionPost(json)`:
 
-- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `openImage { turn, index }` (from 0, of the images of the turn's prompt), `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), `rewind { turn }`, `newSession { turn, x, y }` and `promptMenu { turn, x, y }` (at that place of the page, in CSS pixels), each with its `type`.
+- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `openTurnDiff { turn, path | null }` (what the turn changed in one file of its list, or in all), `openImage { turn, index }` (from 0, of the images of the turn's prompt), `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), `rewind { turn }`, `newSession { turn, x, y }` and `promptMenu { turn, x, y }` (at that place of the page, in CSS pixels), each with its `type`.
 
 ## Order of work
 

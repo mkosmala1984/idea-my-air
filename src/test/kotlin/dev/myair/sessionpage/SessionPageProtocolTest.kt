@@ -7,6 +7,8 @@ import dev.myair.sessioninput.Rgb
 import dev.myair.sessioninput.SessionAppearance
 import dev.myair.sessioninput.SessionWidth
 import dev.myair.sessioninput.ThemeColor
+import dev.myair.sessionview.ChangedFile
+import dev.myair.sessionview.FileChange
 import dev.myair.sessionview.Hunk
 import dev.myair.sessionview.NoticeItem
 import dev.myair.sessionview.NoticeLevel
@@ -21,8 +23,10 @@ import dev.myair.sessionview.ToolState
 import dev.myair.sessionview.Turn
 import dev.myair.sessionview.TurnState
 import dev.myair.sessionview.pageMessage
+import dev.myair.sessionview.turnJson
 import org.junit.jupiter.api.assertThrows
 import java.io.File
+import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.test.Test
@@ -40,6 +44,7 @@ class SessionPageProtocolTest {
         "openUrl" to """{"type":"openUrl","url":"https://x.dev"}""" to PageRequest.OpenUrl("https://x.dev"),
         "openFile" to """{"type":"openFile","path":"a.kt","line":3}""" to PageRequest.OpenFile("a.kt", 3),
         "openDiff" to """{"type":"openDiff","turn":"t","item":"i"}""" to PageRequest.OpenDiff("t", "i"),
+        "openTurnDiff" to """{"type":"openTurnDiff","turn":"t","path":"E:\\a.kt"}""" to PageRequest.OpenTurnDiff("t", "E:\\a.kt"),
         "openImage" to """{"type":"openImage","turn":"t","index":1}""" to PageRequest.OpenImage("t", 1),
         "copy" to """{"type":"copy","text":"x"}""" to PageRequest.Copy("x"),
         "enlarged" to """{"type":"enlarged","open":true}""" to PageRequest.Enlarged(true),
@@ -60,11 +65,12 @@ class SessionPageProtocolTest {
             assertEquals(read, PageRequest.parse(sample.second))
         }
         assertEquals(PageRequest.OpenFile("a.kt", null), PageRequest.parse("""{"type":"openFile","path":"a.kt","line":null}"""))
+        assertEquals(PageRequest.OpenTurnDiff("t", null), PageRequest.parse("""{"type":"openTurnDiff","turn":"t","path":null}"""))
     }
 
     @Test
     fun `an unknown message, a missing field and one too many are refused`() {
-        for (bad in listOf("""{"type":"run","command":"x"}""", """{"type":"openUrl"}""", """{"type":"copy","text":3}""", """{"type":"copy","text":"x","more":1}""", """{"type":"openFile","path":"a"}""", """{"type":"openImage","turn":"t","index":"1"}""", """{"type":"openImage","turn":"t","index":0.5}"""))
+        for (bad in listOf("""{"type":"run","command":"x"}""", """{"type":"openUrl"}""", """{"type":"copy","text":3}""", """{"type":"copy","text":"x","more":1}""", """{"type":"openFile","path":"a"}""", """{"type":"openTurnDiff","turn":"t"}""", """{"type":"openTurnDiff","turn":"t","path":1}""", """{"type":"openImage","turn":"t","index":"1"}""", """{"type":"openImage","turn":"t","index":0.5}"""))
             assertThrows<IllegalArgumentException>(bad) { PageRequest.parse(bad) }
     }
 
@@ -75,13 +81,14 @@ class SessionPageProtocolTest {
             "t", Prompt("p", listOf(PromptImage("t", 0, 1, 3)), time, listOf(Paste(0, 1))), TurnState.WORKING, time, null,
             listOf(
                 TextItem("a", "m", true), NoticeItem("n", NoticeLevel.INFO, "x"),
-                ToolItem("e", "Edit", "s", ToolState.DONE, JsonObject(), patch = Patch("a.kt", listOf(Hunk(1, 1, listOf("+a"))))),
+                ToolItem("e", "Edit", "s", ToolState.DONE, JsonObject(), patch = Patch("a.kt", listOf(Hunk(1, 1, listOf("+a")))), changes = listOf(FileChange("E:\\p\\a.kt", FileChange.Kind.CREATE, null, "a"))),
             ),
         )
         val look = pageLook(SessionAppearance(), true, 14)
+        val dir = Path.of("E:/p")
         val sent = listOf(
-            pageMessage(ThreadChange.Reset(listOf(turn)), true, look), pageMessage(ThreadChange.TurnChanged(turn), true, look),
-            pageMessage(ThreadChange.Delta("t", "a", "x"), true, look), themeMessage(true, look), closeEnlargedMessage(), pointsMessage(Points(null, "x", "t")),
+            pageMessage(ThreadChange.Reset(listOf(turn)), true, look, dir), pageMessage(ThreadChange.TurnChanged(turn), true, look, dir),
+            pageMessage(ThreadChange.Delta("t", "a", "x"), true, look, dir), themeMessage(true, look), closeEnlargedMessage(), pointsMessage(Points(null, "x", "t")),
         ).associateBy { it["type"].asString }
         val expected = table("toPage")
         assertEquals(expected.keySet(), sent.keys)
@@ -92,6 +99,13 @@ class SessionPageProtocolTest {
 
         val written = sent.getValue("turn").getAsJsonObject("turn")
         assertEquals(contract.names("turn"), written.keySet())
+        assertTrue(written["changes"].isJsonNull)
+        val changes = turnJson(turn.copy(state = TurnState.DONE), dir).getAsJsonObject("changes")
+        assertEquals(contract.names("changes"), changes.keySet())
+        val file = changes.getAsJsonArray("files").single().asJsonObject
+        assertEquals(contract.names("changedFile"), file.keySet())
+        assertEquals("a.kt", file["shown"].asString)
+        assertEquals(contract.names("fileStates"), ChangedFile.State.entries.map { it.wire }.toSet())
         assertEquals(contract.names("prompt"), written.getAsJsonObject("prompt").keySet())
         assertEquals(contract.names("paste"), written.getAsJsonObject("prompt").getAsJsonArray("pastes")[0].asJsonObject.keySet())
         val items = written.getAsJsonArray("items").map { it.asJsonObject }.associateBy { it["kind"].asString }

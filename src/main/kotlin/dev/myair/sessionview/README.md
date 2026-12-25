@@ -27,7 +27,10 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 - `Prompt.kt`: `Prompt` (`Prompt.of` reads one with claude's marks around pasted text) and `Paste`.
 - `PromptImages.kt`: `PromptImage` (which image of which message), `readImage(transcripts, image)`, `checkedImage(bytes)`, `OpenedImage`, `NoImage` (why one cannot be shown).
 - `Turn.kt`: `Turn`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,
-  `pageMessage(change, dark, look)`, `turnJson(turn)`, `MAX_RESULT_CHARS`.
+  `pageMessage(change, dark, look, dir)`, `turnJson(turn, dir)`, `MAX_RESULT_CHARS`.
+- `FileChange.kt`: `FileChange` and `FileHunk`, what one tool call did to a file, read from its result. `NetChange.kt`: several of them on one file as one (internal).
+- `TurnChanges.kt`: `TurnChanges` and `ChangedFile` (`Turn.changes`), `shownPath(path, dir)`.
+- `TurnContents.kt`: `turnVersions(turns, id, messages, transcripts, backups)`: what the changed files held before and after a turn (`FileVersions`, `FileContent`).
 - `Wake.kt`: what started a turn without a prompt and its notice, `CommandName.kt`: `shortCommand`, a command's short name there (both internal). `Rewound.kt`: `rewoundLines`, the lines of a
   transcript a rewind left behind (internal).
 - `UserText.kt`, `Json.kt`: internal helpers.

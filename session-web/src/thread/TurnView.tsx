@@ -3,6 +3,7 @@ import type { Item, Prompt, ToolItem, Turn } from "../protocol";
 import { useActions } from "../actions";
 import { LookContext } from "../look";
 import { Markdown } from "../markdown/Markdown";
+import { ChangedFiles } from "./ChangedFiles";
 import { DiffView } from "./DiffView";
 import { useFold } from "./folds";
 import { Given, givenPlace } from "./Given";
@@ -30,6 +31,7 @@ export const TurnView = memo(function TurnView({ turn }: { turn: Turn }) {
         </Fragment>
       ))}
       <Ending turn={turn} given={place === "ending" && given} />
+      <ChangedFiles turn={turn} given={place === "files" && given} />
       {place === "after" && given}
     </>
   );

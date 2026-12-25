@@ -77,6 +77,7 @@ export function estimate(turn: Turn, width: number, fontSize: number, showWork: 
     }
   }
   if (showWork && turn.items.some((item) => item.kind === "tool")) height += line + fontSize;
+  if (turn.changes) height += line + fontSize * 0.8;
   for (const item of shownItems(turn, showWork)) {
     if (item.kind === "text") height += lines(item.markdown) * line;
     else if (item.kind === "notice" && (item.level === "wake" || item.level === "task")) height += line;

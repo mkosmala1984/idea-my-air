@@ -133,6 +133,7 @@ export function sampleTurns(): Turn[] {
         tool("t1e", "mcp__idea__search_symbol", "ScanCache", { q: "ScanCache", limit: 5 }, { result: "[]" }),
         text("t1f", ANSWER),
       ],
+      changes: null,
     },
     {
       id: "t2", prompt: { text: "Fix it: the cache first, then the scan in the background.", images: [], time: at(4 * MINUTE), pastes: [] },
@@ -146,21 +147,29 @@ export function sampleTurns(): Turn[] {
         { kind: "notice", id: "t2f", level: "info", text: "The context was compacted.", short: null },
         text("t2g", "The list now shows **at once** from the cache, and the scan fills it in the background."),
       ],
+      changes: {
+        files: [
+          { path: PATH, shown: "src/main/kotlin/dev/myair/claude/ClaudeSessionScanner.kt", state: "changed", added: 3, removed: 2 },
+          { path: LONG_PATCH.file, shown: "src/test/kotlin/dev/myair/claude/ClaudeSessionScannerTest.kt", state: "created", added: 48, removed: 0 },
+          { path: "E:/dev/projects/my-air/notes.md", shown: "notes.md", state: "deleted", added: null, removed: null },
+        ],
+        partial: true,
+      },
     },
     {
       id: "t3", prompt: { text: "Run the whole test suite.", images: [], time: at(9 * MINUTE), pastes: [] }, state: "interrupted", started: at(9 * MINUTE), ended: at(9 * MINUTE + 12_000),
-      items: [text("t3a", "Running all of them now, it takes about")],
+      items: [text("t3a", "Running all of them now, it takes about")], changes: null,
     },
     {
       id: "t4", prompt: { text: `Here is the log:\n${Array.from({ length: 30 }, (_, i) => `2026-12-24 14:0${i % 10}:11 INFO  scanned directory ${i + 1}`).join("\n")}`, images: [null], time: at(12 * MINUTE), pastes: [] },
       state: "failed", started: at(12 * MINUTE), ended: at(12 * MINUTE + 3000),
-      items: [{ kind: "notice", id: "t4a", level: "error", text: "API error 529: overloaded. Try again in a moment.", short: null }],
+      items: [{ kind: "notice", id: "t4a", level: "error", text: "API error 529: overloaded. Try again in a moment.", short: null }], changes: null,
     },
     {
       id: "t5", prompt: null, state: "done", started: at(14 * MINUTE), ended: at(14 * MINUTE + 7000),
-      items: [text("t5a", "The background task has finished: **412 tests passed**.")],
+      items: [text("t5a", "The background task has finished: **412 tests passed**.")], changes: null,
     },
-    { id: "t6", prompt: { text: "Show me the runs as charts.", images: [], time: at(16 * MINUTE), pastes: [] }, state: "done", started: at(16 * MINUTE), ended: at(16 * MINUTE + 9000), items: [text("t6a", FIGURES)] },
+    { id: "t6", prompt: { text: "Show me the runs as charts.", images: [], time: at(16 * MINUTE), pastes: [] }, state: "done", started: at(16 * MINUTE), ended: at(16 * MINUTE + 9000), items: [text("t6a", FIGURES)], changes: null },
   ];
 }
 
@@ -205,7 +214,7 @@ See [the docs](https://code.claude.com/docs) for the transcript format.`,
 export async function streamTurn(apply: (message: PluginMessage) => void, id = "live", stepMs = 30): Promise<void> {
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const now = () => new Date().toISOString();
-  let turn: Turn = { id, prompt: { text: "Does the panel need a change too?", images: [], time: now(), pastes: [] }, state: "working", started: now(), ended: null, items: [] };
+  let turn: Turn = { id, prompt: { text: "Does the panel need a change too?", images: [], time: now(), pastes: [] }, state: "working", started: now(), ended: null, items: [], changes: null };
   const put = (change: Partial<Turn>) => apply({ type: "turn", turn: (turn = { ...turn, ...change }) });
   const item = (next: Item) => put({ items: [...turn.items.filter((i) => i.id !== next.id), next] });
   const write = async (itemId: string, markdown: string) => {
@@ -227,7 +236,7 @@ export async function streamTurn(apply: (message: PluginMessage) => void, id = "
   await run(tool("s2", "Read", "SessionsPanel.kt", { file_path: "E:/dev/projects/my-air/src/main/kotlin/dev/myair/toolwindow/SessionsPanel.kt" }, { result: "class SessionsPanel" }));
   await run(tool("s3", "Edit", "ClaudeSessionScanner.kt", { file_path: PATH }, { result: "The file has been updated.", patch: PATCH }));
   await write("s4", STREAMED[1]);
-  put({ state: "done", ended: now() });
+  put({ state: "done", ended: now(), changes: { files: [{ path: PATH, shown: "src/main/kotlin/dev/myair/claude/ClaudeSessionScanner.kt", state: "changed", added: 3, removed: 2 }], partial: false } });
 }
 
 export function showSample(win: Window) {

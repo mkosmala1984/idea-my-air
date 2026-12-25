@@ -46,7 +46,8 @@ async function open(hash, viewport = { width: 1200, height: 900 }) {
     // A diagram is in a shadow tree of its own.
     window.drawings = (within = document) => [...within.querySelectorAll(".picture")].map((e) => e.shadowRoot.querySelector("svg"));
     window.look = (changes) => ({ fontFamily: null, fontSize: 14, textColor: null, codeFamily: null, codeColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812, copySelection: true, showWork: true, ...changes });
-    window.send = (message) => mySession.apply(JSON.stringify(message));
+    const whole = (turn) => ({ changes: null, ...turn });
+    window.send = (message) => mySession.apply(JSON.stringify({ ...message, ...(message.turns && { turns: message.turns.map(whole) }), ...(message.type === "turn" && { turn: whole(message.turn) }) }));
   });
   await page.goto(`${PAGE}#${hash}`);
   await page.waitForSelector(".turn");
@@ -1340,7 +1341,7 @@ async function long(name, figures) {
       : `\`\`\`mermaid\nflowchart ${i % 8 ? "LR" : "TD"}\n  A[Step ${i}] --> B{Is it ${i}?}\n  B -->|yes| C[Write ${i}]\n  B -->|no| D[(Store)]\n  C --> D\n  D --> E[Done]\n\`\`\`\n\n`;
     const text = "word ".repeat(120);
     const time = new Date().toISOString();
-    const thread = Array.from({ length: 500 }, (_, i) => ({ id: `m${i}`, prompt: { text: `Prompt ${i + 1}`, images: [], time, pastes: [] }, state: "done", started: time, ended: time,
+    const thread = Array.from({ length: 500 }, (_, i) => ({ id: `m${i}`, prompt: { text: `Prompt ${i + 1}`, images: [], time, pastes: [] }, state: "done", started: time, ended: time, changes: null,
       items: [{ kind: "text", id: "a", streaming: false, markdown: `${text}\n\n${figure(i)}${"- item\n".repeat(i % 30)}\n\`\`\`kotlin\n${"val a = 1\n".repeat((i * 7) % 40)}\`\`\`\n\n${text}` }] }));
     const json = JSON.stringify({ type: "reset", turns: thread, dark: false, look: look() });
     const from = performance.now();
@@ -1617,7 +1618,45 @@ async function pointing() {
   }
 }
 
-const parts = { pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+/** The files a turn changed: quiet, below the answer, within a narrow page, in both looks and with the work hidden. */
+async function changedFiles() {
+  for (const theme of ["light", "dark"]) for (const width of [1000, 420]) {
+    const { page, errors, close } = await open(`t=${theme}&stream=0`, { width, height: 760 });
+    await page.evaluate(async () => {
+      const time = new Date(Date.now() - 60000).toISOString();
+      const dirs = "src/main/kotlin/dev/myair/some/rather/long/directory/of/a/package/";
+      const file = (i) => ({ path: `E:\\p\\${i}`, shown: `${i % 3 ? dirs : ""}${["Scanner.kt", "page.tsx", "README.md", "a-very-long-name-of-a-file-that-hardly-fits-a-narrow-page.json"][i % 4].replace(".", `${i}.`)}`, state: ["changed", "created", "changed", "deleted"][i % 4], added: i === 5 ? null : i * 3, removed: i === 5 ? null : i });
+      const turn = (id, n, partial) => ({ id, prompt: { text: `Change ${n} files`, images: [], time, pastes: [] }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", markdown: "The files are changed, and the tests pass.", streaming: false }], changes: { files: Array.from({ length: n }, (_, i) => file(i)), partial } });
+      send({ type: "reset", dark: document.documentElement.dataset.theme === "dark", look: look(), turns: [turn("one", 1, false), turn("many", 24, true)] });
+      for (let i = 0; i < 4; i++) await frame();
+    });
+    const many = page.locator('[data-turn="many"] .changes');
+    const closed = await many.evaluate((e) => ({ height: e.getBoundingClientRect().height, line: e.querySelector(".fold").getBoundingClientRect().height, given: getComputedStyle(e.querySelector(".given")).position }));
+    await shot(page, `files-${theme}-${width}-closed`);
+    await many.locator(".fold").click();
+    await many.locator("li").nth(1).hover();
+    await page.waitForTimeout(150);
+    const open_ = await many.evaluate((e) => ({
+      rows: e.querySelectorAll("li").length,
+      sideways: scroller().scrollWidth - scroller().clientWidth,
+      out: [...e.querySelectorAll("li > *")].filter((x) => x.getBoundingClientRect().right > document.querySelector(".prompt").getBoundingClientRect().right + 1).length,
+      high: [...e.querySelectorAll("li")].filter((x) => x.getBoundingClientRect().height > 32).length,
+      names: [...e.querySelectorAll(".name")].filter((x) => x.textContent.length < 14 && (x.scrollWidth > x.clientWidth || x.offsetWidth > x.parentElement.offsetWidth)).length,
+    }));
+    await shot(page, `files-${theme}-${width}-open`);
+    await many.locator("li .changed-file").first().click();
+    await many.locator("li .quiet").first().click();
+    await page.locator('[data-turn="one"] .line > .quiet').click();
+    const asked = await page.evaluate(() => posted.filter((m) => m.type !== "ready").map((m) => `${m.type} ${m.turn ?? ""} ${m.path}`));
+    check(`${theme} ${width}: the files of a turn are one line, open to ten rows of one line within the page`, closed.height < 40 && open_.rows === 10 && open_.sideways === 0 && open_.out === 0 && open_.high === 0 && open_.names === 0, { closed, open_ });
+    check(`${theme} ${width}: a file asks for its diff and itself, the line for all; no errors`, asked.length === 3 && asked[0].startsWith("openTurnDiff many E:") && asked[1].startsWith("openFile  E:") && asked[2] === "openTurnDiff one null" && errors.length === 0, { asked, errors });
+    await page.evaluate(async () => { send({ type: "theme", dark: document.documentElement.dataset.theme === "dark", look: look({ showWork: false }) }); await frame(); await frame(); });
+    check(`${theme} ${width}: the line stays when claude's work is hidden`, await page.evaluate(() => document.querySelectorAll(".changes").length) === 2);
+    await close();
+  }
+}
+
+const parts = { changedFiles, pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

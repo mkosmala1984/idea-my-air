@@ -521,15 +521,17 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         val id = block.required("tool_use_id")
         val known = tool(id) ?: return onProblem("a result of the unknown tool call $id", IllegalStateException(block.toString().take(300)))
         val text = resultText(block)
+        val state = when {
+            denied -> ToolState.DENIED
+            block.flag("is_error") -> ToolState.ERROR
+            else -> ToolState.DONE
+        }
         put(
             toolTurns.getValue(id),
             known.copy(
-                state = when {
-                    denied -> ToolState.DENIED
-                    block.flag("is_error") -> ToolState.ERROR
-                    else -> ToolState.DONE
-                },
+                state = state,
                 result = text.take(MAX_RESULT_CHARS), truncated = text.length > MAX_RESULT_CHARS, patch = details?.let(::patch),
+                changes = if (state == ToolState.DONE && details != null) fileChanges(known.name, known.input, details) else emptyList(),
             ),
         )
         if (toolTurns[id] == current) ending = null
