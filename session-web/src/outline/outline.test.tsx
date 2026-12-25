@@ -124,6 +124,18 @@ describe("the list in the page", () => {
     expect(told().at(-1)).toEqual({ type: "outlining", open: false, back: true });
   });
 
+  it("says when the page went elsewhere, for the plugin to have it painted anew, and only then", () => {
+    page.reset(...many(5));
+    const jumps = () => page.posted.filter((m) => m.type === "jumped").length;
+    toggle();
+    key("ArrowUp");
+    key("Escape");
+    expect(jumps()).toBe(0);
+    toggle();
+    act(() => rows()[1].click());
+    expect(jumps()).toBe(1);
+  });
+
   it("marks the message being read and offers it, and the one gone to when it is opened again", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const turn = this.dataset.turn;
@@ -205,7 +217,7 @@ describe("the list in the page", () => {
       window.dispatchEvent(new Event("blur"));
       vi.advanceTimersByTime(1000);
     });
-    // Away and back again, as when the search closes for it.
+    // Away and back again, as whenever the plugin gives the page the keyboard.
     leave();
     expect(list()).not.toBeNull();
     focus.mockReturnValue(false);
@@ -255,11 +267,27 @@ describe("the list in the page", () => {
     page.apply({ type: "find", step: 0 });
     expect(list()).toBeNull();
     expect((document.activeElement as HTMLInputElement).placeholder).toBe("Find in the conversation");
+    // The plugin hears of the new one first, else it would take the keyboard away from the page in between.
+    expect(told().filter((m) => m.type !== "jumped")).toEqual([
+      { type: "finding", open: true },
+      { type: "outlining", open: true, back: false }, { type: "finding", open: false },
+      { type: "finding", open: true }, { type: "outlining", open: false, back: false },
+    ]);
     // Neither is open any more once this one closes, so the page follows its end again.
     key("Escape");
     const scrolls = vi.spyOn(HTMLElement.prototype, "scrollTop", "set");
     page.apply({ type: "turn", turn: said("b", "Two") });
     expect(scrolls).toHaveBeenCalled();
+  });
+
+  it.each([1, -1] as const)("closes for the search that a step (%i) opens too", (step) => {
+    page.reset(said("a", "One"));
+    toggle();
+    page.apply({ type: "find", step });
+    expect([list(), page.root.querySelector(".find") === null]).toEqual([null, false]);
+    key("Escape");
+    expect(page.root.querySelector(".find")).toBeNull();
+    expect(told().some((m) => m.type === "interrupt")).toBe(false);
   });
 
   it("marks images and pasted text, and writes nothing of a message as HTML nor copies any", () => {

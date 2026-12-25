@@ -38,7 +38,7 @@ import javax.swing.Timer
  * left: links open only through [PageRequest.OpenUrl]. Files in [dir] are named from there on. [onCrash] is told on the EDT when the page's process died.
  */
 class SessionPage(parent: Disposable, private val dir: Path, private val onRequest: (PageRequest) -> Unit, private val onCrash: (String) -> Unit) {
-    private val browser = JBCefBrowser()
+    private val browser = JBCefBrowser.createBuilder().setOSRHandlerFactory(WholeFrames.Factory).build()
     private val query = JBCefJSQuery.create(browser as JBCefBrowserBase)
 
     // One thread keeps the messages in order; a long thread's JSON takes too long for the EDT and the host's lock.
@@ -48,10 +48,8 @@ class SessionPage(parent: Disposable, private val dir: Path, private val onReque
     private var scheduled = false
 
     /**
-     * After a change of size JCEF starts an empty image and copies into it only what the browser painted anew
-     * (`JBCefOsrHandler.onPaint`): while an answer grows that may be its last paragraph, with the rest of the page blank until
-     * something repaints it. After a jump to a far place of the thread the old place can stay there in the same way, all of it but
-     * some lines. So the whole page is asked for once the size, or the place, holds still.
+     * The whole page is asked for once its size, its theme or the place in the thread holds still. What the platform lost of the
+     * frames in between is [WholeFrames]' concern; this is for what the browser itself did not paint.
      */
     private val repainting = Timer(REPAINT_MS) { if (!browser.isDisposed) browser.cefBrowser.invalidate() }.apply { isRepeats = false }
 

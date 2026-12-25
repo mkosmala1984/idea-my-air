@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { flushSync } from "react-dom";
 import { useActions } from "../actions";
 import { isEnlarged } from "../figures";
+import { closeOutline } from "../outline/ask";
 import type { Thread } from "../store";
 import { bring } from "../thread/bring";
 import type { Folds } from "../thread/folds";
@@ -137,6 +138,9 @@ export function Find({ thread, view }: { thread: Thread; view: FindView }) {
   };
 
   const show = () => {
+    // Before what it takes the place of closes, so the plugin leaves the keyboard here.
+    post({ type: "finding", open: true });
+    closeOutline();
     const selection = getSelection()!;
     const selected = selection.isCollapsed || !view.scroller().contains(selection.anchorNode) ? "" : selection.toString();
     const text = selected.trim() !== "" && !selected.includes("\n") && selected.length <= 200 ? selected : query;
@@ -146,7 +150,6 @@ export function Find({ thread, view }: { thread: Thread; view: FindView }) {
       setOpen(true);
       setQuery(text);
     });
-    post({ type: "finding", open: true });
     feed();
     search.ask(text);
     mark();
