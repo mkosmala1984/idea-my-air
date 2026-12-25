@@ -81,6 +81,7 @@ public class SandboxUi {
         serve(server, "/type", args -> onEdt(() -> type(window(args), args.get("text"))));
         serve(server, "/drop", args -> onEdt(() -> drop(window(args), args)));
         serve(server, "/action", args -> onEdt(() -> action(window(args), args.get("id"))));
+        serve(server, "/edit", SandboxUi::edit);
         serve(server, "/size", args -> onEdt(() -> {
             window(args).setSize(Integer.parseInt(args.get("width")), Integer.parseInt(args.get("height")));
             return "sized";
@@ -394,6 +395,39 @@ public class SandboxUi {
         Component from = window.getMostRecentFocusOwner() == null ? window : window.getMostRecentFocusOwner();
         type.getMethod("tryToExecute", actionType, InputEvent.class, Component.class, String.class, boolean.class).invoke(manager, action, null, from, "MainMenu", false);
         return "ran " + id;
+    }
+
+    /** file=<path, or a jar:// address> opened in a code editor with lines=<first-last> selected up to the start of the line after them; without lines the selection goes. project=<number> of the open project, 0 without it. */
+    private static String edit(Map<String, String> args) throws Exception {
+        var address = args.get("file").contains("://") ? args.get("file") : "file://" + args.get("file").replace('\\', '/');
+        var files = ide("vfs.VirtualFileManager");
+        // Off the EDT, where the IDE would log it as a slow operation.
+        var file = files.getMethod("refreshAndFindFileByUrl", String.class).invoke(files.getMethod("getInstance").invoke(null), address);
+        if (file == null) throw new IllegalArgumentException("no file " + address);
+        return onEdt(() -> "opened " + address + edit(file, args));
+    }
+
+    private static String edit(Object file, Map<String, String> args) throws Exception {
+        var managerType = ide("project.ProjectManager");
+        var project = ((Object[]) managerType.getMethod("getOpenProjects").invoke(managerType.getMethod("getInstance").invoke(null)))[Integer.parseInt(args.getOrDefault("project", "0"))];
+        var place = ide("fileEditor.OpenFileDescriptor").getConstructor(ide("project.Project"), ide("vfs.VirtualFile"), int.class, int.class).newInstance(project, file, 0, 0);
+        var editors = ide("fileEditor.FileEditorManager");
+        var editor = editors.getMethod("openTextEditor", ide("fileEditor.OpenFileDescriptor"), boolean.class).invoke(editors.getMethod("getInstance", ide("project.Project")).invoke(null, project), place, true);
+        var selection = ide("editor.Editor").getMethod("getSelectionModel").invoke(editor);
+        var selections = ide("editor.SelectionModel");
+        if (!args.containsKey("lines")) {
+            selections.getMethod("removeSelection").invoke(selection);
+            return "";
+        }
+        var lines = args.get("lines").split("-");
+        var document = ide("editor.Editor").getMethod("getDocument").invoke(editor);
+        var start = ide("editor.Document").getMethod("getLineStartOffset", int.class);
+        selections.getMethod("setSelection", int.class, int.class).invoke(selection, start.invoke(document, Integer.parseInt(lines[0]) - 1), start.invoke(document, Integer.parseInt(lines[lines.length - 1])));
+        return ", selected: " + selections.getMethod("getSelectedText").invoke(selection);
+    }
+
+    private static Class<?> ide(String name) throws ClassNotFoundException {
+        return Class.forName("com.intellij.openapi." + name, true, ideLoader());
     }
 
     /** name=<a theme as Settings lists it>, such as Light or Dark; an unknown one answers with the names. */

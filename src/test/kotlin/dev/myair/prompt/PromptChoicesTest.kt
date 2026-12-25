@@ -25,6 +25,16 @@ class PromptChoicesTest {
     }
 
     @Test
+    fun `a configuration picked for a session of an existing worktree leaves it there unless it brings a place of its own`() {
+        val opened = choiceOf(DEFAULT_PRESET).copy(existing = true, project = "E:/dev/app")
+        val haiku = Preset("Haiku", "haiku", "low")
+        assertEquals(Choice(haiku, "haiku", "low", false, project = "E:/dev/app", existing = true), inPlaceOf(opened, choiceOf(haiku)))
+        assertEquals(choiceOf(review), inPlaceOf(opened, choiceOf(review)))
+        val elsewhere = Preset("Elsewhere", project = "E:/dev/shop")
+        assertEquals(choiceOf(elsewhere), inPlaceOf(opened, choiceOf(elsewhere)))
+    }
+
+    @Test
     fun `the last choices win over the last configuration's own, and a gone configuration gives way to the first`() {
         assertEquals(Choice(review, "fable", "high", false), restore(presets, LastChoice("Review", "fable", null, false)))
         assertEquals(choiceOf(DEFAULT_PRESET), restore(presets, LastChoice(null, null, null, null)))
