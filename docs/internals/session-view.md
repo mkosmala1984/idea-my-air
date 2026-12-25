@@ -271,7 +271,7 @@ Under a turn that has ended stands one line with the files it changed (`ChangedF
 - They come from the transcript: `originalFile` of the edit (null there, though not in the stream, for a file over 10 000 characters), the `content` of a write, else a neighbouring edit's content with the patch applied or taken back.
 - For a large file claude's own backup is taken, `<profile>/file-history/<session>/<name>`, which `file-history-snapshot` and `file-history-delta` lines name: only one of the turn's own message, or one taken right before the edit, and only while nothing known changed the file since. claude deletes old backups.
 - In the patches of the edit tools the tabs a line begins with are two spaces each. So an edit is redone with its `oldString` and `newString` and the patch only checks it; a patch that may have lost tabs is not taken back.
-- What cannot be known exactly is not guessed: the diff then has the changed parts alone, and its titles say so. A file claude only named shows a sentence instead. When something else changed the file between two edits of the turn, the right title says that its changes are in there.
+- What cannot be known exactly is not guessed: the diff then has the changed parts alone, without line numbers, and its titles say so. A file claude only named shows a sentence instead. When something else changed the file between two edits of the turn, the right title says that its changes are in there.
 
 `TranscriptMessages` also compares, for real transcripts, the counted lines with a diff of the contents, which come from other fields.
 

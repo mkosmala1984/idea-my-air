@@ -23,6 +23,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.impl.EditorComponentImpl
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
@@ -47,7 +48,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import java.awt.BorderLayout
+import java.awt.Dimension
 import java.awt.event.ActionEvent
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
 import java.util.concurrent.TimeUnit
 import javax.swing.AbstractAction
 import javax.swing.Action
@@ -135,7 +139,17 @@ private class RemarkField(val remark: Remark, val new: Boolean, private val diff
         return JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             isOpaque = false
             add(caption(remark, true), BorderLayout.NORTH)
-            add(CodeReviewCommentTextFieldFactory.createIn(scope, this@RemarkField, actions), BorderLayout.CENTER)
+            val field = CodeReviewCommentTextFieldFactory.createIn(scope, this@RemarkField, actions)
+            val editor = checkNotNull(UIUtil.findComponentOfType(field, EditorComponentImpl::class.java)) { "no text field for a remark" }.editor
+            // The text comes into the field only after it is made.
+            editor.contentComponent.addFocusListener(object : FocusAdapter() {
+                override fun focusGained(e: FocusEvent) {
+                    editor.contentComponent.removeFocusListener(this)
+                    editor.selectionModel.removeSelection()
+                    editor.caretModel.moveToOffset(editor.document.textLength)
+                }
+            })
+            add(field, BorderLayout.CENTER)
         }
     }
 
@@ -147,7 +161,18 @@ private class RemarkField(val remark: Remark, val new: Boolean, private val diff
 /** Something about a remark below a line of an editor. */
 private class RemarkInlay(override val key: Any, line: Int, override val isVisible: StateFlow<Boolean>, private val build: (CoroutineScope) -> JComponent) : CodeReviewInlayModel {
     override val line: StateFlow<Int?> = MutableStateFlow(line)
-    fun component(scope: CoroutineScope): JComponent = CodeReviewCommentUIUtil.createEditorInlayPanel(build(scope).apply { border = JBUI.Borders.empty(8, 12) })
+    fun component(scope: CoroutineScope): JComponent = CodeReviewCommentUIUtil.createEditorInlayPanel(Narrowing(build(scope)))
+}
+
+/** Wrapped text asks for at least the width it has, which kept an inlay as wide as its editor once was. */
+private class Narrowing(content: JComponent) : JPanel(BorderLayout()) {
+    init {
+        isOpaque = false
+        border = JBUI.Borders.empty(8, 12)
+        add(content, BorderLayout.CENTER)
+    }
+
+    override fun getMinimumSize() = Dimension(0, super.getMinimumSize().height)
 }
 
 /** The remarks of one [editor], whose lines [toLine] and [toLocation] translate from and to those of the two sides. */

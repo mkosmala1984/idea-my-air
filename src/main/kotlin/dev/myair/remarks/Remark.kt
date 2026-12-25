@@ -25,7 +25,8 @@ data class Remark(
         val many = last > first
         val numbers = if (!whole) "" else if (many) " ${first + 1}-${last + 1}" else " ${first + 1}"
         val lines = if (many) "lines" else "line"
-        return if (removed) "removed $lines$numbers" else "$lines$numbers"
+        val one = if (many || whole) "" else "a "
+        return if (removed) "${one}removed $lines$numbers" else "$one$lines$numbers"
     }
 }
 

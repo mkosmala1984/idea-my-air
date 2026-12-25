@@ -52,7 +52,7 @@ class RemarksMessageTest {
     @Test fun `the parts of a file give no line numbers`() {
         val text = message(remark(RemarkSide.AFTER, 1, 2, "x", file(whole = false)), remark(RemarkSide.BEFORE, 1, 1, "y", file(whole = false)), now = FileNow.CHANGED)
         assertContains(text, "src/a.kt, lines, numbers unknown")
-        assertContains(text, "src/a.kt, removed line, numbers unknown")
+        assertContains(text, "src/a.kt, a removed line, numbers unknown")
         assertContains(text, "(go by the quoted text)")
         assertFalse(Regex("a\\.kt:\\d|lines? \\d|numbers are|line numbers").containsMatchIn(text), text)
     }
