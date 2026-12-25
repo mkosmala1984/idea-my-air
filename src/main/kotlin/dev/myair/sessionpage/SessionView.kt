@@ -45,6 +45,7 @@ import dev.myair.sessionview.SessionInfo
 import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.ToolItem
 import dev.myair.sessionview.UserMessage
+import dev.myair.sessionview.UnknownNews
 import dev.myair.store.Homes
 import dev.myair.store.SessionSettingsStore
 import java.awt.BorderLayout
@@ -225,9 +226,10 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
         warn(problem, "Start Again" to tab::startAgain, "Open in Terminal" to tab::openInTerminal)
     }
 
-    /** Something of the conversation could not be read; the session goes on. */
+    /** Something of the conversation could not be read; the session goes on. What is only news of claude's is told to the log alone. */
     fun problem(text: String, cause: Throwable) {
         thisLogger().error(text, cause)
+        if (cause is UnknownNews) return
         edt { warn("My Air could not read a part of this session: $text", "Open in Terminal" to tab::openInTerminal, "Hide" to ::hideWarning) }
     }
 

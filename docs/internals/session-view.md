@@ -39,7 +39,19 @@
 - `stream_event` holds the API's partial events. The whole block follows as an `assistant` line, one per block, before its `content_block_stop`; its uuid is that of the transcript line.
 - `result` ends a turn. Interrupted: subtype `error_during_execution`, `terminal_reason` `aborted_streaming` or `aborted_tools`, after a user line `[Request interrupted by user...]`. An API error is a `result` with subtype `success` and `is_error`, after a `<synthetic>` assistant line with `is_api_error_message`.
 - `parent_tool_use_id` marks what a subagent says and does; the thread leaves it out, as the main transcript has it in another file.
-- A kind this build does not know is reported once through `OnProblem` and shows nothing.
+- A kind this build does not know shows nothing and is reported once per session through `OnProblem`; see [Kinds of messages](#kinds-of-messages).
+
+## Kinds of messages
+
+The kinds come from the types of `@anthropic-ai/claude-agent-sdk` 0.3.358 (`sdk.d.ts`, the release of claude 2.1.358: `SDKMessage`, `StdoutMessage`, `SDKControlRequest`), the names in claude's binary, which has some the types leave out, and what recordings and real transcripts hold. For a new claude compare the types of the SDK release with the same last number.
+
+- **Shown:** `informational`, `compact_boundary`, `model_refusal_fallback` (the notice claude words itself: another model answers from here on), `local_command_output` (as the output of a command), and `session_writes_lost` when the transcript lost lines, which is told nowhere else.
+- **Used:** the `task_*` ones and `background_tasks_changed` (what woke claude), `init`, `status`, `command_lifecycle`, `conversation_reset`.
+- **Ignored, as the thread has nothing to show from them:** `vcs_state_changed` (`kind`, `branch`, `cwd`; it comes before the result of a tool that made a commit, not for `checkout -b` nor for a branch switched outside), `permission_denied` (the tool's result says it), `model_refusal_no_fallback` (an error in the answer says it), `mirror_error` (only for a host that keeps transcripts itself), `memory_recall`, `notification` (a passing line of the terminal), `active_goal`, `per_turn_effort_changed`, and progress of claude's own. `shell_cwd` and `task_list_status` are named in the binary only and never came in a recording.
+- **Content blocks:** `fallback` and `compaction` are marks a `system` line tells in words. In a message of the user only text, images and tool results are known.
+- **Control requests:** `can_use_tool` is answered by the user. `elicitation` (an MCP server asks for input), `request_user_dialog`, `hook_callback`, `mcp_message` and any other are refused with an error and a notice. The last three come only to a host that offered them at `initialize`, which ours does not.
+
+**What the user is told.** An unknown `system` message or line goes to the IDE's log as an error, for us, and nowhere else (`UnknownNews`): claude tells of itself there, new ones come with every release, and the SDK's own rule is to ignore them. An unknown type of message, an unknown content block, an unknown line of the transcript's tree with a `message`, and a line that cannot be read also bring up the bar "could not read a part of this session", since each may be something said in the conversation that the thread now lacks.
 
 ## What happens to a message sent while claude works
 

@@ -325,6 +325,56 @@ class SessionThreadTest {
         assertEquals(listOf("unknown claude stream message brand_new"), problems)
     }
 
+    private fun problemsOf(read: (SessionThread) -> Unit): List<Pair<String, Boolean>> {
+        val problems = mutableListOf<Pair<String, Boolean>>()
+        read(SessionThread({ problem, cause -> problems += problem.substringAfterLast(' ') to (cause is UnknownNews) }))
+        return problems
+    }
+
+    private fun SessionThread.eventOf(json: String) = event(JsonParser.parseString(json).asJsonObject)
+
+    @Test fun `news of claude's own nobody knows are no lost part of the conversation`() {
+        val live = problemsOf { thread -> repeat(2) { thread.eventOf("""{"type":"system","subtype":"brand_new","uuid":"u"}""") } }
+        val file = dir.resolve("t.jsonl").apply { writeText("""{"type":"system","subtype":"brand_new","uuid":"u","parentUuid":null,"timestamp":"2026-12-24T10:00:00Z"}""" + "\n") }
+        assertEquals(listOf("system/brand_new" to true), live)
+        assertEquals(live, problemsOf { it.load(file) })
+    }
+
+    @Test fun `what may be something said is a lost part of the conversation`() {
+        val assistant = """{"type":"assistant","uuid":"a","timestamp":"2026-12-24T10:00:00Z","message":{"id":"m","content":[{"type":"hologram"}]}"""
+        val user = """{"type":"user","uuid":"b","timestamp":"2026-12-24T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"see"},{"type":"document"}]}"""
+        val bystander = """{"type":"bystander","uuid":"c","timestamp":"2026-12-24T10:00:00Z","message":{"role":"bystander","content":"hi"}"""
+        assertEquals(
+            listOf("content/hologram" to false, "content/document" to false, "bystander" to false),
+            problemsOf { thread -> listOf(assistant, user, bystander).forEach { thread.eventOf("$it}") } },
+        )
+        val file = dir.resolve("t.jsonl").apply { writeText("$assistant,\"parentUuid\":null}\n$user,\"parentUuid\":\"a\"}\n$bystander,\"parentUuid\":\"b\"}\n") }
+        assertEquals(listOf("content/hologram" to false, "content/document" to false, "line/bystander" to false), problemsOf { it.load(file) })
+    }
+
+    @Test fun `a file claude read into the talk by itself is no lost part of it`() {
+        val read = """{"type":"user","uuid":"d","isSynthetic":true,"timestamp":"2026-12-24T10:00:00Z","message":{"role":"user","content":[{"type":"document"}]}}"""
+        assertEquals(emptyList(), problemsOf { it.eventOf(read) })
+    }
+
+    @Test fun `another model that answers after a refusal is told`() {
+        val line = """{"type":"system","subtype":"model_refusal_fallback","uuid":"r","parentUuid":null,"timestamp":"2026-12-24T10:00:00Z","content":"Opus 4.8 is answering instead"}"""
+        val live = thread().apply { eventOf(line) }.turns
+        assertEquals(listOf("Opus 4.8 is answering instead"), notices(live.single()))
+        assertEquals(notices(live.single()), notices(thread().load(dir.resolve("t.jsonl").apply { writeText(line + "\n") }).turns.single()))
+    }
+
+    @Test fun `lines claude could not save are told, other lost writes are not`() {
+        fun lost(what: String) = thread().apply { eventOf("""{"type":"system","subtype":"session_writes_lost","uuid":"l","error_code":"ENOSPC","lost":["$what"]}""") }.turns
+        assertEquals(NoticeLevel.ERROR, (lost("transcript").single().items.single() as NoticeItem).level)
+        assertEquals(emptyList(), lost("global_config"))
+    }
+
+    @Test fun `output of a command told as a system message is shown`() {
+        val turn = thread().apply { eventOf("""{"type":"system","subtype":"local_command_output","uuid":"o","content":"All well"}""") }.turns.single()
+        assertEquals(TurnState.DONE to "All well", turn.state to (turn.items.single() as TextItem).markdown)
+    }
+
     @Test fun `a process that ends by itself fails the running turn and says why`() {
         val thread = thread()
         Recording("mid-turn").play(thread, until = { it.string("type") == "assistant" })
