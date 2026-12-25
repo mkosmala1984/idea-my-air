@@ -89,6 +89,8 @@ class LiveSessionRegistry(
         val pid = o["pid"].asLong
         val procStart = checkNotNull(o["procStart"]) { "no procStart in $file" }.asString.toLong()
         if (!isSameProcess(pid, procStart)) return null
+        // Kept, as the entry goes before the process does.
+        SessionProcesses.shared.tell(pid, o["sessionId"].asString.takeIf { o["parkedJobId"] == null })
         // A starting `claude` writes its file once without a status, then again with `status` and `statusUpdatedAt`.
         val since = o["statusUpdatedAt"]?.asLong ?: return null
         val status = when (val s = checkNotNull(o["status"]) { "no status in $file" }.asString) {

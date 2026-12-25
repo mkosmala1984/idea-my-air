@@ -1,6 +1,7 @@
 package dev.myair.projects
 
 import dev.myair.claude.LiveSession
+import dev.myair.claude.SessionProcesses
 import dev.myair.claude.SessionStatus
 import dev.myair.editor.sessionSettingsJson
 import dev.myair.store.ClaudeProject
@@ -77,6 +78,13 @@ class ThreadSessionTest {
         val woken = session(started = Instant.now())
         assertTrue(woken.starting())
         assertNull(woken.alone(session, { emptyMap() }, { false }, ::never))
+    }
+
+    @Test
+    fun `no claude starts on a thread whose former process still exits, though the registry forgot it`() {
+        val record = session().record
+        val exiting = SessionProcesses { mapOf(ProcessHandle.current() to session) }
+        assertNull(ThreadSession(files, "f", record, project, exiting).alone<Any>(session, { emptyMap() }, { false }) { error("started") })
     }
 
     @Test

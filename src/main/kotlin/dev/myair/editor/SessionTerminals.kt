@@ -20,6 +20,7 @@ import dev.myair.MyAirSettings
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.claude.LiveSessionRegistry
+import dev.myair.claude.SessionProcesses
 import dev.myair.claude.SessionStatus
 import dev.myair.claude.TrustScope
 import dev.myair.claude.shownBy
@@ -798,14 +799,15 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     private fun registry(file: ClaudeSessionVirtualFile) = LiveSessionRegistry(file.profile.dir.resolve("sessions")).read()
 
     /**
-     * What runs session [sessionId], and whether a job that nothing shows yet is about to because its [thread] was just
-     * started or woken. With [waits] it returns only when that job is there or did not come.
+     * What runs session [sessionId], once a process that is about to exit has done so ([SessionProcesses.free]), and whether a
+     * job that nothing shows yet is about to because its [thread] was just started or woken. With [waits] it returns only
+     * when that job is there or did not come.
      */
     private suspend fun liveOrStarting(file: ClaudeSessionVirtualFile, sessionId: String, thread: ThreadSession?, waits: Boolean): Pair<LiveSession?, Boolean> {
         while (true) {
             // In this order: a job that registers between the two is seen by the second.
             val starting = thread?.starting() == true
-            val live = registry(file)[sessionId]
+            val live = SessionProcesses.shared.free(sessionId) { registry(file)[sessionId] }
             if (live != null || !starting || !waits) return live to (starting && live == null)
             delay(FOLLOW_EVERY)
         }
