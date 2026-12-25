@@ -462,9 +462,9 @@ class SessionThreadTest {
         val expected = """{"type":"turn","turn":{"id":"t","prompt":{"text":"hi","images":[5,null],"time":"2026-12-24T10:00:00Z","pastes":[{"from":1,"to":2}]},"state":"working",
             "started":"2026-12-24T10:00:00Z","ended":null,"items":[
             {"kind":"text","id":"a","markdown":"**b**","streaming":true},
-            {"kind":"tool","id":"c","name":"Edit","summary":"f","state":"done","input":{"k":1},"result":"$long","truncated":true,
+            {"kind":"tool","id":"c","name":"Edit","summary":"f","state":"done","input":{"k":1},"result":"$long","truncated":true,"images":[],
              "patch":{"file":"f","hunks":[{"oldStart":3,"newStart":4,"lines":[" a","+b"]}]}},
-            {"kind":"tool","id":"d","name":"Bash","summary":"","state":"running","input":{},"result":null,"truncated":false,"patch":null},
+            {"kind":"tool","id":"d","name":"Bash","summary":"","state":"running","input":{},"result":null,"truncated":false,"patch":null,"images":[]},
             {"kind":"notice","id":"e","level":"info","text":"n","short":null}]}}"""
         val sent = pageMessage(ThreadChange.TurnChanged(turn), dark = true, look = json("fontSize" to 13)).toString()
         assertEquals(JsonParser.parseString(expected), JsonParser.parseString(sent))

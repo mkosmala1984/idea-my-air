@@ -8,7 +8,7 @@ const START = new Date(Date.now() - 40 * MINUTE).getTime();
 const at = (ms: number) => new Date(START + ms).toISOString();
 
 function tool(id: string, name: string, summary: string, input: Record<string, unknown>, rest: Partial<ToolItem> = {}): ToolItem {
-  return { kind: "tool", id, name, summary, state: "done", input, result: "", truncated: false, patch: null, ...rest };
+  return { kind: "tool", id, name, summary, state: "done", input, result: "", truncated: false, patch: null, images: [], ...rest };
 }
 
 const text = (id: string, markdown: string): Item => ({ kind: "text", id, markdown, streaming: false });
@@ -131,6 +131,7 @@ export function sampleTurns(): Turn[] {
         tool("t1d", "Bash", "./gradlew test --tests '*ScannerTest'", { command: "./gradlew test --tests '*ScannerTest'", description: "Run the scanner's tests" },
           { result: Array.from({ length: 60 }, (_, i) => `> Task :step${i + 1} UP-TO-DATE`).join("\n"), truncated: true }),
         tool("t1e", "mcp__idea__search_symbol", "ScanCache", { q: "ScanCache", limit: 5 }, { result: "[]" }),
+        tool("t1g", "mcp__browser__take_screenshot", "", { fullPage: true }, { result: "Took two screenshots.\n[image]\nThe second is of the panel alone.\n[image]", images: [22, 64] }),
         text("t1f", ANSWER),
       ],
     },

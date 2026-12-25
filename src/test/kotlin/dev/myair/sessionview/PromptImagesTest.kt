@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
+import java.time.Instant
 import java.util.Base64
 import javax.imageio.ImageIO
 import kotlin.io.path.writeText
@@ -85,5 +86,69 @@ class PromptImagesTest {
         val written = turnJson(live.first())
         assertEquals(JsonParser.parseString("[null]"), written.getAsJsonObject("prompt")["images"])
         assertTrue(live.none { "base64" in turnJson(it).toString() })
+    }
+
+    private fun call(id: String, name: String = "Read") = """{"type":"assistant","uuid":"call-$id","timestamp":"2026-12-24T10:00:01Z","message":{"id":"m-$id","role":"assistant","content":[{"type":"tool_use","id":"$id","name":"$name","input":{}}]}}"""
+    private fun result(content: List<String>, id: String = "x") = """{"type":"tool_result","tool_use_id":"$id","content":$content}"""
+    private fun results(vararg results: String) = line("results", results.toList(), """"isMeta":false""")
+
+    /** The one tool of a turn whose result has the blocks [content], and the transcript it is in. */
+    private fun tool(vararg content: String): Pair<ToolItem, Path> {
+        val file = transcript(line("u", listOf(text("Go"))), call("x"), results(result(content.toList())))
+        return tools(SessionThread({ text, e -> throw AssertionError(text, e) }).load(file).turns).single() to file
+    }
+
+    private fun tools(turns: List<Turn>) = turns.flatMap { it.items }.filterIsInstance<ToolItem>()
+
+    /** The widths of the images of [tool], in their order. */
+    private fun widths(tool: ToolItem, vararg files: Path) = tool.images.indices.map { ImageIO.read(readImage(files.toList(), ToolImage(tool.id, it, tool.images.size)).bytes.inputStream()).width }
+
+    @Test fun `the images of a tool's result stand where they were among its text, and each opens its own`() {
+        val (tool, file) = tool(text("Not [image]"), image(png(3)), text("then"), image(png(4)))
+        assertEquals("Not [image]\n[image]\nthen\n[image]", tool.result)
+        assertEquals(listOf<Int?>(12, 25), tool.images)
+        assertEquals(listOf(3, 4), widths(tool, file))
+        val written = turnJson(Turn("t", null, TurnState.DONE, Instant.EPOCH, null, listOf(tool))).toString()
+        assertTrue(""""images":[12,25]""" in written && "base64" !in written, written)
+    }
+
+    @Test fun `text that only looks like an image is none`() {
+        val (tool, _) = tool(text("[image] saved to C:/x/1.png"))
+        assertEquals(emptyList(), tool.images)
+    }
+
+    @Test fun `the images of the Read tool and of an MCP server's are the same live and from the transcript`() {
+        val recording = Recording("tool-images")
+        val live = tools(SessionThread({ text, e -> throw AssertionError(text, e) }).also { recording.play(it) }.turns)
+        val read = tools(SessionThread({ text, e -> throw AssertionError(text, e) }).load(recording.transcript).turns)
+        assertEquals(read, live)
+        assertEquals(listOf("Read" to listOf(32), "ToolSearch" to emptyList(), "mcp__shots__take_screenshots" to listOf(48, 64)), live.map { it.name to widths(it, recording.transcript) })
+        assertEquals("Before [image]|[image]|SOURCE|After|[image]|SOURCE", live.last().result!!.replace(Regex("\\[Image: source: .*]"), "SOURCE").replace('\n', '|'))
+    }
+
+    @Test fun `results that share a line keep their images apart, in whichever copy of the transcript they are`() {
+        val file = transcript(line("u", listOf(text("Go"))), call("x"), call("y"), results(result(listOf(image(png(3)))), result(listOf(image(png(4)), image(png(5))), "y")))
+        val other = dir.resolve("other.jsonl").apply { writeText(line("u", listOf(text("Go"))) + "\n") }
+        assertEquals(listOf(listOf(3), listOf(4, 5)), tools(SessionThread({ text, e -> throw AssertionError(text, e) }).load(file).turns).map { widths(it, other, file) })
+    }
+
+    @Test fun `an image behind the cut of a long result is counted and opens`() {
+        for (length in listOf(MAX_RESULT_CHARS - 10, MAX_RESULT_CHARS - 4, MAX_RESULT_CHARS + 5)) {
+            val (tool, file) = tool(image(png(3)), text("y".repeat(length - 8)), image(png(4)), text("end"))
+            assertTrue(tool.truncated)
+            val whole = length + 1 + RESULT_IMAGE.length <= MAX_RESULT_CHARS
+            assertEquals(listOf(0, if (whole) length + 1 else null), tool.images, "$length")
+            assertEquals(if (whole) 2 else 1, tool.result!!.count { it == '[' }, "no half of a mark: ${tool.result!!.takeLast(9)}")
+            assertEquals(listOf(3, 4), widths(tool, file))
+        }
+    }
+
+    @Test fun `an image of a result that cannot be shown says why`() {
+        fun refusal(vararg blocks: String, image: ToolImage = ToolImage("x", 0, 1)): String = tool(*blocks).second.let { file -> assertThrows<NoImage> { readImage(listOf(file), image) }.message!! }
+        assertTrue("no longer" in refusal(text("[Old tool result content cleared]")), "cleared since")
+        assertTrue("no longer" in refusal(image(png(1)), image = ToolImage("other", 0, 1)), "never recorded")
+        assertTrue("no longer" in refusal(image(png(1)), image(png(2))), "another result by now")
+        assertTrue("no data" in refusal("""{"type":"image","source":{"type":"url","url":"https://x.dev/1.png"}}"""))
+        assertTrue("type" in refusal("""{"type":"image","source":{"type":"base64","media_type":"image/svg+xml","data":"${Base64.getEncoder().encodeToString("<svg onload='x'/>".toByteArray())}"}}"""))
     }
 }

@@ -14,7 +14,7 @@
     "openUrl": ["url"],
     "openFile": ["path", "line"],
     "openDiff": ["turn", "item"],
-    "openImage": ["turn", "index"],
+    "openImage": ["turn", "item", "index"],
     "copy": ["text"],
     "enlarged": ["open"],
     "interrupt": [],
@@ -31,7 +31,7 @@
   "paste": ["from", "to"],
   "items": {
     "text": ["id", "markdown", "streaming"],
-    "tool": ["id", "name", "summary", "state", "input", "result", "truncated", "patch"],
+    "tool": ["id", "name", "summary", "state", "input", "result", "truncated", "patch", "images"],
     "notice": ["id", "level", "text", "short"]
   },
   "patch": ["file", "hunks"],

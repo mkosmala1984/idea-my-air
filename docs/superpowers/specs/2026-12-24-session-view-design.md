@@ -67,11 +67,12 @@ Turn   { id, prompt: { text, images: (number | null)[], time, pastes: [{ from, t
          started, ended | null, items: Item[] }
 Item   { kind: "text", id, markdown, streaming }
        { kind: "tool", id, name, summary, state: "running" | "done" | "error" | "denied",
-         input, result: string | null, truncated, patch: { file, hunks: [{ oldStart, newStart, lines }] } | null }
+         input, result: string | null, truncated, patch: { file, hunks: [{ oldStart, newStart, lines }] } | null,
+         images: (number | null)[] }
        { kind: "notice", id, level: "info" | "wake" | "task" | "error", text, short: string | null }
 ```
 
-`images` has an entry for each image of the message: the number of claude's mark for it in the text (`[Image #3]`), or null when it is not certain which mark is its own. `pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. A notice of level `wake` (a message) or `task` (work of claude's own that ended) says what made claude work without a prompt and starts its turn; `short` stands for a long `text` until the notice is opened. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
+`images` has an entry for each image of the message: the number of claude's mark for it in the text (`[Image #3]`), or null when it is not certain which mark is its own. `pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. A notice of level `wake` (a message) or `task` (work of claude's own that ended) says what made claude work without a prompt and starts its turn; `short` stands for a long `text` until the notice is opened. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true. A result has `[image]` in place of each image, and the tool's `images` says where each of them begins in `result` (UTF-16 units, in order), or null for one behind the cut.
 
 Plugin to page, `window.mySession.apply(json)`:
 
@@ -98,7 +99,7 @@ Look   { fontFamily: string | null, fontSize, textColor: "#rrggbb" | null,
 
 Page to plugin, `window.mySessionPost(json)`:
 
-- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `openImage { turn, index }` (from 0, of the images of the turn's prompt), `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), `rewind { turn }`, `newSession { turn, x, y }` and `promptMenu { turn, x, y }` (at that place of the page, in CSS pixels), each with its `type`.
+- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `openImage { turn, item: string | null, index }` (from 0, of the images in the result of the tool `item`, or of the turn's prompt when it is null), `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), `rewind { turn }`, `newSession { turn, x, y }` and `promptMenu { turn, x, y }` (at that place of the page, in CSS pixels), each with its `type`.
 
 ## Order of work
 

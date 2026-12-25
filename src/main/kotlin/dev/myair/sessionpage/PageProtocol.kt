@@ -24,8 +24,8 @@ sealed interface PageRequest {
     /** The edit made by tool [item] of [turn]. */
     data class OpenDiff(val turn: String, val item: String) : PageRequest
 
-    /** Image [index], from 0, of the message that started [turn]. */
-    data class OpenImage(val turn: String, val index: Int) : PageRequest
+    /** Image [index], from 0, of the result of tool [item] in [turn], or, without one, of the message that started it. */
+    data class OpenImage(val turn: String, val item: String?, val index: Int) : PageRequest
     data class Copy(val text: String) : PageRequest
 
     /** An enlarged diagram covers the page, or no longer does. */
@@ -67,9 +67,9 @@ sealed interface PageRequest {
                 }
                 "openDiff" -> fields("turn", "item").let { OpenDiff(string("turn"), string("item")) }
                 "openImage" -> {
-                    fields("turn", "index")
+                    fields("turn", "item", "index")
                     val index = o["index"].takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toIntOrNull()
-                    OpenImage(string("turn"), requireNotNull(index) { "session page message with a bad index: $json" })
+                    OpenImage(string("turn"), if (o["item"].isJsonNull) null else string("item"), requireNotNull(index) { "session page message with a bad index: $json" })
                 }
                 "copy" -> fields("text").let { Copy(string("text")) }
                 "enlarged" -> {

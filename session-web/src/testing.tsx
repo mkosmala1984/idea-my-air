@@ -62,7 +62,7 @@ export function turn(items: Item[], rest: Partial<Turn> = {}): Turn {
 }
 
 export function tool(id: string, name: string, rest: Partial<ToolItem> = {}): ToolItem {
-  return { kind: "tool", id, name, summary: `${name} ${id}`, state: "done", input: { command: "x" }, result: `result of ${id}`, truncated: false, patch: null, ...rest };
+  return { kind: "tool", id, name, summary: `${name} ${id}`, state: "done", input: { command: "x" }, result: `result of ${id}`, truncated: false, patch: null, images: [], ...rest };
 }
 
 export function text(id: string, markdown: string, streaming = false): Item {

@@ -38,6 +38,8 @@ describe("what the plugin sends", () => {
     ["an unknown field of a turn", { type: "turn", turn: { ...whole, model: "opus" } }, /unknown field model/],
     ["an unknown item kind", { type: "turn", turn: { ...whole, items: [{ kind: "image", id: "x" }] } }, /unknown kind "image"/],
     ["an unknown tool state", { type: "turn", turn: turn([{ ...tool("a", "Read"), state: "queued" as never }]) }, /state is unknown/],
+    ["an image where the result has none", { type: "turn", turn: turn([tool("a", "Read", { result: "x[image]", images: [0] })]) }, /images\[0\] is not the place of an image/],
+    ["two images in one place", { type: "turn", turn: turn([tool("a", "Read", { result: "[image]", images: [0, 0] })]) }, /images\[1\] is not the place of an image/],
     ["a time that is none", { type: "turn", turn: { ...whole, started: "just now" } }, /not an ISO-8601 time/],
     ["an input that is a string", { type: "turn", turn: turn([{ ...tool("a", "Read"), input: "{}" as never }]) }, /input is not an object/],
     ["an item id used twice", { type: "turn", turn: turn([tool("a", "Read"), tool("a", "Read")]) }, /an id twice/],

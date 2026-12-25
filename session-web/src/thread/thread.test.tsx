@@ -162,9 +162,9 @@ describe("a turn", () => {
       expect(marks().map((mark) => mark.textContent)).toEqual(["[Image #4]", "[Image #3]"]);
       expect(marks()[0].getAttribute("aria-label")).toBe("Open Image #4");
       act(() => marks()[0].click());
-      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", index: 1 });
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", item: null, index: 1 });
       act(() => void marks()[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", index: 0 });
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", item: null, index: 0 });
       expect(page.root.querySelector(".prompt-text")!.textContent).toContain("or [Image #9]");
     });
 
@@ -181,16 +181,63 @@ describe("a turn", () => {
       prompt("x", [null]);
       expect(counts().map((button) => button.textContent)).toEqual(["1 image"]);
       act(() => counts()[0].click());
-      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", index: 0 });
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", item: null, index: 0 });
       prompt("x", [null, 5]);
       expect(counts().map((button) => button.textContent)).toEqual(["2 images"]);
       act(() => counts()[0].click());
       expect(counts().map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Open image 1 of 2", "Open image 2 of 2", "2 images"]);
       act(() => counts()[1].click());
-      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", index: 1 });
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", item: null, index: 1 });
       prompt("x", [4, 5]);
       act(() => counts()[0].click());
       expect(counts().map((button) => button.textContent)).toEqual(["#4", "#5", "2 images"]);
+    });
+  });
+
+  describe("the images of a tool's result", () => {
+    const shots = tool("a", "mcp__x__shot", { result: "Before [image]\n[image]\nAfter\n[image]", images: [15, 29] });
+    const links = () => [...page.root.querySelectorAll<HTMLElement>(".step-body .image-mark")];
+    const counts = () => [...page.root.querySelectorAll<HTMLButtonElement>(".step-images button")];
+    const openWork = () => act(() => page.root.querySelector<HTMLElement>(".work .fold")!.click());
+    const openStep = () => act(() => page.root.querySelector<HTMLElement>(".step .fold")!.click());
+
+    it("are links in their places among its text, each for its own image, and leave the text as it was", () => {
+      page.reset(turn([shots]));
+      openWork();
+      openStep();
+      const result = page.root.querySelector(".result")!;
+      expect(result.textContent).toBe(shots.result);
+      expect([...result.childNodes].map((node) => (node instanceof HTMLElement ? node.getAttribute("aria-label") : node.textContent))).toEqual(["Before [image]\n", "Open image 1 of 2", "\nAfter\n", "Open image 2 of 2"]);
+      act(() => links()[1].click());
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", item: "a", index: 1 });
+      act(() => void links()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", item: "a", index: 0 });
+    });
+
+    it("are counted at the folded step and open from there, which leaves it folded", () => {
+      page.reset(turn([shots, tool("b", "Read", { result: "[image]", images: [0] }), tool("c", "Bash", { result: "[image]" })], { prompt: { text: "x", images: [null], time: TIME, pastes: [] } }));
+      openWork();
+      expect(counts().map((button) => button.textContent)).toEqual(["2 images", "1 image"]);
+      act(() => counts()[1].click());
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", item: "b", index: 0 });
+      act(() => counts()[0].click());
+      expect(counts().map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Open image 1 of 2", "Open image 2 of 2", "2 images", "Open the image of this result"]);
+      act(() => counts()[1].click());
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", item: "a", index: 1 });
+      expect(page.root.querySelector(".step-body")).toBeNull();
+    });
+
+    it("whose place was cut off are links behind the cut", () => {
+      page.reset(turn([tool("a", "Read", { result: "[image]\nlong", truncated: true, images: [0, null] })]));
+      openWork();
+      openStep();
+      expect(links().map((link) => [link.getAttribute("aria-label"), link.closest(".result") !== null])).toEqual([["Open image 1 of 2", true], ["Open image 2 of 2", false]]);
+    });
+
+    it("are hidden with claude's work", () => {
+      page.reset(turn([shots, text("t", "Done")]));
+      page.apply({ type: "theme", dark: false, look: { ...PLAIN_LOOK, showWork: false } });
+      expect(counts()).toEqual([]);
     });
   });
 

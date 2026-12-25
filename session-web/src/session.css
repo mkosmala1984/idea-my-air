@@ -147,6 +147,8 @@ button:hover { border-color: var(--acc); }
 .step b { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--ink); }
 .step .summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .mark { flex: none; white-space: nowrap; font-size: 0.82rem; }
+/* The count of a result's images, behind the step's line and no part of what folds it. */
+.step-images { flex: none; display: flex; gap: 0.7rem; margin-left: 0.8rem; font-size: 0.82rem; white-space: nowrap; user-select: none; }
 .step.error .mark { color: var(--bad); }
 .step.denied .mark { color: var(--warn); }
 .step-body { padding: 0.4rem 0 0.8rem 0.95rem; }

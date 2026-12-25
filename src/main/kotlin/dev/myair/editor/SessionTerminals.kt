@@ -775,7 +775,11 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     private inner class ViewTab(private val file: ClaudeSessionVirtualFile, private val runtime: Runtime) : SessionViewTab {
         override val project get() = runtime.project
         override val dir get() = file.cwd
-        override fun transcripts() = transcripts(runtime.sessionId ?: file.sessionId, file.profile.dir)
+        override fun transcripts(): List<Path> {
+            val id = runtime.sessionId ?: file.sessionId
+            // One begun from another session shows that one's conversation, and has no transcript before its first message.
+            return transcripts(id, file.profile.dir).ifEmpty { SessionForkStore.getInstance().read(id)?.let { transcripts(it.source, file.profile.dir) }.orEmpty() }
+        }
         override val profile get() = file.profile
         override fun startAgain() = startAgain(file)
         override fun trust() = trust(file, runtime)

@@ -22,10 +22,13 @@ sealed interface Item {
 
 data class TextItem(override val id: String, val markdown: String, val streaming: Boolean) : Item
 
-/** [input] is empty while claude still writes it. [result] is cut at [MAX_RESULT_CHARS] characters, and then [truncated]. */
+/**
+ * [input] is empty while claude still writes it. [result] is cut at [MAX_RESULT_CHARS] characters, and then [truncated].
+ * [images] has for each image of the result where its [RESULT_IMAGE] begins in [result], null when that was cut off.
+ */
 data class ToolItem(
     override val id: String, val name: String, val summary: String, val state: ToolState, val input: JsonObject,
-    val result: String? = null, val truncated: Boolean = false, val patch: Patch? = null,
+    val result: String? = null, val truncated: Boolean = false, val patch: Patch? = null, val images: List<Int?> = emptyList(),
 ) : Item
 
 /** [short] is what a closed line shows instead of [text], when that is long for no use. */
@@ -37,6 +40,9 @@ data class Patch(val file: String, val hunks: List<Hunk>)
 data class Hunk(val oldStart: Int, val newStart: Int, val lines: List<String>)
 
 const val MAX_RESULT_CHARS = 20_000
+
+/** What stands in a tool's result for an image. */
+const val RESULT_IMAGE = "[image]"
 
 /** What the page has to be told after an event, in order. */
 sealed interface ThreadChange {
@@ -66,6 +72,7 @@ private fun itemJson(item: Item): JsonObject = when (item) {
     is ToolItem -> json(
         "kind" to "tool", "id" to item.id, "name" to item.name, "summary" to item.summary, "state" to item.state.wire, "input" to item.input,
         "result" to item.result, "truncated" to item.truncated, "patch" to item.patch?.let(::patchJson),
+        "images" to JsonArray().apply { item.images.forEach(::add) },
     )
     is NoticeItem -> json("kind" to "notice", "id" to item.id, "level" to item.level.wire, "text" to item.text, "short" to item.short)
 }

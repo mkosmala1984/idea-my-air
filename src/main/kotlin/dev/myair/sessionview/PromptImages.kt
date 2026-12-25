@@ -9,11 +9,20 @@ import java.nio.file.Path
 import java.util.Base64
 import javax.imageio.ImageIO
 
+/** Which image of a session, for finding it again: a thread holds no pixels. It is the one at [index] of [count] in its place. */
+sealed interface SessionImage {
+    val index: Int
+    val count: Int
+}
+
+/** An image in the result of the call [tool]. */
+data class ToolImage(val tool: String, override val index: Int, override val count: Int) : SessionImage
+
 /**
- * Image [index] of the [count] in the message with the uuid [message], for finding it again: a thread holds no pixels.
+ * Image [index] of the [count] in the message with the uuid [message].
  * [number] is the one in claude's mark `[Image #3]` in the text, null when it is not certain that the mark means this image.
  */
-data class PromptImage(val message: String, val index: Int, val count: Int, val number: Int?)
+data class PromptImage(val message: String, override val index: Int, override val count: Int, val number: Int?) : SessionImage
 
 /** An image that cannot be shown; the message is for the user. */
 class NoImage(message: String) : Exception(message)
@@ -27,7 +36,7 @@ private const val MAX_OPENED_BYTES = 10_000_000
 /** The API takes 8000 pixels a side; a small file may claim any number, and the viewer would make room for them. */
 private const val MAX_OPENED_SIDE = 10_000
 
-private const val GONE = "The image is no longer in the transcript of this session."
+private const val GONE = "The transcript of this session does not hold the image, or no longer does."
 
 /**
  * The images in [content] of message [message]. [line] is the transcript's line or attachment they are from: its
@@ -44,12 +53,16 @@ internal fun promptImages(content: JsonElement, message: String, line: JsonObjec
 internal fun imageNumbers(images: List<PromptImage>): List<Int?> = images.map { image -> image.number?.takeIf { number -> images.count { it.number == number } == 1 } }
 
 /** [image] as one of [transcripts] holds it. Reads whole files, so never on the EDT; throws [NoImage]. */
-fun readImage(transcripts: List<Path>, image: PromptImage): OpenedImage {
+fun readImage(transcripts: List<Path>, image: SessionImage): OpenedImage {
+    val holder = when (image) {
+        is PromptImage -> image.message
+        is ToolImage -> image.tool
+    }
     var source: JsonObject? = null
     for (file in transcripts) {
         try {
             ClaudeSessionScanner.forEachCompleteLine(file, 0) { text ->
-                if (source == null && image.message in text && "\"image\"" in text) source = imageSource(text, image)
+                if (source == null && holder in text && "\"image\"" in text) source = imageSource(text, image)
             }
         } catch (e: IOException) {
             throw NoImage("The transcript of this session cannot be read: ${e.message}")
@@ -66,20 +79,28 @@ fun readImage(transcripts: List<Path>, image: PromptImage): OpenedImage {
     return checkedImage(bytes)
 }
 
-/** The `source` of [image] when [text] is the line of its message. */
-private fun imageSource(text: String, image: PromptImage): JsonObject? {
+/** The `source` of [image] when [text] is the line that holds it. */
+private fun imageSource(text: String, image: SessionImage): JsonObject? {
     val line = try {
         JsonParser.parseString(text) as? JsonObject
     } catch (_: RuntimeException) {
         // SessionThread has reported the damaged line.
         null
     } ?: return null
-    val command = line.obj("attachment")
-    if (line.string("uuid") != image.message && command?.string("source_uuid") != image.message) return null
-    val content = (if (command != null) command["prompt"] else line.obj("message")?.get("content"))?.takeIf { it.isJsonArray } ?: return null
-    val images = content.asJsonArray.mapNotNull { it as? JsonObject }.filter { it.string("type") == "image" }
+    val content = when (image) {
+        is PromptImage -> messageContent(line, image.message)
+        is ToolImage -> line.obj("message")?.objects("content")?.firstOrNull { it.string("tool_use_id") == image.tool }?.objects("content")
+    } ?: return null
+    val images = content.filter { it.string("type") == "image" }
     // Of messages claude joined into one line it is not known which image was whose.
     return if (images.size == image.count) images[image.index].obj("source") else null
+}
+
+/** The blocks of the message with the uuid [message] when [line] is its line or its attachment. */
+private fun messageContent(line: JsonObject, message: String): List<JsonObject>? {
+    val command = line.obj("attachment")
+    if (line.string("uuid") != message && command?.string("source_uuid") != message) return null
+    return if (command != null) command.objects("prompt") else line.obj("message")?.objects("content")
 }
 
 /** [bytes] when they are an image of a type and size that may be opened; throws [NoImage]. */

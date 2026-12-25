@@ -3,6 +3,7 @@ import { useActions } from "../actions";
 import { CopyButton } from "./CopyButton";
 import { DiffView } from "./DiffView";
 import { useFold } from "./folds";
+import { CutImages, ResultText, StepImages } from "./PromptImages";
 
 const STATE_WORDS = { running: "running", done: null, error: "failed", denied: "denied" } as const;
 
@@ -12,12 +13,15 @@ export function Step({ turn, tool }: { turn: string; tool: ToolItem }) {
   const state = STATE_WORDS[tool.state];
   return (
     <div className={`step ${tool.state}`}>
-      <button type="button" className="fold" aria-expanded={open} onClick={toggle}>
-        <span className="arrow" aria-hidden="true" />
-        <b title={tool.name}>{tool.name}</b>
-        <span className="mono summary">{tool.summary}</span>
-        {state && <span className="mark">{state}</span>}
-      </button>
+      <div className="line">
+        <button type="button" className="fold" aria-expanded={open} onClick={toggle}>
+          <span className="arrow" aria-hidden="true" />
+          <b title={tool.name}>{tool.name}</b>
+          <span className="mono summary">{tool.summary}</span>
+          {state && <span className="mark">{state}</span>}
+        </button>
+        <StepImages turn={turn} tool={tool} />
+      </div>
       {open && <StepBody turn={turn} tool={tool} />}
     </div>
   );
@@ -42,8 +46,8 @@ function StepBody({ turn, tool }: { turn: string; tool: ToolItem }) {
       {tool.result !== null && (
         <>
           <div className="label">Result <CopyButton text={tool.result} label="Copy result" /></div>
-          <pre className="result">{tool.result === "" ? "(empty)" : tool.result}</pre>
-          {tool.truncated && <div className="label">Cut: the rest of the result is not shown</div>}
+          <pre className="result">{tool.result === "" ? "(empty)" : <ResultText turn={turn} tool={tool} />}</pre>
+          {tool.truncated && <div className="label">Cut: the rest of the result is not shown <CutImages turn={turn} tool={tool} /></div>}
         </>
       )}
     </div>
