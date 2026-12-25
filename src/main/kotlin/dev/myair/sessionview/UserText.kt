@@ -19,28 +19,36 @@ internal sealed interface UserText {
         private val LEADING_CONTEXT = Regex("^(?:\\s*<(system-reminder|ide_\\w+)>[\\s\\S]*?</\\1>)+\\s*")
         private val ANSI = Regex("\u001B\\[[0-9;?]*[A-Za-z]")
 
-        fun of(text: String): UserText = when {
-            text.startsWith(INTERRUPTED) -> Interrupted
+        /** [typed]: the line says that the user wrote it, so words of claude's own in front of it are a quotation. */
+        fun of(text: String, typed: Boolean = false): UserText = when {
+            !typed && text.startsWith(INTERRUPTED) -> Interrupted
             text.startsWith("<command-name>") || text.startsWith("<command-message>") -> {
                 val name = checkNotNull(tag(text, "command-name")) { "command without a name: ${text.take(200)}" }.trim()
                 Typed("/${name.removePrefix("/")} ${tag(text, "command-args").orEmpty()}".trim())
             }
+            typed -> words(text)
             text.startsWith("<bash-input>") -> Typed("! ${tag(text, "bash-input").orEmpty().trim()}")
             text.startsWith("<local-command-stdout>") || text.startsWith("<local-command-stderr>") || text.startsWith("<bash-stdout>") -> Output(
                 listOf("local-command-stdout", "local-command-stderr", "bash-stdout", "bash-stderr")
                     .mapNotNull { tag(text, it)?.trim()?.ifEmpty { null } }.joinToString("\n").replace(ANSI, ""),
             )
             text.startsWith("<task-notification>") || text.startsWith("<local-command-caveat>") -> Injected
-            else -> text.replace(LEADING_CONTEXT, "").trim().let { if (it.isEmpty()) Injected else Typed(it) }
+            else -> words(text)
         }
+
+        private fun words(text: String): UserText = text.replace(LEADING_CONTEXT, "").trim().let { if (it.isEmpty()) Injected else Typed(it) }
+
+        /** Whether a `user` line of a transcript is a message the user wrote. claude tells it only of those it did not run as a command. */
+        fun isTyped(line: JsonObject): Boolean =
+            line.string("promptSource").let { it != null && it != "system" } && line.obj("origin")?.string("kind").let { it == null || it == "human" }
 
         /** [of] the text blocks of a message's `content`; a message of images alone is typed, one without either is null. */
         fun ofMessage(line: JsonObject): UserText? = ofContent(checkNotNull(line.obj("message")?.get("content")) { "no content in ${line.toString().take(300)}" })
 
-        fun ofContent(content: JsonElement): UserText? {
-            if (content.isJsonPrimitive) return of(content.asString)
+        fun ofContent(content: JsonElement, typed: Boolean = false): UserText? {
+            if (content.isJsonPrimitive) return of(content.asString, typed)
             val blocks = content.asJsonArray.map { it.asJsonObject }
-            val texts = blocks.filter { it.string("type") == "text" }.map { of(it.required("text")) }
+            val texts = blocks.filter { it.string("type") == "text" }.map { of(it.required("text"), typed) }
             texts.firstOrNull { it is Interrupted || it is Output }?.let { return it }
             val typed = texts.filterIsInstance<Typed>().joinToString("\n") { it.text }
             return when {

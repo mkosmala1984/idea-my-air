@@ -112,7 +112,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         if (!seenLines.add(uuid)) return
         val time = Instant.parse(line.required("timestamp"))
         if (modelCommand != null) {
-            val output = if (type == "user") line.obj("message")?.get("content")?.let(UserText::ofContent) as? UserText.Output else null
+            val output = if (type == "user") line.obj("message")?.get("content")?.let { UserText.ofContent(it, UserText.isTyped(line)) } as? UserText.Output else null
             if (output != null) {
                 modelCommand = null
                 modelNotice(output, uuid)?.let { addNotice(it.id, it.level, it.text, time) }
@@ -130,17 +130,18 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
                 val command = checkNotNull(line.obj("attachment")) { "attachment line without one: $uuid" }
                 if (command.string("type") != "queued_command" || command.string("commandMode") != "prompt" || command.flag("isMeta")) return
                 val content = checkNotNull(command["prompt"]) { "queued command without a prompt: $uuid" }
-                val text = UserText.ofContent(content) as? UserText.Typed ?: return
+                val text = UserText.ofContent(content, typed = true) as? UserText.Typed ?: return
                 val id = command.string("source_uuid") ?: uuid
-                takeUp(id, Prompt(text.text, UserText.imageCount(content), time), time)
+                takeUp(id, Prompt.of(text.text, UserText.imageCount(content), time), time)
             }
             "user" -> {
                 toolResults(line, "toolUseResult", time) { denial(line.string("toolDenialKind"), line.string("toolCallEnded")) }
                 // Claude was idle: what comes while it works is an attachment.
-                wakeOf(line)?.let { return woken(it, uuid, time) }
+                val typed = UserText.isTyped(line)
+                if (!typed) wakeOf(line)?.let { return woken(it, uuid, time) }
                 if (line.flag("isMeta")) return
                 val content = checkNotNull(line.obj("message")?.get("content")) { "no content in user line $uuid" }
-                val text = UserText.ofContent(content) ?: return
+                val text = UserText.ofContent(content, typed) ?: return
                 val joined = line["mergedSendUuids"]?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty() + uuid
                 joined.drop(1).forEach { merged[it] = joined.first() }
                 userText(text, UserText.imageCount(content), joined.first(), uuid, time, line["sentAtMs"]?.asLong?.let(Instant::ofEpochMilli))
@@ -151,7 +152,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private fun userText(text: UserText, images: Int, turnId: String, uuid: String, time: Instant, sent: Instant? = null) {
         when (text) {
             is UserText.Typed -> {
-                val prompt = Prompt(text.text, images, sent ?: time)
+                val prompt = Prompt.of(text.text, images, sent ?: time)
                 if (MODEL_COMMAND.matches(text.text)) {
                     modelCommand = ModelCommand(turnId, prompt, time)
                     return
@@ -190,12 +191,12 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
 
     private fun openWoken(uuid: String, wake: Wake.Message, time: Instant) {
         if (current != uuid) open(uuid, null, time)
-        put(uuid, NoticeItem("wake-$uuid", NoticeLevel.INFO, wake.text))
+        put(uuid, NoticeItem("wake-$uuid", NoticeLevel.WAKE, wake.text))
     }
 
     /** Takes note of a message written to the process; it becomes a turn when claude starts on it. */
     fun sent(uuid: String, text: String, images: Int, time: Instant) {
-        check(unstarted.put(uuid, Prompt(text.trim(), images, time)) == null) { "message $uuid was already sent" }
+        check(unstarted.put(uuid, Prompt.of(text.trim(), images, time)) == null) { "message $uuid was already sent" }
     }
 
     /** Takes one line of the process's stdout. */
@@ -254,9 +255,8 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         val id = merged[message] ?: message
         val turn = current?.let(byId::getValue)
         if (turn != null && turn.id != id && turn.items.isEmpty() && turn.prompt != null && prompt != null && ending == null) {
-            val both = Prompt("${turn.prompt.text}\n${prompt.text}", turn.prompt.images + prompt.images, turn.prompt.time)
             merged[id] = turn.id
-            edit(turn.id) { it.copy(prompt = both) }
+            edit(turn.id) { it.copy(prompt = turn.prompt + prompt) }
             return
         }
         if (turn != null && turn.id != id) end(TurnState.DONE)
@@ -296,7 +296,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private fun turnFor(messageId: String, time: Instant): String {
         if (current == null) {
             begin(messageId, null, time)
-            finished.forEachIndexed { i, task -> put(messageId, NoticeItem("wake-$messageId-$i", NoticeLevel.INFO, task.wake.text)) }
+            finished.forEachIndexed { i, task -> put(messageId, NoticeItem("wake-$messageId-$i", NoticeLevel.WAKE, task.wake.text)) }
             finished.clear()
         }
         lastTime = time
@@ -421,7 +421,9 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         toolResults(line, "tool_use_result", time) { id ->
             line.objects("tool_result_meta").firstOrNull { it.string("id") == id }?.let { denial(it.string("non_execution_kind"), it.string("call_ended")) }
         }
-        when (val wake = wakeOf(line)) {
+        // What this host sent is the user's, whatever it begins with.
+        val typed = line.flag("isReplay") && (uuid in unstarted || byId[merged[uuid] ?: uuid]?.prompt != null)
+        when (val wake = if (typed) null else wakeOf(line)) {
             is Wake.Message -> {
                 if (current == null || current == uuid) openWoken(uuid, wake, time) else absorbed += uuid
                 return
@@ -434,7 +436,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             null -> {}
         }
         val content = checkNotNull(line.obj("message")?.get("content")) { "no content in user line $uuid" }
-        when (val text = UserText.ofContent(content)) {
+        when (val text = UserText.ofContent(content, typed)) {
             is UserText.Output -> if (seenLines.add(uuid)) {
                 if (line.obj("local_command_run")?.string("command") == "model") modelNotice(text, uuid)?.let { modelNotices += it } else output(text, uuid, time)
                 if (current == null) showModelNotices()
@@ -442,12 +444,12 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             UserText.Interrupted -> if (seenLines.add(uuid)) interrupted(time)
             // The echo of a message (--replay-user-messages) tells the text of one this host did not send.
             is UserText.Typed -> if (line.flag("isReplay")) {
-                val prompt = Prompt(text.text, UserText.imageCount(content), time)
+                val prompt = Prompt.of(text.text, UserText.imageCount(content), time)
                 echo = uuid to prompt
                 val shown = byId[uuid] ?: return
                 if (shown.prompt == null) edit(uuid) { it.copy(prompt = prompt) }
                 // claude records an alias as the command it stands for, /cost as /usage.
-                else if (text.text.startsWith("/") && text.text != shown.prompt.text) edit(uuid) { it.copy(prompt = shown.prompt.copy(text = text.text)) }
+                else if (text.text.startsWith("/") && text.text != shown.prompt.text) edit(uuid) { it.copy(prompt = shown.prompt.copy(text = prompt.text, pastes = prompt.pastes)) }
             }
             UserText.Injected, null -> {}
         }
@@ -524,9 +526,9 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             return
         }
         val first = turn.items.firstOrNull()
-        if (turn.prompt != null || first is NoticeItem && first.id.startsWith("wake-")) return
+        if (turn.prompt != null || first is NoticeItem && first.level == NoticeLevel.WAKE) return
         val text = messageWake(origin)?.text ?: if (kind == "task-notification") UNNAMED_WAKE else return
-        edit(turn.id) { it.copy(items = listOf(NoticeItem("wake-${turn.id}-0", NoticeLevel.INFO, text)) + it.items) }
+        edit(turn.id) { it.copy(items = listOf(NoticeItem("wake-${turn.id}-0", NoticeLevel.WAKE, text)) + it.items) }
     }
 
     /** `/clear`: the process goes on in a new session, whose transcript starts with the turn of the command. */

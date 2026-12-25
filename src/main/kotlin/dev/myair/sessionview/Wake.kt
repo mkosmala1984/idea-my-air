@@ -16,7 +16,6 @@ internal sealed interface Wake {
 /** For a wake that says nothing of itself, as a hook that woke claude: the stream only tells that there was one. */
 internal const val UNNAMED_WAKE = "Woken by a hook or a background task"
 
-private const val MAX_NAME_CHARS = 120
 private val QUOTED = Regex("^[^\"]*\"([\\s\\S]*)\"")
 
 /** The wake a `user` line of a transcript or a stream stands for, or null. */
@@ -61,7 +60,5 @@ private fun quoted(summary: String): String? = QUOTED.find(summary)?.groupValues
 
 private fun unescape(text: String) = text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
 
-private fun oneLine(text: String): String {
-    val line = text.trim().replace(Regex("\\s+"), " ")
-    return if (line.length > MAX_NAME_CHARS) line.take(MAX_NAME_CHARS - 1).trimEnd() + "…" else line
-}
+/** The whole name: the page cuts what does not fit. */
+private fun oneLine(text: String): String = text.trim().replace(Regex("\\s+"), " ")

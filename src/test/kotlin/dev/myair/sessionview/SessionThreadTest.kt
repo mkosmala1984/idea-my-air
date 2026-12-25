@@ -1,6 +1,7 @@
 package dev.myair.sessionview
 
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import dev.myair.store.failOnProblem
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -8,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
+import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.writeText
 import kotlin.test.assertContains
@@ -32,6 +34,11 @@ class SessionThreadTest {
 
     @ParameterizedTest @MethodSource("recordings")
     fun `the thread watched live is the one the transcript gives`(name: String) = assertEquals(history(name).withoutTimes(), live(name).withoutTimes())
+
+    @ParameterizedTest @MethodSource("recordings")
+    fun `an answer has the same time live and from the transcript`(name: String) {
+        for ((read, seen) in history(name) zip live(name)) assertTrue(Duration.between(read.ended!!, seen.ended!!).abs() < Duration.ofSeconds(2), "${read.id}: ${read.ended} and ${seen.ended}")
+    }
 
     @ParameterizedTest @MethodSource("recordings")
     fun `events the transcript already held add nothing`(name: String) {
@@ -331,7 +338,7 @@ class SessionThreadTest {
         val time = Instant.parse("2026-12-24T10:00:00Z")
         val long = "x".repeat(MAX_RESULT_CHARS)
         val turn = Turn(
-            "t", Prompt("hi", 2, time), TurnState.WORKING, time, null,
+            "t", Prompt("hi", 2, time, listOf(Paste(1, 2))), TurnState.WORKING, time, null,
             listOf(
                 TextItem("a", "**b**", true),
                 ToolItem("c", "Edit", "f", ToolState.DONE, json("k" to 1), long, true, Patch("f", listOf(Hunk(3, 4, listOf(" a", "+b"))))),
@@ -339,7 +346,7 @@ class SessionThreadTest {
                 NoticeItem("e", NoticeLevel.INFO, "n"),
             ),
         )
-        val expected = """{"type":"turn","turn":{"id":"t","prompt":{"text":"hi","images":2,"time":"2026-12-24T10:00:00Z"},"state":"working",
+        val expected = """{"type":"turn","turn":{"id":"t","prompt":{"text":"hi","images":2,"time":"2026-12-24T10:00:00Z","pastes":[{"from":1,"to":2}]},"state":"working",
             "started":"2026-12-24T10:00:00Z","ended":null,"items":[
             {"kind":"text","id":"a","markdown":"**b**","streaming":true},
             {"kind":"tool","id":"c","name":"Edit","summary":"f","state":"done","input":{"k":1},"result":"$long","truncated":true,
@@ -350,6 +357,38 @@ class SessionThreadTest {
         assertEquals(JsonParser.parseString(expected), JsonParser.parseString(sent))
         assertEquals("""{"type":"reset","turns":[],"dark":true,"look":{"fontSize":13}}""", pageMessage(ThreadChange.Reset(emptyList()), true, json("fontSize" to 13)).toString())
         assertEquals("""{"type":"delta","turn":"t","item":"a","text":"<b>"}""", pageMessage(ThreadChange.Delta("t", "a", "<b>"), true, json()).toString())
+    }
+
+    @Test fun `a message that begins like words of claude's own is shown, live and after reopening`() {
+        val log = listOf("[Request interrupted by user] was in my log", "<local-command-stdout>x</local-command-stdout> what is it?", "<task-notification> <status>completed</status>?")
+        val time = "2026-12-25T07:36:55.697Z"
+        val lines = log.flatMapIndexed { i, text ->
+            val message = """"message":{"role":"user","content":${JsonPrimitive(text)}}"""
+            listOf(
+                """{"type":"user","uuid":"u$i","timestamp":"$time","promptSource":"sdk",$message}""",
+                """{"type":"assistant","uuid":"a$i","timestamp":"$time","message":{"id":"m$i","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Yes"}]}}""",
+            )
+        }
+        val read = thread().load(dir.resolve("t.jsonl").apply { writeText(lines.joinToString("\n", postfix = "\n")) }).turns
+        assertEquals(log.map { it to TurnState.DONE }, read.map { it.prompt?.text to it.state })
+
+        val thread = thread()
+        log.forEachIndexed { i, text ->
+            thread.sent("u$i", text, 0, Instant.parse(time))
+            thread.event(JsonParser.parseString("""{"type":"command_lifecycle","command_uuid":"u$i","state":"started"}""").asJsonObject)
+            thread.event(JsonParser.parseString("""{"type":"user","uuid":"u$i","isReplay":true,"message":{"role":"user","content":${JsonPrimitive(text)}}}""").asJsonObject)
+            thread.event(JsonParser.parseString("""{"type":"result","uuid":"r$i","subtype":"success","result":"Yes"}""").asJsonObject)
+        }
+        assertEquals(log.map { it to TurnState.DONE }, thread.turns.map { it.prompt?.text to it.state })
+    }
+
+    @Test fun `messages read as one keep the places of what was pasted`() {
+        val time = Instant.EPOCH
+        val pasted = Prompt.of("see\n\n<pasted_content id=\"1a2b\">\nlog\n</pasted_content id=\"1a2b\">", 1, time)
+        val both = pasted + pasted
+        assertEquals("see\n\nlog\nsee\n\nlog", both.text)
+        assertEquals(listOf("log", "log"), both.pastes.map { both.text.substring(it.from, it.to) })
+        assertEquals(2, both.images)
     }
 
     @Test fun `a long result is cut`() {

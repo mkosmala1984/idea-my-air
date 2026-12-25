@@ -1,6 +1,6 @@
 // Which turns are in the page: those near the viewport and the pinned ones; the rest is gaps of their height.
 import type { Turn } from "../protocol";
-import { isLong } from "./work";
+import { beginning, isLong, partsOf } from "./prompt";
 
 export interface Range { first: number; last: number }
 
@@ -54,23 +54,33 @@ export function parts(heights: readonly number[], ranges: readonly Range[]): Par
   return out;
 }
 
+/** In the text's size; as in session.css. */
+const ROOM_BEFORE_PROMPT = 2.25;
+
 /** About how high [turn] will be, in a column [width] wide at [fontSize]; only the scrollbar shows the error. */
 export function estimate(turn: Turn, width: number, fontSize: number): number {
   const line = fontSize * 1.6;
   const perLine = Math.max(20, (width - fontSize * 3) / (fontSize * 0.5));
   const lines = (text: string) => text.split("\n").reduce((n, l) => n + (l === "" ? 0.6 : Math.ceil(l.length / perLine)), 0);
-  let height = fontSize * 2.6;
+  let height = fontSize;
   if (turn.prompt) {
-    const text = Math.max(1, lines(turn.prompt.text)) * line;
-    const cut = isLong(turn.prompt.text) && text > fontSize * 16;
-    height += fontSize * 2.3 + (cut ? fontSize * 17.9 : text);
+    height += fontSize * (ROOM_BEFORE_PROMPT + 2.3);
+    for (const part of partsOf(turn.prompt)) {
+      if (part.pasted) {
+        const start = beginning(part.text);
+        height += lines(start ?? part.text) * line + fontSize * (start === null ? 1.8 : 3.8);
+      } else {
+        const text = Math.max(1, lines(part.text)) * line;
+        height += isLong(part.text) && text > fontSize * 16 ? fontSize * 17.9 : text;
+      }
+    }
   }
   if (turn.items.some((item) => item.kind === "tool")) height += line + fontSize;
   for (const item of turn.items) {
     if (item.kind === "text") height += lines(item.markdown) * line;
+    else if (item.kind === "notice" && item.level === "wake") height += line;
     else if (item.kind === "notice") height += lines(item.text) * line + fontSize;
-    else if (item.state === "error") height += fontSize * 12;
-    else if (item.patch) height += Math.min(20, item.patch.hunks.reduce((n, h) => n + h.lines.length + 1, 0)) * line + fontSize * 4;
+    else if (item.patch && item.state === "done") height += Math.min(20, item.patch.hunks.reduce((n, h) => n + h.lines.length + 1, 0)) * line + fontSize * 4;
   }
   return Math.round(height);
 }

@@ -1,5 +1,5 @@
 // What a turn's tool work comes to in words: the folded line, the line of what runs now, times.
-import type { ToolItem, Turn } from "../protocol";
+import type { Item, ToolItem, Turn } from "../protocol";
 
 interface Kind { one: string; many: string; doing: string }
 
@@ -35,9 +35,9 @@ export function countLine(tools: ToolItem[]): string {
     .join(", ");
 }
 
-/** Whether a prompt is long enough to show only its beginning until asked for the rest, where that hides anything. */
-export function isLong(prompt: string): boolean {
-  return prompt.length > 1400 || prompt.split("\n").length > 14;
+/** Whether [item] stands in the thread itself and not only in the turn's tool work. */
+export function showsInThread(item: Item): boolean {
+  return item.kind !== "tool" || item.patch !== null && item.state === "done";
 }
 
 /** What the turn does at this moment. */
@@ -65,6 +65,12 @@ export function duration(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return seconds % 60 ? `${minutes} min ${seconds % 60} s` : `${minutes} min`;
   return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`;
+}
+
+/** "24 December 2026, 16:05:09". */
+export function moment(iso: string): string {
+  const at = new Date(iso);
+  return `${at.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}, ${at.toLocaleTimeString("en-GB")}`;
 }
 
 /** The time of day, with the date when [iso] is not of [now]'s day. */

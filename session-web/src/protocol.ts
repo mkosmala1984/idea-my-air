@@ -2,7 +2,9 @@
 // field or one too many throws. The names are in protocol.json, which the plugin's tests read too.
 import contract from "./protocol.json";
 
-export interface Prompt { text: string; images: number; time: string }
+/** The part of a prompt's text from [from] to before [to], in UTF-16 units, that was pasted. */
+export interface Paste { from: number; to: number }
+export interface Prompt { text: string; images: number; time: string; pastes: Paste[] }
 export interface Hunk { oldStart: number; newStart: number; lines: string[] }
 export interface Patch { file: string; hunks: Hunk[] }
 export interface TextItem { kind: "text"; id: string; markdown: string; streaming: boolean }
@@ -12,7 +14,8 @@ export interface ToolItem {
   input: Record<string, unknown>;
   result: string | null; truncated: boolean; patch: Patch | null;
 }
-export interface NoticeItem { kind: "notice"; id: string; level: "info" | "error"; text: string }
+/** "wake" is what made claude work without a prompt, at the start of its turn. */
+export interface NoticeItem { kind: "notice"; id: string; level: "info" | "wake" | "error"; text: string }
 export type Item = TextItem | ToolItem | NoticeItem;
 export interface Turn {
   id: string; prompt: Prompt | null; state: "working" | "done" | "interrupted" | "failed";
@@ -143,6 +146,14 @@ function checkTurn(value: unknown, where: string): string {
     is("string", prompt.text, `${where}.prompt.text`);
     is("number", prompt.images, `${where}.prompt.images`);
     time(prompt.time, `${where}.prompt.time`);
+    let end = 0;
+    list(prompt.pastes, `${where}.prompt.pastes`).forEach((p, i) => {
+      const at = `${where}.prompt.pastes[${i}]`;
+      const paste = record(p, at, contract.paste);
+      within(end, (prompt.text as string).length, paste.from, `${at}.from`);
+      within(paste.from as number, (prompt.text as string).length, paste.to, `${at}.to`);
+      end = paste.to as number;
+    });
   }
   unique(list(turn.items, `${where}.items`).map((item, i) => checkItem(item, `${where}.items[${i}]`)), `${where}.items`);
   return turn.id as string;

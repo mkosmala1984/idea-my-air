@@ -10,6 +10,7 @@ import dev.myair.sessioninput.ThemeColor
 import dev.myair.sessionview.Hunk
 import dev.myair.sessionview.NoticeItem
 import dev.myair.sessionview.NoticeLevel
+import dev.myair.sessionview.Paste
 import dev.myair.sessionview.Patch
 import dev.myair.sessionview.Prompt
 import dev.myair.sessionview.TextItem
@@ -65,7 +66,7 @@ class SessionPageProtocolTest {
     fun `everything the plugin sends has the names of the contract`() {
         val time = Instant.parse("2026-12-24T10:00:00Z")
         val turn = Turn(
-            "t", Prompt("p", 1, time), TurnState.WORKING, time, null,
+            "t", Prompt("p", 1, time, listOf(Paste(0, 1))), TurnState.WORKING, time, null,
             listOf(
                 TextItem("a", "m", true), NoticeItem("n", NoticeLevel.INFO, "x"),
                 ToolItem("e", "Edit", "s", ToolState.DONE, JsonObject(), patch = Patch("a.kt", listOf(Hunk(1, 1, listOf("+a"))))),
@@ -86,6 +87,7 @@ class SessionPageProtocolTest {
         val written = sent.getValue("turn").getAsJsonObject("turn")
         assertEquals(contract.names("turn"), written.keySet())
         assertEquals(contract.names("prompt"), written.getAsJsonObject("prompt").keySet())
+        assertEquals(contract.names("paste"), written.getAsJsonObject("prompt").getAsJsonArray("pastes")[0].asJsonObject.keySet())
         val items = written.getAsJsonArray("items").map { it.asJsonObject }.associateBy { it["kind"].asString }
         assertEquals(table("items").keySet(), items.keys)
         for ((kind, item) in items) assertEquals(table("items").names(kind) + "kind", item.keySet(), kind)

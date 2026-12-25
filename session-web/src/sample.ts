@@ -122,7 +122,7 @@ const LONG_PATCH = {
 export function sampleTurns(): Turn[] {
   return [
     {
-      id: "t1", prompt: { text: "Why does the session list take so long to load after the IDE starts?\nIt was fast a week ago.", images: 2, time: at(0) },
+      id: "t1", prompt: { text: "Why does the session list take so long to load after the IDE starts?\nIt was fast a week ago.", images: 2, time: at(0), pastes: [] },
       state: "done", started: at(0), ended: at(48_000),
       items: [
         text("t1a", "I'll look at the scanner first."),
@@ -135,7 +135,7 @@ export function sampleTurns(): Turn[] {
       ],
     },
     {
-      id: "t2", prompt: { text: "Fix it: the cache first, then the scan in the background.", images: 0, time: at(4 * MINUTE) },
+      id: "t2", prompt: { text: "Fix it: the cache first, then the scan in the background.", images: 0, time: at(4 * MINUTE), pastes: [] },
       state: "done", started: at(4 * MINUTE), ended: at(4 * MINUTE + 185_000),
       items: [
         tool("t2a", "Edit", "ClaudeSessionScanner.kt", { file_path: PATH, old_string: "publish(scanAll())", new_string: "publish(readCache())\nscope.launch { publish(scanAll()) }" }, { result: "The file has been updated.", patch: PATCH }),
@@ -148,11 +148,11 @@ export function sampleTurns(): Turn[] {
       ],
     },
     {
-      id: "t3", prompt: { text: "Run the whole test suite.", images: 0, time: at(9 * MINUTE) }, state: "interrupted", started: at(9 * MINUTE), ended: at(9 * MINUTE + 12_000),
+      id: "t3", prompt: { text: "Run the whole test suite.", images: 0, time: at(9 * MINUTE), pastes: [] }, state: "interrupted", started: at(9 * MINUTE), ended: at(9 * MINUTE + 12_000),
       items: [text("t3a", "Running all of them now, it takes about")],
     },
     {
-      id: "t4", prompt: { text: `Here is the log:\n${Array.from({ length: 30 }, (_, i) => `2026-12-24 14:0${i % 10}:11 INFO  scanned directory ${i + 1}`).join("\n")}`, images: 1, time: at(12 * MINUTE) },
+      id: "t4", prompt: { text: `Here is the log:\n${Array.from({ length: 30 }, (_, i) => `2026-12-24 14:0${i % 10}:11 INFO  scanned directory ${i + 1}`).join("\n")}`, images: 1, time: at(12 * MINUTE), pastes: [] },
       state: "failed", started: at(12 * MINUTE), ended: at(12 * MINUTE + 3000),
       items: [{ kind: "notice", id: "t4a", level: "error", text: "API error 529: overloaded. Try again in a moment." }],
     },
@@ -160,7 +160,7 @@ export function sampleTurns(): Turn[] {
       id: "t5", prompt: null, state: "done", started: at(14 * MINUTE), ended: at(14 * MINUTE + 7000),
       items: [text("t5a", "The background task has finished: **412 tests passed**.")],
     },
-    { id: "t6", prompt: { text: "Show me the runs as charts.", images: 0, time: at(16 * MINUTE) }, state: "done", started: at(16 * MINUTE), ended: at(16 * MINUTE + 9000), items: [text("t6a", FIGURES)] },
+    { id: "t6", prompt: { text: "Show me the runs as charts.", images: 0, time: at(16 * MINUTE), pastes: [] }, state: "done", started: at(16 * MINUTE), ended: at(16 * MINUTE + 9000), items: [text("t6a", FIGURES)] },
   ];
 }
 
@@ -205,7 +205,7 @@ See [the docs](https://code.claude.com/docs) for the transcript format.`,
 export async function streamTurn(apply: (message: PluginMessage) => void, id = "live", stepMs = 30): Promise<void> {
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const now = () => new Date().toISOString();
-  let turn: Turn = { id, prompt: { text: "Does the panel need a change too?", images: 0, time: now() }, state: "working", started: now(), ended: null, items: [] };
+  let turn: Turn = { id, prompt: { text: "Does the panel need a change too?", images: 0, time: now(), pastes: [] }, state: "working", started: now(), ended: null, items: [] };
   const put = (change: Partial<Turn>) => apply({ type: "turn", turn: (turn = { ...turn, ...change }) });
   const item = (next: Item) => put({ items: [...turn.items.filter((i) => i.id !== next.id), next] });
   const write = async (itemId: string, markdown: string) => {

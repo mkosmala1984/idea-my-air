@@ -20,7 +20,8 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
   `QuestionOption`; the protocol's JSON (`ControlProtocol`, internal).
 - `SessionThread.kt`: `SessionThread(onProblem, now)`: `load(file)`, `sent`, `event(line)`, `notice`, `processEnded`,
   `turns`, `working`, `queued`.
-- `Turn.kt`: `Turn`, `Prompt`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,
+- `Prompt.kt`: `Prompt` (`Prompt.of` reads one with claude's marks around pasted text) and `Paste`.
+- `Turn.kt`: `Turn`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,
   `pageMessage(change, dark, look)`, `turnJson(turn)`, `MAX_RESULT_CHARS`.
 - `Wake.kt`: what started a turn without a prompt and its notice (internal). `Rewound.kt`: `rewoundLines`, the lines of a
   transcript a rewind left behind (internal).

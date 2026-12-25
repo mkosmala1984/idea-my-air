@@ -188,7 +188,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
             if ("gap" in part) return <div key={`gap after ${part.after}`} role="presentation" data-gap style={{ height: part.gap }} />;
             const turn = turns[part.turn];
             return (
-              <Slot key={turn.id} id={turn.id} position={part.turn + 1} count={turns.length} label={labelOf(turn)} attach={attach}>
+              <Slot key={turn.id} id={turn.id} position={part.turn + 1} count={turns.length} label={labelOf(turn)} prompted={turn.prompt !== null} attach={attach}>
                 <TurnView turn={turn} />
               </Slot>
             );
@@ -202,12 +202,12 @@ export function ThreadView({ thread }: { thread: Thread }) {
   );
 }
 
-function Slot({ id, position, count, label, attach, children }: {
-  id: string; position: number; count: number; label: string; attach: (id: string, element: HTMLElement) => () => void; children: ReactNode;
+function Slot({ id, position, count, label, prompted, attach, children }: {
+  id: string; position: number; count: number; label: string; prompted: boolean; attach: (id: string, element: HTMLElement) => () => void; children: ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => attach(id, ref.current!), [id, attach]);
-  return <article ref={ref} className="turn" data-turn={id} aria-posinset={position} aria-setsize={count} aria-label={label}>{children}</article>;
+  return <article ref={ref} className={prompted ? "turn prompted" : "turn"} data-turn={id} aria-posinset={position} aria-setsize={count} aria-label={label}>{children}</article>;
 }
 
 /** The end of the thread is always drawn, and so is what the reader selected or has the keyboard in. */

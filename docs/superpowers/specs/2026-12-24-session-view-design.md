@@ -47,7 +47,7 @@ Not checked: resuming such a session in the terminal UI, image input, background
 - **B Chat.** Prompts right, answers in bubbles left. Familiar, but narrows code, tables and diagrams.
 - **C Log.** Full width, a time column, dense. Closest to the console, best for following steps, weakest for reading.
 
-In all three: finished tool work is folded, an error unfolds its step, an edit shows a small diff that opens in the IDE's diff.
+In all three: finished tool work is folded, a failed or denied step with it (the folded line counts them), an edit shows a small diff that opens in the IDE's diff. A turn that has ended shows when, on its last line; one without a prompt follows the turn before it as a paragraph would.
 
 ## Charts and diagrams
 
@@ -62,15 +62,15 @@ One JSON document per call, as `CanvasBridge` does. Names live in one `protocol.
 A turn:
 
 ```
-Turn   { id, prompt: { text, images: n, time } | null, state: "working" | "done" | "interrupted" | "failed",
+Turn   { id, prompt: { text, images: n, time, pastes: [{ from, to }] } | null, state: "working" | "done" | "interrupted" | "failed",
          started, ended | null, items: Item[] }
 Item   { kind: "text", id, markdown, streaming }
        { kind: "tool", id, name, summary, state: "running" | "done" | "error" | "denied",
          input, result: string | null, truncated, patch: { file, hunks: [{ oldStart, newStart, lines }] } | null }
-       { kind: "notice", id, level: "info" | "error", text }
+       { kind: "notice", id, level: "info" | "wake" | "error", text }
 ```
 
-Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
+`pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. A notice of level `wake` says what made claude work without a prompt and starts its turn. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
 
 Plugin to page, `window.mySession.apply(json)`:
 

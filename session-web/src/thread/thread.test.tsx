@@ -1,6 +1,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openPage, text, TIME, tool, turn, type Page } from "../testing";
+import type { Turn } from "../protocol";
 import { sampleTurns } from "../sample";
 import { PLAIN_LOOK } from "../store";
 import { rowsOf } from "./DiffView";
@@ -15,7 +16,7 @@ afterEach(() => {
 });
 
 const PATCH = { file: "E:/x/Scanner.kt", hunks: [{ oldStart: 7, newStart: 7, lines: [" a", "-b", "+c", "+d"] }] };
-const work = () => page.root.querySelector<HTMLElement>(".work > button")!;
+const work = () => page.root.querySelector<HTMLElement>(".work .fold")!;
 
 describe("a turn's tool work", () => {
   const tools = [tool("1", "Read"), tool("2", "Read"), tool("3", "Bash"), tool("4", "mcp__x__y"), tool("5", "Bash", { state: "denied" })];
@@ -54,13 +55,18 @@ describe("a turn's tool work", () => {
     expect(work().textContent).toContain("Working for 24 s");
   });
 
-  it("shows a failed step open in the thread, and lets the reader close it", () => {
-    page.reset(turn([tool("1", "Bash", { state: "error", result: "Exit code 1", truncated: true })]));
-    const step = page.root.querySelector(".failed-step")!;
-    expect(step.textContent).toContain("Exit code 1");
-    expect(step.textContent).toContain("Cut");
-    act(() => step.querySelector("button")!.click());
-    expect(step.textContent).not.toContain("Exit code 1");
+  it("keeps failed and denied steps in the fold, closed, marked and in their order", () => {
+    const patch = { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["+a"] }] };
+    page.reset(turn([tool("1", "Bash", { state: "error", result: "Exit code 1", truncated: true }), tool("2", "Read"), tool("3", "Edit", { state: "error", patch }), tool("4", "Bash", { state: "denied" })]));
+    expect(page.root.querySelector(".step, .fig")).toBeNull();
+    expect(page.root.textContent).not.toContain("Exit code 1");
+    expect(work().textContent).toContain("2 failed, 1 denied");
+    act(() => work().click());
+    expect([...page.root.querySelectorAll(".step")].map((s) => s.querySelector(".mark")?.textContent ?? "")).toEqual(["failed", "", "failed", "denied"]);
+    expect(page.root.textContent).not.toContain("Exit code 1");
+    page.click(/Bash 1/);
+    expect(page.root.textContent).toContain("Exit code 1");
+    expect(page.root.textContent).toContain("Cut");
   });
 
   it("asks for a step's file at the line it was read from", () => {
@@ -93,11 +99,11 @@ describe("an edit", () => {
 describe("a turn", () => {
   it("says how it ended when it did not end well", () => {
     page.reset(turn([], { id: "a", state: "interrupted" }), turn([], { id: "b", state: "failed" }), turn([], { id: "c" }));
-    expect([...page.root.querySelectorAll(".ending")].map((e) => e.textContent)).toEqual(["Interrupted after 48 s", "Failed after 48 s"]);
+    expect([...page.root.querySelectorAll(".ending > span")].map((e) => e.textContent)).toEqual(["Interrupted after 48 s", "Failed after 48 s"]);
   });
 
   it("shows its prompt as plain text with its images, and none when there was none", () => {
-    page.reset(turn([], { id: "a", prompt: { text: "**x** <b>", images: 2, time: TIME } }), turn([], { id: "b", prompt: null }));
+    page.reset(turn([], { id: "a", prompt: { text: "**x** <b>", images: 2, time: TIME, pastes: [] } }), turn([], { id: "b", prompt: null }));
     expect(page.root.querySelectorAll(".prompt")).toHaveLength(1);
     expect(page.root.querySelector(".prompt-text")!.innerHTML).toBe("**x** &lt;b&gt;");
     expect(page.root.querySelector(".prompt-meta")!.textContent).toContain("2 images");
@@ -146,7 +152,7 @@ describe("the look the user set", () => {
   });
 
   it("shows a prompt as Markdown when asked to, with no HTML of its own", () => {
-    page.reset(turn([], { prompt: { text: "**x** <b>y</b>\nnext", images: 0, time: TIME } }));
+    page.reset(turn([], { prompt: { text: "**x** <b>y</b>\nnext", images: 0, time: TIME, pastes: [] } }));
     page.apply({ type: "theme", dark: false, look: { ...PLAIN_LOOK, promptMarkdown: true } });
     const prompt = page.root.querySelector(".prompt-text")!;
     expect(prompt.querySelector("strong")!.textContent).toBe("x");
@@ -176,6 +182,35 @@ describe("the turns in the page", () => {
 
   it("keep the room of the ones left out", () => {
     expect(parts(heights, [{ first: 1, last: 1 }, { first: 4, last: 4 }])).toEqual([{ gap: 100, after: -1 }, { turn: 1 }, { gap: 700, after: 1 }, { turn: 4 }]);
+  });
+});
+
+describe("the time of an answer", () => {
+  const PLACES: [string, Turn, string][] = [
+    ["a paragraph", turn([text("a", "One\n\nTwo")]), "p:last-of-type > .given"],
+    ["a list, in its last point", turn([text("a", "- a\n- b\n  - c")]), "li li > span > .given"],
+    ["a code block", turn([text("a", "One\n\n```\nx\n```")]), ".md > .fig + .given"],
+    ["tool work alone", turn([tool("1", "Bash")]), ".work .fold + .given"],
+    ["tool work after the last text", turn([text("a", "One"), tool("1", "Bash")]), ".work .fold + .given"],
+    ["an edit after the last text", turn([text("a", "One"), tool("1", "Edit", { patch: { file: "a", hunks: [{ oldStart: 1, newStart: 1, lines: ["+a"] }] } })]), ".turn > .fig + .given"],
+    ["an interruption", turn([text("a", "One")], { state: "interrupted" }), ".ending > .given"],
+  ];
+  it.each(PLACES)("stands once, at the end of %s", (_name, one, place) => {
+    page.reset(one);
+    expect(page.root.querySelectorAll(".given").length).toBe(1);
+    expect(page.root.querySelector(place)).not.toBeNull();
+  });
+
+  it("comes when the turn ends and tells a screen reader what it is", () => {
+    page.reset(turn([text("a", "One", true)], { state: "working", ended: null }));
+    expect(page.root.querySelector(".given")).toBeNull();
+    page.apply({ type: "turn", turn: turn([text("a", "One")], { state: "working", ended: null }) });
+    expect(page.root.querySelector(".given")).toBeNull();
+    page.apply({ type: "turn", turn: turn([text("a", "One")]) });
+    const given = page.root.querySelector<HTMLTimeElement>("time.given")!;
+    expect(given.textContent).toBe(`Answered ${clock("2026-12-24T14:00:48.000Z")}`);
+    expect(given.dateTime).toBe("2026-12-24T14:00:48.000Z");
+    expect(given.title).toMatch(/^Answered 24 December 2026, \d\d:00:48, after 48 s$/);
   });
 });
 

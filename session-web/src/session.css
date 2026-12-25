@@ -42,7 +42,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.6 var(-
 .mono, code, pre { font-family: var(--mono); font-size: 0.9rem; }
 .gap { flex: 1; }
 /* Words of the page itself, which no selection takes along; what claude wrote in a figure's head stays selectable. */
-button, .sr-only, .prompt-meta, .label, .now, .ending, .hunk, .fig-head, .sign { user-select: none; }
+button, .sr-only, .prompt-meta, .given, .label, .now, .ending, .hunk, .fig-head, .sign { user-select: none; }
 .fig-head b { user-select: text; }
 /* Says for a moment that the selection was copied. */
 .sign { inset: 0.6rem 1.4rem auto auto; margin: 0; padding: 0.1rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--side); color: var(--mut); font-size: 0.82rem; pointer-events: none; animation: sign 0.15s ease-out; }
@@ -61,14 +61,19 @@ button:hover { border-color: var(--acc); }
 /* --width comes with the look (look.ts); the field below gets the same. Centred in the page, not in what the scrollbar leaves of it: the message field below has no scrollbar and stands on the same lines. */
 .thread {
   --col: min(var(--width), 100vw); --left: calc((100vw - var(--col)) / 2);
-  max-width: var(--width); margin-left: var(--left); padding: 1.4rem calc(1.5rem - max(0px, var(--left) + var(--col) - 100%)) 0.6rem 1.5rem;
+  max-width: var(--width); margin-left: var(--left); padding: 1.4rem calc(1.5rem - max(0px, var(--left) + var(--col) - 100%)) 2rem 1.5rem;
 }
 /* The margin of what a turn begins with stays inside it: the thread goes by the measured height, and a turn that takes more
    room drawn than as a gap would move the end each time it comes and goes. */
 .turn { display: flow-root; overflow-wrap: anywhere; }
 /* The room after a turn: inside it, so its measured height is all it takes, and an element, not padding. With only the
-   padding of a turn in sight the browser holds on to that turn's top, and a diagram drawn in it above the reader moves the page. */
-.turn::after { content: ""; display: block; height: 2.4rem; }
+   padding of a turn in sight the browser holds on to that turn's top, and a diagram drawn in it above the reader moves the page.
+   It is that between paragraphs, as a turn without a prompt goes on with the same talk: what stands last in the turn adds none. */
+.turn::after { content: ""; display: block; height: 1rem; }
+.turn > :is(:last-child, :has(+ .given)), .turn > .md:is(:last-child, :has(+ .given)) > :is(:last-child, :has(+ .given)) { margin-bottom: 0; }
+.turn > :first-child { margin-top: 0; }
+/* The room a prompt has more, in its own turn: the turn before it is as high whatever follows. ROOM_BEFORE_PROMPT in window.ts. */
+.turn.prompted:not([aria-posinset="1"])::before { content: ""; display: block; height: 2.25rem; }
 
 /* The user's message as a marked block; the look may make it a bubble or plain text, and bold. */
 .prompt { background: var(--prompt-ground, var(--soft)); border-left: 3px solid var(--acc); border-radius: 0 6px 6px 0; padding: 0.6rem 1rem; margin-bottom: 1.1rem; }
@@ -83,11 +88,26 @@ button:hover { border-color: var(--acc); }
 .prompt-text .md > :last-child { margin-bottom: 0; }
 [data-prompt="bubble"] .prompt { width: fit-content; max-width: 80%; margin-left: auto; border-left: 0; border-radius: 14px 14px 4px 14px; }
 [data-prompt="plain"] .prompt { padding: 0; border: 0; border-radius: 0; background: none; }
-/* Over the block, in the room after the turn before, or above the first turn that of the thread; so it takes no height and
+/* Over the block, in the room before it, or above the first turn that of the thread; so it takes no height and
    lies on the page's ground, whatever the block's is. That room is 1.4rem at least, of which this takes 1.2. */
 .prompt { position: relative; }
 .prompt-meta { position: absolute; right: 0; bottom: calc(100% + 0.2rem); display: flex; gap: 0.8rem; white-space: nowrap; color: var(--mut); font-size: 0.8rem; line-height: 1rem; }
-.prompt > .more { display: block; margin-top: 0.4rem; }
+.prompt .more { display: block; margin-top: 0.4rem; }
+/* What was pasted into the message: a sheet on its ground, in the plain weight. */
+.pasted { margin: 0.6rem 0 0.2rem; padding: 0.5rem 0.8rem; border-radius: 6px; background: color-mix(in srgb, var(--bg) 60%, transparent); border: 1px solid color-mix(in srgb, var(--mut) 28%, transparent); }
+.prompt-meta + .pasted { margin-top: 0.2rem; }
+.pasted + .prompt-text, .pasted + .pasted { margin-top: 0.6rem; }
+.pasted-text { white-space: pre-wrap; font-size: 0.93rem; }
+.pasted-text.cut { mask-image: linear-gradient(#000 60%, transparent); }
+
+/* When a turn ended, on its last line (Given.tsx). As high as the room after a turn, in which it hangs where that line is full. */
+.given { position: relative; float: right; height: 1rem; margin-left: 1.5rem; white-space: nowrap; color: var(--mut); font-size: 0.8rem; font-weight: 400; line-height: 1.6rem; }
+.md .given { top: 0.07rem; }
+/* Below a table or a figure: in the middle of the room. */
+.turn > .given, .md > .given { top: 0; line-height: 1.1rem; }
+.line { display: flex; align-items: baseline; }
+.line > .given { margin-left: auto; padding-left: 1.5rem; }
+.line > .fold { flex: 1; min-width: 0; }
 
 .fold { display: flex; gap: 0.5rem; align-items: baseline; width: 100%; padding: 0.1rem 0; border: 0; text-align: left; white-space: normal; color: inherit; font-size: 1rem; }
 .fold:hover { color: var(--ink); }
@@ -104,8 +124,6 @@ button:hover { border-color: var(--acc); }
 .step.error .mark { color: var(--bad); }
 .step.denied .mark { color: var(--warn); }
 .step-body { padding: 0.4rem 0 0.8rem 0.95rem; }
-.failed-step { margin: 0.9rem 0; padding: 0.4rem 0.9rem; border: 1px solid var(--line); border-left: 3px solid var(--bad); border-radius: 0 6px 6px 0; background: var(--bad-soft); color: var(--mut); }
-.failed-step .step-body { padding-bottom: 0.4rem; }
 .label { display: flex; gap: 0.7rem; align-items: center; margin: 0.6rem 0 0.25rem; font-size: 0.82rem; color: var(--mut); }
 dl { margin: 0; color: var(--ink); }
 dl > div { display: grid; grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr); gap: 0.9rem; }
@@ -200,6 +218,11 @@ dd { margin: 0; white-space: pre-wrap; max-height: 16rem; overflow: auto; }
 .chart .table th[scope="col"] { text-align: right; }
 
 .notice { margin: 0.9rem 0; padding: 0.4rem 0.9rem; border-left: 3px solid var(--line); color: var(--mut); white-space: pre-wrap; }
+/* One quiet line, whole when opened. */
+.wake { display: block; max-width: 100%; margin: 0 0 0.5rem; padding: 0; border: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; color: var(--mut); font-size: 0.9rem; }
+.wake:hover { color: var(--ink); }
+.wake[aria-expanded="true"] { white-space: normal; }
+.wake + .work { margin-top: 0.5rem; }
 .notice.error { border-color: var(--bad); background: var(--bad-soft); color: var(--ink); }
 .now { display: flex; gap: 0.6rem; align-items: baseline; margin-top: 0.8rem; color: var(--mut); }
 .now > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -220,11 +243,12 @@ dd { margin: 0; white-space: pre-wrap; max-height: 16rem; overflow: auto; }
 /* The indent shrinks with the tab, so that nested lists keep room for their text. */
 .md ul, .md ol { margin: 0 0 0.85rem; padding-left: clamp(1.5rem, 6vw, 2.75rem); }
 .md li > ul, .md li > ol { margin: 0.55rem 0; }
+.md li:last-child > :is(p, ul, ol):last-child { margin-bottom: 0; }
 .md ul { list-style: disc; }
 .md ul ul { list-style: circle; }
 .md ul ul ul { list-style: square; }
 .md li.task { display: flex; gap: 0.5rem; align-items: baseline; list-style: none; margin-left: -1.3rem; }
-.md li.task > div { min-width: 0; }
+.md li.task > div { flex: 1; min-width: 0; }
 .md li.task input { margin: 0; flex: none; }
 .md blockquote { margin: 0 0 0.85rem; padding: 0.1rem 0 0.1rem 1rem; border-left: 3px solid var(--line); color: var(--mut); }
 .md blockquote > :last-child { margin-bottom: 0; }

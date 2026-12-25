@@ -1,5 +1,5 @@
 // An answer's Markdown as React elements. Raw HTML stays text, an image is only named, and a link asks the plugin.
-import { Component, createContext, memo, useContext, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Component, createContext, Fragment, memo, useContext, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Nodes, Parents, Table } from "mdast";
 import { useActions } from "../actions";
 import { Guard } from "../thread/Guard";
@@ -8,24 +8,29 @@ import { FenceView } from "./fences";
 import { FileIcon } from "./FileIcon";
 import { linkMessage } from "./links";
 
-export function Markdown({ text, streaming }: { text: string; streaming: boolean }) {
+/** [tail] goes into the last line of the text, or below what has none, as a table. */
+export function Markdown({ text, streaming, tail = null }: { text: string; streaming: boolean; tail?: ReactNode }) {
   const [parser] = useState(() => new BlockParser());
+  const blocks = parser.parse(text, streaming);
+  const last = blocks.at(-1);
+  const inside = last && (last.node.type === "paragraph" || last.node.type === "list") ? last : null;
   return (
     <KeepSelection>
       <div className="md">
-        {parser.parse(text, streaming).map((block) => (
-          <Guard key={block.start} source={block.source}><BlockView block={block} /></Guard>
+        {blocks.map((block) => (
+          <Guard key={block.start} source={block.source}><BlockView block={block} tail={block === inside && tail} /></Guard>
         ))}
+        {!inside && tail}
       </div>
     </KeepSelection>
   );
 }
 
 const BlockView = memo(
-  function BlockView({ block }: { block: Block }) {
-    return render(block.node, block, 0);
+  function BlockView({ block, tail }: { block: Block; tail: ReactNode }) {
+    return render(block.node, block, 0, tail);
   },
-  (a, b) => a.block.source === b.block.source && a.block.definitionsKey === b.block.definitionsKey,
+  (a, b) => a.block.source === b.block.source && a.block.definitionsKey === b.block.definitionsKey && a.tail === b.tail,
 );
 
 /**
@@ -60,10 +65,11 @@ function children(node: Parents, block: Block): ReactNode[] {
   return node.children.map((child, i) => render(child, block, i));
 }
 
-function render(node: Nodes, block: Block, key: number): ReactNode {
+/** Of the nodes only a paragraph and a list, in its last point, take a [tail]. */
+function render(node: Nodes, block: Block, key: number, tail: ReactNode = null): ReactNode {
   switch (node.type) {
     case "text": return node.value;
-    case "paragraph": return <p key={key}>{children(node, block)}</p>;
+    case "paragraph": return <p key={key}>{children(node, block)}{tail}</p>;
     case "heading": {
       // The page's own headings are h2 (one per prompt), so an answer's start at h3.
       const Tag = `h${Math.min(node.depth + 2, 6)}` as "h3";
@@ -76,12 +82,18 @@ function render(node: Nodes, block: Block, key: number): ReactNode {
     case "break": return <br key={key} />;
     case "thematicBreak": return <hr key={key} />;
     case "blockquote": return <blockquote key={key}>{children(node, block)}</blockquote>;
-    case "list": return node.ordered
-      ? <ol key={key} start={node.start ?? 1}>{children(node, block)}</ol>
-      : <ul key={key}>{children(node, block)}</ul>;
+    case "list": {
+      const points = node.children.map((child, i) => render(child, block, i, i === node.children.length - 1 && tail));
+      return node.ordered ? <ol key={key} start={node.start ?? 1}>{points}</ol> : <ul key={key}>{points}</ul>;
+    }
     case "listItem": {
       const tight = !node.spread;
-      const content = node.children.map((child, i) => (tight && child.type === "paragraph" ? <span key={i}>{children(child, block)}</span> : render(child, block, i)));
+      const last = node.children.at(-1);
+      const inside = last?.type === "paragraph" || last?.type === "list" ? last : null;
+      const content = [
+        ...node.children.map((child, i) => (tight && child.type === "paragraph" ? <span key={i}>{children(child, block)}{child === inside && tail}</span> : render(child, block, i, child === inside && tail))),
+        !inside && tail && <Fragment key="tail">{tail}</Fragment>,
+      ];
       return typeof node.checked === "boolean"
         ? <li key={key} className="task"><input type="checkbox" checked={node.checked} disabled aria-label={node.checked ? "Done" : "To do"} /><div>{content}</div></li>
         : <li key={key}>{content}</li>;

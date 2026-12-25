@@ -120,7 +120,13 @@ internal class SessionComposer(
             .onFailure { popup.hide(); tell("Cannot list the files of $dir: ${it.message}") }
     }
 
-    private val waiting = clear(VerticalLayout(JBUI.scale(2))).apply { border = JBUI.Borders.empty(0, 14, 2, 14) }
+    /** The messages that wait, whole. */
+    private val waiting = ScrolledColumn(VerticalLayout(JBUI.scale(6)))
+    private val waitingScroll = CappedScroll(waiting) { waiting.getFontMetrics(JBUI.Fonts.label()).height * QUEUED_LINES }.apply {
+        horizontalScrollBarPolicy = JBScrollPane.HORIZONTAL_SCROLLBAR_NEVER
+        border = JBUI.Borders.empty(0, 14, 2, 14)
+    }
+    private var shownQueue = emptyList<String>()
     private val thumbnails = clear(WrapLayout(FlowLayout.LEFT, JBUI.scale(8), JBUI.scale(4)))
     private val status = note("", { JBUI.Fonts.smallFont() }).apply { border = JBUI.Borders.empty(0, 14); isFocusable = false }
     private val stopButton = button("Stop", tooltip = "Interrupt Claude (Escape)") { stop() }
@@ -139,7 +145,7 @@ internal class SessionComposer(
         }, BorderLayout.SOUTH)
         // A click on them leaves the focus in the field, to go on typing.
         listOf(stopButton, sendButton).forEach { it.isRequestFocusEnabled = false }
-        add(waiting)
+        add(waitingScroll)
         add(card)
         add(status)
         SwingUndoUtil.addUndoRedoActions(field)
@@ -157,7 +163,7 @@ internal class SessionComposer(
         // On the field itself, ahead of the IDE's paste, which takes only text from the clipboard.
         object : DumbAwareAction() {
             override fun actionPerformed(e: AnActionEvent) {
-                if (!take(clipboard() ?: return)) field.paste()
+                field.transferHandler.importData(TransferHandler.TransferSupport(field, clipboard() ?: return))
             }
         }.registerCustomShortcutSet(ActionManager.getInstance().getAction(IdeActions.ACTION_PASTE).shortcutSet, field)
         field.transferHandler = AttachingHandler(field.transferHandler)
@@ -215,15 +221,13 @@ internal class SessionComposer(
     }
 
     private fun update() {
-        waiting.removeAll()
-        val shown = state.queued.take(QUEUED_SHOWN)
-        for (text in shown) waiting.add(JBLabel().plainText().apply {
-            this.text = "Queued: ${shortened(text, 400).ifEmpty { "an image" }}"
-            foreground = MUTED
-            toolTipText = null
-        })
-        if (state.queued.size > shown.size) waiting.add(JBLabel("and ${state.queued.size - shown.size} more").apply { foreground = MUTED })
-        waiting.isVisible = state.queued.isNotEmpty()
+        // Only a change makes them anew: that would scroll them back and drop a selection at every key.
+        if (state.queued != shownQueue) {
+            shownQueue = state.queued
+            waiting.removeAll()
+            for (text in state.queued) waiting.add(note("Queued: ${text.ifEmpty { "an image" }}"))
+        }
+        waitingScroll.isVisible = state.queued.isNotEmpty()
         thumbnails.isVisible = images.isNotEmpty()
         stopButton.isVisible = state.working
         sendButton.text = if (state.working) "Queue" else "Send"
@@ -428,7 +432,7 @@ internal class SessionComposer(
     private companion object {
         const val MIN_LINES = 2
         const val MAX_LINES = 14
-        const val QUEUED_SHOWN = 3
+        const val QUEUED_LINES = 8
         const val THUMBNAIL = 56
 
         /** A request to the API may have 32 MB, in base64 and with the conversation. */
