@@ -104,6 +104,9 @@ class SessionProcessTest {
         assertContains(assertIs<ControlRequestFailed>(e.cause).message!!, "high instead of bogus")
     }
 
+    @Test fun `the limits are asked for without the scan of transcripts and without holding up a message`() =
+        assertEquals("""{"subtype":"get_usage","skip_behaviors":true,"detached":true}""", process.usage().get(10, TimeUnit.SECONDS).obj("asked").toString())
+
     @Test fun `messages claude never took up come back when it ends, with their images`() {
         val ended = LinkedBlockingQueue<ProcessEnd>()
         val host = SessionHost(object : SessionHost.Listener {

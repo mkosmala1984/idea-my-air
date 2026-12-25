@@ -24,6 +24,9 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
         /** The permission mode changed within a turn, such as by a permission allowed with its suggestion. */
         fun modeChanged(mode: String) {}
         fun ended(end: ProcessEnd)
+
+        /** Claude told of the account's limits in a `rate_limit_event`, for [AccountLimits.event]. */
+        fun limitsTold(line: JsonObject) {}
     }
 
     private val lock = Any()
@@ -85,6 +88,7 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
         override fun event(line: JsonObject) = synchronized(lock) {
             tell(thread.event(line))
             waiting.keys.retainAll(thread.queued.keys)
+            if (line.string("type") == "rate_limit_event") listener.limitsTold(line)
             if (line.string("type") == "system") when (line.string("subtype")) {
                 "init" -> listener.info(ControlProtocol.sessionInfo(line))
                 "status" -> line.string("permissionMode")?.let(listener::modeChanged)

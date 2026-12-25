@@ -109,6 +109,12 @@ class SessionProcess(command: List<String>, dir: Path, env: Map<String, String?>
     /** The model and effort the next request to the model will use. */
     fun settings(): CompletableFuture<AppliedSettings> = control(json("subtype" to "get_settings")).thenApply(ControlProtocol::appliedSettings)
 
+    /**
+     * The account's limits and the session's usage, for [UsageLimits.ofUsage]. Free: claude asks its usage service, no model. Without
+     * the scan of all transcripts, and `detached`, so that a message sent meanwhile does not wait for the answer.
+     */
+    fun usage(): CompletableFuture<JsonObject> = control(json("subtype" to "get_usage", "skip_behaviors" to true, "detached" to true))
+
     /** Changes the effort for this session only. Claude acknowledges a level it does not know too, so what it applied is read back. */
     fun setEffort(effort: String): CompletableFuture<Unit> =
         control(json("subtype" to "apply_flag_settings", "settings" to json("effortLevel" to effort))).thenCompose { settings() }.thenApply {

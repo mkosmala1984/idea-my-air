@@ -48,6 +48,7 @@ object FakeClaude {
                             say(ControlProtocol.answer(id, json()))
                         }
                         "get_settings" -> say(ControlProtocol.answer(id, json("applied" to json("model" to "fake", "effort" to effort))))
+                        "get_usage" -> say(ControlProtocol.answer(id, json("rate_limits_available" to false, "asked" to request)))
                         "set_model" -> say(ControlProtocol.refusal(id, "no such model"))
                         "interrupt" -> {
                             say(json("type" to "control_cancel_request", "request_id" to "r1"))

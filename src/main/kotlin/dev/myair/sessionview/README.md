@@ -10,16 +10,18 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 
 - `SessionHost.kt`: `SessionHost(listener, onProblem)`, the entry point (used by `editor.SessionTerminals`): `load(transcript)`, `start(command, dir, env)`,
   `send(text, images)`, `close(grace)`, `withTurns(action)` (the turns under the lock, for a listener that starts late), `turns`, `working`, `queued`, `unread` (what claude had not taken up when it
-  ended), `requests` (what claude waits for), `process`; `SessionHost.Listener` (`changed`, `requested`, `requestWithdrawn`, `info`, `modeChanged`, `ended`),
+  ended), `requests` (what claude waits for), `process`; `SessionHost.Listener` (`changed`, `requested`, `requestWithdrawn`, `info`, `modeChanged`, `limitsTold`, `ended`),
   called under the host's lock.
 - `SessionProcess.kt`: `SessionProcess(command, dir, env, listener, onProblem)`: `start`, `send`, `interrupt`,
-  `setModel`, `setPermissionMode`, `setEffort`, `settings`, `allow`, `answer`, `deny`, `close`, `ended`, `pid`; `SessionProcess.Listener`,
+  `setModel`, `setPermissionMode`, `setEffort`, `settings`, `usage`, `allow`, `answer`, `deny`, `close`, `ended`, `pid`; `SessionProcess.Listener`,
   `ProcessEnd`, `ControlRequestFailed` (`ClaudeEnded` when the process is gone), `streamEnv(profile)`.
 - `ControlProtocol.kt`: `SessionStart` (`New`, `Resume`), `streamArgs(start, extra)`, `ImageAttachment`, `UserMessage`,
   `SessionCapabilities`, `SlashCommand`, `ModelChoice`, `AppliedSettings`, `SessionInfo`, `PermissionRequest`, `Question`,
   `QuestionOption`; the protocol's JSON (`ControlProtocol`, internal).
 - `SessionThread.kt`: `UnknownNews`, the cause of a problem no user needs to see; `SessionThread(onProblem, now)`: `load(file)`, `sent`, `event(line)`, `notice`, `processEnded`,
   `turns`, `working`, `queued`.
+- `UsageLimits.kt`: `UsageLimits` (`fiveHour`, `week`, `models`, `read`; `at(now)`, `nextReset`, `ofUsage(response)`, `ofEvent(line)`), `LimitWindow`, `ModelLimit`: how much of its limits an account has used.
+- `AccountLimits.kt`: `AccountLimits(onProblem, clock)`, those of one account for all its views: `told`, `listen(changed)`, `refresh(changed, ask)`, `askIfDue(ask)`, `event(line)`.
 - `Prompt.kt`: `Prompt` (`Prompt.of` reads one with claude's marks around pasted text) and `Paste`.
 - `Turn.kt`: `Turn`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,
   `pageMessage(change, dark, look)`, `turnJson(turn)`, `MAX_RESULT_CHARS`.

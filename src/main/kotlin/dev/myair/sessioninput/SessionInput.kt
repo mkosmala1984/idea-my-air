@@ -15,6 +15,7 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import dev.myair.sessionview.AccountLimits
 import dev.myair.sessionview.PermissionRequest
 import dev.myair.sessionview.ProcessEnd
 import dev.myair.sessionview.SessionCapabilities
@@ -47,12 +48,12 @@ private const val TERMINAL_COMMANDS = "dev.myair.sessioninput.terminalCommands"
  * [dir] is the session's directory. It knows nothing of the thread's page or the tab: whoever holds it calls [attach]
  * before the host starts, [started] when it has, and passes on what the host's listener is told. It outlives the host, so
  * what is being written stays when the session goes to the terminal and comes back in another one; [drafts] keeps it past the
- * tab and the IDE, under the id of [session], which [info] and [attach] move on, and [settings] the model, effort and mode chosen. [escaped] takes Escape first and says
+ * tab and the IDE, under the id of [session], which [info] and [attach] move on, and [settings] the model, effort and mode chosen. [limits] are those of the session's account. [escaped] takes Escape first and says
  * whether it did, [modelChanged] is told when [model] is another. [attach], [insert] and [focusRequest] are for the EDT, the rest for any thread.
  */
 class SessionInput(
     private val dir: Path, @Volatile private var session: String, private val drafts: SessionDrafts,
-    private val settings: SessionSettingsStore, parent: Disposable, escaped: () -> Boolean = { false }, private val modelChanged: () -> Unit = {},
+    private val settings: SessionSettingsStore, private val limits: AccountLimits, parent: Disposable, escaped: () -> Boolean = { false }, private val modelChanged: () -> Unit = {},
 ) : JPanel(ColumnLayout()), SessionHost.Listener {
     private var host: SessionHost? = null
     private var running = false
@@ -84,7 +85,8 @@ class SessionInput(
     /** The model the session runs with, null until claude said it. */
     val model: String? get() = chips.runningModel
 
-    private val composer: SessionComposer = SessionComposer(dir, PromptHistory(::prompts), chips.component, ::send, ::interrupt, escaped, ::edited, parent)
+    private val limitsLabel = LimitsLabel(limits, parent) { if (running) attached().process::usage else null }
+    private val composer: SessionComposer = SessionComposer(dir, PromptHistory(::prompts), chips.component, limitsLabel, ::send, ::interrupt, escaped, ::edited, parent)
     private val requestPlace = clear(BorderLayout())
 
     /** A message goes from the queue to the thread at once when claude is idle: shown for that moment it would only flicker. */
@@ -207,6 +209,7 @@ class SessionInput(
         status = null
         composer.commands = capabilities.commands
         chips.started(attached().process, capabilities.models, capabilities.permissionMode, flags)
+        limitsLabel.comeIntoSight()
         refresh()
     }
 
@@ -245,6 +248,8 @@ class SessionInput(
 
     override fun modeChanged(mode: String) = edt { chips.modeIs(mode) }
 
+    override fun limitsTold(line: JsonObject) = limits.event(line)
+
     override fun ended(end: ProcessEnd) {
         val unread = attached().unread
         // The tab is gone, so they go straight to its draft; this thread, as the IDE may be exiting.
@@ -275,7 +280,10 @@ class SessionInput(
         val working = host.working
         val queued = host.queued
         if (queued.isEmpty()) queueDelay.stop() else if (!working && !showQueue) queueDelay.start()
-        if (wasWorking && !working) chips.refresh()
+        if (wasWorking && !working) {
+            chips.refresh()
+            limitsLabel.turnEnded()
+        }
         wasWorking = working
         show(working, if (working || showQueue) queued else emptyList())
     }
