@@ -10,7 +10,7 @@ entry points other packages call: `startPreset` from `prompt`, `createWorktree` 
 `profileComboBox`, `NewSessionInDirAction`) serve `review`, `reviewview`, `dashboard`, `schedule`, `service`, `planview`
 and the rest. Actions named in
 `src/main/resources/META-INF/plugin.xml` (`NewClaudeSessionAction`, `NewClaudeSessionInWorktreeAction`,
-`FocusClaudeSessionAction`, `NextSessionNeedingMeAction`, `InstallMyAirBuildAction`, `PresetsGroup`) are found
+`FocusClaudeSessionAction`, `NextSessionNeedingMeAction`, `AddToSessionAction`, `InstallMyAirBuildAction`, `PresetsGroup`) are found
 there by class name, so moving or renaming one means updating that file too.
 
 ## Interface
@@ -90,6 +90,7 @@ there by class name, so moving or renaming one means updating that file too.
 
 ### Navigation and other actions
 
+- `AddToSessionAction` (Alt+K, `EditorPopupMenu`): a reference to the editor's file and selected lines into an open session's message field (`editor.putIntoSession`).
 - `FocusClaudeSessionAction`: a popup of every IDE's session tabs (`TabsSync.allIdes`); the chosen one is focused.
 - `NextSessionNeedingMeAction`: moves through `service.attentionQueue` (sessions that need input, longest waiting first, then live ones with an unread reply, oldest first), one press per session, wrapping round (`nextInQueue`).
 - `OpenInDir.kt`: `openInIdea(project, dir)`, `openInTerminal(project, dir)`, `OpenInDirAction`, `openInIdeaAction`, `openInTerminalAction`.

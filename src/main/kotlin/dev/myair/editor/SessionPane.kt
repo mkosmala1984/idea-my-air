@@ -275,6 +275,20 @@ class SessionPane(
     }
 
     /**
+     * Puts [piece], unsent, into the thread's message field, or pastes it into `claude`'s prompt; false while there is none.
+     * In a terminal the prompt is there when the line with the permission mode is ([terminalMode]): a permission, a question,
+     * a menu or claude's start shows none. Should one come up in between, a paste picks no option by itself, unlike typed text
+     * with a digit: at a permission claude opens its prompt for it, in a question it becomes an own answer, not yet given.
+     */
+    fun place(piece: String): Boolean {
+        thread?.let { it.place(piece); return true }
+        val view = view ?: return false
+        if (screenLines()?.let(::terminalMode) == null) return false
+        // What stands in the prompt is not known, so it is kept apart on both sides.
+        return view.createSendTextBuilder().requireBracketedPasteMode().useBracketedPasteMode().trySend(" $piece ")
+    }
+
+    /**
      * Sends raw terminal key/escape sequence [raw] (e.g. Enter, Esc, arrows, Ctrl+C); false without a view. A thread knows
      * only Esc and Ctrl+C, which end the running turn, and refuses the others.
      */

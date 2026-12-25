@@ -188,6 +188,12 @@ class SessionInput(
         focusTarget.requestFocusInWindow()
     }
 
+    /** Puts [piece], such as a reference to a file, into the message without touching the rest of it ([SessionComposer.place]). */
+    fun place(piece: String) {
+        composer.place(piece)
+        focusTarget.requestFocusInWindow()
+    }
+
     /** What the session runs with, as far as claude has said. */
     val runningSettings: RunningSettings get() = chips.running
 

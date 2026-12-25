@@ -18,6 +18,9 @@ import dev.myair.planview.tabFileOf
 /** [selected] when it is a session tab, else [last] while [isOpen]: a file opened beside a session keeps it active. */
 internal fun <T> activeTab(selected: T?, last: T?, isOpen: (T) -> Boolean): T? = selected ?: last?.takeIf(isOpen)
 
+/** The tabs looked at, the last one first, after [selected] (null when no session tab) is looked at now; closed ones drop out. */
+internal fun <T> lookedAt(selected: T?, before: List<T>, isOpen: (T) -> Boolean): List<T> = (listOfNotNull(selected) + before).distinct().filter(isOpen)
+
 /**
  * The session tab of [project]'s window that Session Context and Branch Diff describe ([activeTab]). Notifies on the EDT
  * when the tab or its session changes: another tab, `/clear` switching the tab's session, any change of its transcript,
@@ -28,6 +31,10 @@ class ActiveSession(private val project: Project) : Disposable {
     /** Written on the EDT, read also by the Branch Diff provider off it. */
     @Volatile
     var tab: ClaudeSessionVirtualFile? = null
+        private set
+
+    /** The open session tabs the user looked at since the project opened, the last one first (EDT). */
+    var recent: List<ClaudeSessionVirtualFile> = emptyList()
         private set
 
     /** Counts [baseChanged] calls: a stored base is in no file the service reads, so its change is announced by hand. */
@@ -68,7 +75,10 @@ class ActiveSession(private val project: Project) : Disposable {
     private fun update() {
         ThreadingAssertions.assertEventDispatchThread()
         val editors = FileEditorManager.getInstance(project)
-        tab = activeTab(sessionFileOf(editors.selectedFiles.firstOrNull()), tab) { editors.isFileOpen(tabFileOf(it)) }
+        val selected = sessionFileOf(editors.selectedFiles.firstOrNull())
+        fun isOpen(file: ClaudeSessionVirtualFile) = editors.isFileOpen(tabFileOf(file))
+        tab = activeTab(selected, tab, ::isOpen)
+        recent = lookedAt(selected, recent, ::isOpen)
         val session = service.sessions.firstOrNull { it.id == tab?.sessionId }
         val shown = listOf(tab, tab?.sessionId, session, session?.let { service.heads[it.workDir] }, session?.let { service.live[it.id] }, baseGeneration)
         if (shown == notified) return

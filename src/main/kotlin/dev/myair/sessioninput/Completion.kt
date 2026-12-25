@@ -37,6 +37,14 @@ fun completed(text: String, token: CompletionToken, choice: String): Pair<String
     return text.substring(0, token.start) + choice + gap + rest to token.start + choice.length + 1
 }
 
+/** What to insert at [caret] of [text] so that [piece] stands there apart from its neighbours, and the caret after it, on a space to go on typing. */
+fun apart(text: String, caret: Int, piece: String): Pair<String, Int> {
+    val before = if (caret > 0 && !text[caret - 1].isWhitespace()) " " else ""
+    val spaced = text.getOrNull(caret) == ' '
+    val inserted = before + piece + if (spaced) "" else " "
+    return inserted to caret + inserted.length + if (spaced) 1 else 0
+}
+
 /** The commands [query] may stand for: those it begins, then those with a word it begins (`review` of `code-review`), then those holding it. */
 fun matchingCommands(commands: List<SlashCommand>, query: String): List<SlashCommand> = ranked(commands, query) { command, wanted ->
     val name = command.name.lowercase()

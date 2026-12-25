@@ -184,6 +184,9 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** Puts [text] into the message field, for the user to finish and send. */
     fun insert(text: String) = input.insert(text)
 
+    /** As [SessionInput.place]. */
+    fun place(piece: String) = input.place(piece)
+
     /** Puts [messages], which were not sent, back in front of what is being written. */
     fun putBack(messages: List<String>) = input.putBack(messages.map { UserMessage(it, emptyList()) })
 

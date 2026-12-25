@@ -9,7 +9,7 @@ in `docs/internals/session-view.md`.
 ## Interface
 
 - `SessionInput.kt`: `SessionInput(dir, session, drafts, settings, limits, parent, escaped, modelChanged)`, a panel and a `SessionHost.Listener`: `attach(host, session)` before the host
-  starts, `started(capabilities, flags)` or `failed(problem)` after, `insert(text)`, `refreshLooks()`, `settingsKept`, `model`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
+  starts, `started(capabilities, flags)` or `failed(problem)` after, `insert(text)`, `place(piece)` (with spaces around it, replacing nothing), `refreshLooks()`, `settingsKept`, `model`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
   content, so it goes to the south of a `BorderLayout`.
 - `LimitsLabel.kt`: `accountLimits(profile)`, the `AccountLimits` all views of a profile share. Internal: `limitTexts` and `limitLines`, what the row and the tooltip say (pure), `LimitsLabel` and the `LimitsRow` that gives it the room the chips leave.
 - `TrustCard.kt`: `TrustCard`, the question whether to trust a folder, and `trustQuestion(folder, dir)`.
@@ -22,7 +22,7 @@ in `docs/internals/session-view.md`.
   text in a font of `SessionLooks` goes into one of these (`wrapped`), text in a font of the IDE's labels into `note`.
 - `SessionComposer.kt`: `clipboard` and `copyOut`, the only ways from and to the clipboard, where the sandbox puts its stand-ins.
 - Pure, covered by tests:
-  - `Completion.kt`: `completionToken(text, caret)`, `completed(...)`, `matchingCommands`, `matchingFiles`, `calledCommand`,
+  - `Completion.kt`: `completionToken(text, caret)`, `completed(...)`, `apart(text, caret, piece)`, `matchingCommands`, `matchingFiles`, `calledCommand`,
     `withDirectories`, `fileChoice`.
   - `ProjectFiles.kt`: `projectFiles(dir, limit)`, never on the EDT.
   - `PromptHistory.kt`: `earlier(text)`, `later(text)`. `RequestQueue.kt`: the open requests in order.

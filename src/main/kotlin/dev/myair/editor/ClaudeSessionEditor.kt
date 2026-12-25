@@ -29,6 +29,7 @@ import dev.myair.actions.distillAndContinue
 import dev.myair.actions.showContinueMenu
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.SessionStatus
+import dev.myair.service.ActiveSession
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.tabs.SessionHosts
 import dev.myair.toolwindow.PIN
@@ -80,6 +81,8 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
     }
 
     init {
+        // Remembers which session was looked at last, from the first tab on.
+        ActiveSession.getInstance(project)
         ClaudeSessionsService.getInstance().subscribe(this, ::updateHeader)
         updateHeader()
     }

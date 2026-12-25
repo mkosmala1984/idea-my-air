@@ -25,7 +25,7 @@ Made on 2026-12-25 from the READMEs of the projects below. Their code was not re
 
 1. **Comments on changed lines, sent back to Claude** (Orca, Parallel Code). Mark lines in the diff of a turn, write remarks, send them as one message with file and lines. Builds on "files changed in a turn" (T1119).
 2. **What a subagent did** (claude-devtools, Recensa, Hindcast). A step that ran a subagent unfolds to that subagent's own steps, and a permission it asks for links there. The view leaves subagent lines out today; their transcripts are separate files.
-3. **Send the selection from the editor** (Swttch). A shortcut puts `@file#L10-L25` into the message field of the open session. The field has `@` completion of files already; an action from the editor was not found.
+3. **Send the selection from the editor** (Swttch). A shortcut puts `@file#L10-L25` into the message field of the open session. Done as Add to Claude Session (Alt+K).
 4. **What fills the context** (claude-devtools). Tokens by CLAUDE.md, skills, files, tool output and messages, and how the context grew and was compacted. The split per category is an estimate in their tool. My Air shows the total only.
 5. **Compactions as places to go to** (Recensa, claude-devtools). A list of them, with a jump. Fits the list of own messages planned as `spis`.
 6. **Timeline at the edge** (Hindcast, claude-code-log). One mark per message, change and error beside the scrollbar; a click goes there.
