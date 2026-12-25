@@ -40,6 +40,9 @@ sealed interface PageRequest {
     /** The list of the user's messages opened, and takes the keyboard, or closed; with [back] the keyboard goes back to where it was. */
     data class Outlining(val open: Boolean, val back: Boolean) : PageRequest
 
+    /** The search went to another place of the thread. */
+    data object Jumped : PageRequest
+
     /** Escape was pressed in the page and nothing there took it. */
     data object Interrupt : PageRequest
 
@@ -89,6 +92,7 @@ sealed interface PageRequest {
                 "copy" -> fields("text").let { Copy(string("text")) }
                 "enlarged" -> fields("open").let { Enlarged(flag("open")) }
                 "finding" -> fields("open").let { Finding(flag("open")) }
+                "jumped" -> Jumped.also { fields() }
                 "outlining" -> fields("open", "back").let { Outlining(flag("open"), flag("back")) }
                 "interrupt" -> Interrupt.also { fields() }
                 "rewind" -> fields("turn").let { Rewind(string("turn")) }

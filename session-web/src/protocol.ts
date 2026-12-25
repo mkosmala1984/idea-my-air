@@ -84,6 +84,7 @@ export type PageMessage =
   | { type: "finding"; open: boolean }
   /** The list of the user's messages opened, and takes the keyboard, or closed: with [back] the keyboard goes back to where it was. */
   | { type: "outlining"; open: boolean; back: boolean }
+  | { type: "jumped" }
   /** Escape was pressed in the page and nothing there took it. */
   | { type: "interrupt" }
   | { type: "rewind"; turn: string }

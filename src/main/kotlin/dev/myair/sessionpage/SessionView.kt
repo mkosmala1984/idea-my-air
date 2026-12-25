@@ -430,6 +430,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
             }
             is PageRequest.Finding -> find.told(request.open)
             is PageRequest.Outlining -> outline.told(request.open, request.back)
+            PageRequest.Jumped -> page?.repaint()
             PageRequest.Interrupt -> interrupt()
             is PageRequest.Rewind -> points.rewind(request.turn)
             is PageRequest.NewSession -> points.newSession(request.turn, request.x, request.y)

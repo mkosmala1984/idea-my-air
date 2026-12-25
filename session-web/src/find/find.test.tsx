@@ -287,11 +287,25 @@ describe("the search in the page", () => {
     type("needle");
     key("Escape");
     expect(document.activeElement).toBe(fold);
-    expect(page.posted.filter((m) => m.type !== "ready")).toEqual([{ type: "finding", open: true }, { type: "finding", open: false }]);
+    expect(page.posted.filter((m) => m.type === "finding")).toEqual([{ type: "finding", open: true }, { type: "finding", open: false }]);
     key("Escape", document.body);
     expect(page.posted.at(-1)).toEqual({ type: "interrupt" });
     box.mockRestore();
     height.mockRestore();
+  });
+
+  it("says when the page went elsewhere, for the plugin to have it painted anew", () => {
+    page.reset(turn([text("a", "needle and needle")]));
+    const jumps = () => page.posted.filter((m) => m.type === "jumped").length;
+    ask();
+    expect(jumps()).toBe(0);
+    type("needle");
+    const typed = jumps();
+    expect(typed).toBeGreaterThan(0);
+    key("Enter");
+    expect(jumps()).toBe(typed + 1);
+    key("Escape");
+    expect(jumps()).toBe(typed + 2);
   });
 
   it("finds an answer that cannot be drawn in the source it shows", () => {

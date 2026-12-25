@@ -22,6 +22,7 @@
     "enlarged": ["open"],
     "finding": ["open"],
     "outlining": ["open", "back"],
+    "jumped": [],
     "interrupt": [],
     "rewind": ["turn"],
     "newSession": ["turn", "x", "y"],

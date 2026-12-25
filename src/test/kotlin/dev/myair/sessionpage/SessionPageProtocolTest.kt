@@ -50,6 +50,7 @@ class SessionPageProtocolTest {
         "enlarged" to """{"type":"enlarged","open":true}""" to PageRequest.Enlarged(true),
         "finding" to """{"type":"finding","open":true}""" to PageRequest.Finding(true),
         "outlining" to """{"type":"outlining","open":false,"back":true}""" to PageRequest.Outlining(false, true),
+        "jumped" to """{"type":"jumped"}""" to PageRequest.Jumped,
         "interrupt" to """{"type":"interrupt"}""" to PageRequest.Interrupt,
         "scriptError" to """{"type":"scriptError","message":"m"}""" to PageRequest.ScriptError("m"),
         "rewind" to """{"type":"rewind","turn":"t"}""" to PageRequest.Rewind("t"),
