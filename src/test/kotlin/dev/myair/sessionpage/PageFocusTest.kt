@@ -2,9 +2,16 @@ package dev.myair.sessionpage
 
 import dev.myair.sessionpage.PageOverlay.MESSAGES
 import dev.myair.sessionpage.PageOverlay.SEARCH
+import java.awt.Component
+import java.awt.DefaultKeyboardFocusManager
+import java.awt.KeyboardFocusManager
+import javax.swing.JPanel
+import javax.swing.JRootPane
+import javax.swing.JTextArea
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 
 class PageFocusTest {
     private val focus = PageFocus<String>()
@@ -55,5 +62,30 @@ class PageFocusTest {
         focus.opened(SEARCH)
         assertNull(focus.closed(MESSAGES))
         assertEquals("field", focus.closed(SEARCH))
+    }
+
+    @Test
+    fun `the message field has the keyboard while a menu is open, and the page or another view never counts`() {
+        val field = JTextArea()
+        val inPage = JPanel()
+        val page = JPanel().apply { add(inPage) }
+        val view = JPanel().apply { add(page); add(field) }
+        assertSame(field, whileFocused(menu = JRootPane(), field) { ownerBeside(view, page) })
+        assertNull(whileFocused(menu = null, inPage) { ownerBeside(view, page) })
+        assertNull(whileFocused(menu = null, JTextArea()) { ownerBeside(view, page) })
+    }
+
+    /** [owner] has the keyboard for good, and an open [menu] has taken it for a while. */
+    private fun <T> whileFocused(menu: Component?, owner: Component, check: () -> T): T {
+        val before = KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(object : DefaultKeyboardFocusManager() {
+            override fun getFocusOwner() = menu ?: owner
+            override fun getPermanentFocusOwner() = owner
+        })
+        try {
+            return check()
+        } finally {
+            KeyboardFocusManager.setCurrentKeyboardFocusManager(before)
+        }
     }
 }

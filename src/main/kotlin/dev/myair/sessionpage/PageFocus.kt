@@ -29,6 +29,6 @@ class PageFocus<C : Any> {
     }
 }
 
-/** Who in [view] but outside its [page] has the keyboard. */
-internal fun ownerBeside(view: JComponent, page: SessionPage): Component? =
-    KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner?.takeIf { SwingUtilities.isDescendingFrom(it, view) && !SwingUtilities.isDescendingFrom(it, page.component) }
+/** Who in [view] but outside its [page] has the keyboard. An open menu, which has it for a while only, does not count: the user may have chosen from it. */
+internal fun ownerBeside(view: JComponent, page: JComponent): Component? =
+    KeyboardFocusManager.getCurrentKeyboardFocusManager().permanentFocusOwner?.takeIf { SwingUtilities.isDescendingFrom(it, view) && !SwingUtilities.isDescendingFrom(it, page) }
