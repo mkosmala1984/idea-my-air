@@ -102,7 +102,7 @@ describe("a turn", () => {
   });
 
   it("shows its prompt as plain text with its images, and none when there was none", () => {
-    page.reset(turn([], { id: "a", prompt: { text: "**x** <b>", images: 2, time: TIME } }), turn([], { id: "b", prompt: null }));
+    page.reset(turn([], { id: "a", prompt: { text: "**x** <b>", images: 2, time: TIME, pastes: [] } }), turn([], { id: "b", prompt: null }));
     expect(page.root.querySelectorAll(".prompt")).toHaveLength(1);
     expect(page.root.querySelector(".prompt-text")!.innerHTML).toBe("**x** &lt;b&gt;");
     expect(page.root.querySelector(".prompt-meta")!.textContent).toContain("2 images");
@@ -151,7 +151,7 @@ describe("the look the user set", () => {
   });
 
   it("shows a prompt as Markdown when asked to, with no HTML of its own", () => {
-    page.reset(turn([], { prompt: { text: "**x** <b>y</b>\nnext", images: 0, time: TIME } }));
+    page.reset(turn([], { prompt: { text: "**x** <b>y</b>\nnext", images: 0, time: TIME, pastes: [] } }));
     page.apply({ type: "theme", dark: false, look: { ...PLAIN_LOOK, promptMarkdown: true } });
     const prompt = page.root.querySelector(".prompt-text")!;
     expect(prompt.querySelector("strong")!.textContent).toBe("x");

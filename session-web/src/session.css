@@ -87,7 +87,13 @@ button:hover { border-color: var(--acc); }
    lies on the page's ground, whatever the block's is. That room is 1.4rem at least, of which this takes 1.2. */
 .prompt { position: relative; }
 .prompt-meta { position: absolute; right: 0; bottom: calc(100% + 0.2rem); display: flex; gap: 0.8rem; white-space: nowrap; color: var(--mut); font-size: 0.8rem; line-height: 1rem; }
-.prompt > .more { display: block; margin-top: 0.4rem; }
+.prompt .more { display: block; margin-top: 0.4rem; }
+/* What was pasted into the message: a sheet on its ground, in the plain weight. */
+.pasted { margin: 0.6rem 0 0.2rem; padding: 0.5rem 0.8rem; border-radius: 6px; background: color-mix(in srgb, var(--bg) 60%, transparent); border: 1px solid color-mix(in srgb, var(--mut) 28%, transparent); }
+.prompt-meta + .pasted { margin-top: 0.2rem; }
+.pasted + .prompt-text, .pasted + .pasted { margin-top: 0.6rem; }
+.pasted-text { white-space: pre-wrap; font-size: 0.93rem; }
+.pasted-text.cut { mask-image: linear-gradient(#000 60%, transparent); }
 
 .fold { display: flex; gap: 0.5rem; align-items: baseline; width: 100%; padding: 0.1rem 0; border: 0; text-align: left; white-space: normal; color: inherit; font-size: 1rem; }
 .fold:hover { color: var(--ink); }

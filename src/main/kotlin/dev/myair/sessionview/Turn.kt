@@ -10,8 +10,6 @@ enum class ToolState(val wire: String) { RUNNING("running"), DONE("done"), ERROR
 
 enum class NoticeLevel(val wire: String) { INFO("info"), ERROR("error") }
 
-data class Prompt(val text: String, val images: Int, val time: Instant)
-
 /** [prompt] is null for a turn no message of the user started, e.g. one a finished background task woke. */
 data class Turn(
     val id: String, val prompt: Prompt?, val state: TurnState, val started: Instant, val ended: Instant?, val items: List<Item>,
@@ -54,7 +52,7 @@ fun pageMessage(change: ThreadChange, dark: Boolean, look: JsonObject): JsonObje
 
 fun turnJson(turn: Turn): JsonObject = json(
     "id" to turn.id,
-    "prompt" to turn.prompt?.let { json("text" to it.text, "images" to it.images, "time" to it.time.toString()) },
+    "prompt" to turn.prompt?.let { json("text" to it.text, "images" to it.images, "time" to it.time.toString(), "pastes" to JsonArray().apply { it.pastes.forEach { p -> add(json("from" to p.from, "to" to p.to)) } }) },
     "state" to turn.state.wire,
     "started" to turn.started.toString(),
     "ended" to turn.ended?.toString(),

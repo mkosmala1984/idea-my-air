@@ -58,7 +58,7 @@ export function openPage(): Page {
 export const TIME = "2026-12-24T14:00:00.000Z";
 
 export function turn(items: Item[], rest: Partial<Turn> = {}): Turn {
-  return { id: "t", prompt: { text: "Do it", images: 0, time: TIME }, state: "done", started: TIME, ended: "2026-12-24T14:00:48.000Z", items, ...rest };
+  return { id: "t", prompt: { text: "Do it", images: 0, time: TIME, pastes: [] }, state: "done", started: TIME, ended: "2026-12-24T14:00:48.000Z", items, ...rest };
 }
 
 export function tool(id: string, name: string, rest: Partial<ToolItem> = {}): ToolItem {

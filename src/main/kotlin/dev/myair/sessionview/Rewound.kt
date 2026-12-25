@@ -58,7 +58,7 @@ private fun node(line: JsonObject): Node? {
 
 private fun opensTurn(line: JsonObject): Boolean = when (line.string("type")) {
     "attachment" -> line.obj("attachment")?.string("type") == "queued_command"
-    "user" -> wakeOf(line) != null || !line.flag("isMeta") && !line.flag("isCompactSummary") &&
+    "user" -> UserText.isTyped(line) || wakeOf(line) != null || !line.flag("isMeta") && !line.flag("isCompactSummary") &&
         line.obj("message")?.get("content")?.let(UserText::ofContent) is UserText.Typed
     else -> false
 }

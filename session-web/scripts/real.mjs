@@ -65,7 +65,7 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!only.
     await step("size", async (look) => { for (const fontSize of [12, 22, look.fontSize]) { mySession.apply(JSON.stringify({ type: "theme", dark: true, look: { ...look, fontSize } })); await frame(); await frame(); } return empty(); }, look);
     await step("stream", async () => {
       const time = new Date().toISOString();
-      const turn = (streaming, markdown) => ({ id: "live", prompt: { text: "Go on", images: 0, time }, state: streaming ? "working" : "done", started: time, ended: streaming ? null : time, items: [{ kind: "text", id: "a", markdown, streaming }] });
+      const turn = (streaming, markdown) => ({ id: "live", prompt: { text: "Go on", images: 0, time, pastes: [] }, state: streaming ? "working" : "done", started: time, ended: streaming ? null : time, items: [{ kind: "text", id: "a", markdown, streaming }] });
       mySession.apply(JSON.stringify({ type: "turn", turn: turn(true, "First") }));
       for (let i = 0; i < 60; i++) { mySession.apply(JSON.stringify({ type: "delta", turn: "live", item: "a", text: i % 9 ? " more words" : "\n\n- a point" })); await frame(); }
       mySession.apply(JSON.stringify({ type: "turn", turn: turn(false, "Whole") }));

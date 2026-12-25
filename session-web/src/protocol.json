@@ -22,7 +22,8 @@
   "look": ["fontFamily", "fontSize", "textColor", "codeFamily", "codeColor", "promptStyle", "promptColor", "promptBold", "promptMarkdown", "width", "copySelection"],
   "promptStyles": ["block", "bubble", "plain"],
   "turn": ["id", "prompt", "state", "started", "ended", "items"],
-  "prompt": ["text", "images", "time"],
+  "prompt": ["text", "images", "time", "pastes"],
+  "paste": ["from", "to"],
   "items": {
     "text": ["id", "markdown", "streaming"],
     "tool": ["id", "name", "summary", "state", "input", "result", "truncated", "patch"],

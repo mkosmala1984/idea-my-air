@@ -47,7 +47,13 @@
 - **Claude writes its answer:** the message waits and starts a turn of its own after the `result`. Several waiting ones are taken up together: one user line, the texts joined by a line break, with the last uuid and the others in `mergedSendUuids`. The thread shows one turn under the first uuid.
 - **An interrupt** leaves the queue as it is (`still_queued` in its reply): the next message starts at once.
 
-`SessionHost.queued` lists the messages that wait; they are no turns yet.
+`SessionHost.queued` lists the messages that wait; they are no turns yet. The field shows them whole, scrolling above eight lines.
+
+## Pasted text
+
+claude's terminal and its desktop app write a paste into the prompt as `<pasted_content id="1a2b">`, a line break, the text, a line break, `</pasted_content id="1a2b">`; text sent over stream-json has no such marks unless the user typed them. `Prompt.of` takes the marks away wherever a prompt is read and keeps the places (`Prompt.pastes`), so the page, the field's history and the remote control never show them. Only a pair with one id counts, and what is between is taken as it is: anything else that looks like a mark is the user's words. claude itself writes a mark within a paste with a backslash (`<\pasted_content`), which is left so. The page shows a paste on a sheet of its own, of a long one six lines and a button; typed text is cut at 16 rem as before.
+
+A message may also begin like a line of claude's own (`[Request interrupted by user`, `<local-command-stdout>`, `<task-notification>`), as one pasted from a log does. It is the user's when the transcript's line has a `promptSource` other than `system` and no other `origin` than `human`, or live when this host sent it (`UserText.isTyped`, `liveUser`). A leading `<system-reminder>` is still dropped: the desktop app puts its own there under the same marks.
 
 ## `/clear`
 

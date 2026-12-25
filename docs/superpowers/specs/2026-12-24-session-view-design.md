@@ -62,7 +62,7 @@ One JSON document per call, as `CanvasBridge` does. Names live in one `protocol.
 A turn:
 
 ```
-Turn   { id, prompt: { text, images: n, time } | null, state: "working" | "done" | "interrupted" | "failed",
+Turn   { id, prompt: { text, images: n, time, pastes: [{ from, to }] } | null, state: "working" | "done" | "interrupted" | "failed",
          started, ended | null, items: Item[] }
 Item   { kind: "text", id, markdown, streaming }
        { kind: "tool", id, name, summary, state: "running" | "done" | "error" | "denied",
@@ -70,7 +70,7 @@ Item   { kind: "text", id, markdown, streaming }
        { kind: "notice", id, level: "info" | "error", text }
 ```
 
-Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
+`pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
 
 Plugin to page, `window.mySession.apply(json)`:
 

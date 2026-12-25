@@ -35,11 +35,6 @@ export function countLine(tools: ToolItem[]): string {
     .join(", ");
 }
 
-/** Whether a prompt is long enough to show only its beginning until asked for the rest, where that hides anything. */
-export function isLong(prompt: string): boolean {
-  return prompt.length > 1400 || prompt.split("\n").length > 14;
-}
-
 /** What the turn does at this moment. */
 export function activity(turn: Turn): string {
   const running = toolsOf(turn).filter((tool) => tool.state === "running");

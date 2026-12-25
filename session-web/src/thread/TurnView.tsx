@@ -6,7 +6,8 @@ import { DiffView } from "./DiffView";
 import { useFold } from "./folds";
 import { Guard } from "./Guard";
 import { Step } from "./Step";
-import { activity, clock, countLine, duration, isLong, tookMs, toolsOf } from "./work";
+import { beginning, isLong, partsOf } from "./prompt";
+import { activity, clock, countLine, duration, tookMs, toolsOf } from "./work";
 
 export const TurnView = memo(function TurnView({ turn }: { turn: Turn }) {
   const firstTool = turn.items.findIndex((item) => item.kind === "tool");
@@ -28,10 +29,6 @@ export const TurnView = memo(function TurnView({ turn }: { turn: Turn }) {
 const CUT_AT = 16;
 
 function PromptView({ turn, prompt }: { turn: string; prompt: Prompt }) {
-  const long = isLong(prompt.text);
-  const [all, toggle] = useFold(`${turn}/prompt`);
-  const { promptMarkdown } = useContext(LookContext);
-  const [text, higher] = useHigher(long);
   return (
     <div className="prompt">
       <h2 className="sr-only">Prompt</h2>
@@ -39,10 +36,37 @@ function PromptView({ turn, prompt }: { turn: string; prompt: Prompt }) {
         {prompt.images > 0 && <span>{prompt.images} {prompt.images === 1 ? "image" : "images"}</span>}
         <time dateTime={prompt.time}>{clock(prompt.time)}</time>
       </div>
-      <div ref={text} className={all || !long ? "prompt-text" : higher ? "prompt-text short cut" : "prompt-text short"}>
-        {promptMarkdown ? <Guard source={prompt.text}><Markdown text={prompt.text} streaming={false} /></Guard> : prompt.text}
+      {partsOf(prompt).map((part, i) => part.pasted
+        ? <Pasted key={i} fold={`${turn}/prompt/${i}`} text={part.text} />
+        : <Typed key={i} fold={`${turn}/prompt/${i}`} text={part.text} />)}
+    </div>
+  );
+}
+
+function Typed({ fold, text }: { fold: string; text: string }) {
+  const long = isLong(text);
+  const [all, toggle] = useFold(fold);
+  const { promptMarkdown } = useContext(LookContext);
+  const [ref, higher] = useHigher(long);
+  return (
+    <>
+      <div ref={ref} className={all || !long ? "prompt-text" : higher ? "prompt-text short cut" : "prompt-text short"}>
+        {promptMarkdown ? <Guard source={text}><Markdown text={text} streaming={false} /></Guard> : text}
       </div>
       {higher && <button type="button" className="more" aria-expanded={all} onClick={toggle}>{all ? "Show less" : "Show all"}</button>}
+    </>
+  );
+}
+
+/** Text the user pasted, always as it is, never as Markdown. Of a long one only the beginning is in the page until asked for. */
+function Pasted({ fold, text }: { fold: string; text: string }) {
+  const [all, toggle] = useFold(fold);
+  const start = beginning(text);
+  const lines = text.split("\n").length;
+  return (
+    <div className="pasted" role="group" aria-label="Pasted text">
+      <div className={start !== null && !all ? "pasted-text cut" : "pasted-text"}>{all ? text : start ?? text}</div>
+      {start !== null && <button type="button" className="more" aria-expanded={all} onClick={toggle}>{all ? "Show less" : lines === 1 ? "Show the whole line" : `Show all ${lines} lines`}</button>}
     </div>
   );
 }
