@@ -20,9 +20,9 @@ other files are pure functions the service and the UI call, kept here so plain J
   `requireProfileDirs(profile)`, `watchedIn(myAir)` (what a refresh reads in `~/.my-air`),
   `ProfileReaders(profiles, myAir, jar, onError, onProblem, onChange)` (`Closeable`: a scanner and a registry per profile, one
   `ClaudeHomeWatcher` over them all and `watchedIn`).
-- `ActiveSession` (`ActiveSession.kt`, `@Service(PROJECT)`, `getInstance(project)`): `tab` (the active
+- `ActiveSession` (`ActiveSession.kt`, `@Service(PROJECT)`, `getInstance(project)`): `recent` (the open session tabs looked at, the last one first), `tab` (the active
   `ClaudeSessionVirtualFile`), `baseGeneration`, `subscribe(parent, listener)`, `baseChanged()`, `baseStored()` (companion: `baseChanged` in every open project), `tabFileChanged()`;
-  pure `activeTab(selected, last, isOpen)`.
+  pure `activeTab(selected, last, isOpen)`, `lookedAt(selected, before, isOpen)`.
 - `BoardWriter(myAir, onProblem, enqueue)` (`BoardWriter.kt`): `seenStore`, `readSeen()` (off the EDT), `update(sessions, live, settled, diskSeen, visible, quiet): Set<String>` (the unread ids; disk writes run via `enqueue` and coalesce).
 - `TaskbarBoard.kt`: `BoardSession`, `RecentSession`, `RECENT = 5`, `boardSessions(sessions, live, seen, quiet)`,
   `recentSessions(sessions, board, settled)`, `boardJson(board, recent)`.

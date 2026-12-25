@@ -103,6 +103,8 @@ class SessionLaunchTest {
         assertEquals("acceptEdits", terminalMode(screen("  ⏵⏵ accept edits on (shift+tab to cycle)")))
         assertNull(terminalMode(screen("❯ auto mode on")))
         assertNull(terminalMode(screen("Do you want to proceed?")))
+        assertNull(terminalMode(listOf(" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and switch to auto mode · auto mode handles these prompts for you", "   3. No", " tab to amend · esc to cancel")))
+        assertNull(terminalMode(listOf("  Which colour?", "  ❯ 1. Red", "    2. Green", "    3. Type something else", "  ↑/↓ to navigate · enter to select · esc to cancel")))
     }
 
     @Test

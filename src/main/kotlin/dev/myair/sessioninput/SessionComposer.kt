@@ -213,6 +213,20 @@ internal class SessionComposer(
     /** Writes [text] below what is being written. */
     fun append(text: String) = set(listOf(field.text.trimEnd(), text).filter { it.isNotEmpty() }.joinToString("\n\n"))
 
+    /** Puts [piece] where the caret is, apart from the words around it, which all stay, selected ones too. */
+    fun place(piece: String) {
+        val at = field.caretPosition
+        val (inserted, caret) = apart(field.text, at, piece)
+        setting = true
+        try {
+            field.document.insertString(at, inserted, null)
+            field.caretPosition = caret
+        } finally {
+            setting = false
+        }
+        popup.hide()
+    }
+
     private fun set(text: String) {
         setting = true
         try {

@@ -691,11 +691,12 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         category = HelpCategory.REFERENCE,
         title = "Keyboard Shortcuts & Actions",
         summary = "Default shortcuts and full list of Tools menu actions.",
-        keywords = listOf("shortcuts", "keyboard", "tools", "menu", "actions", "alt+shift+k", "alt+shift+r", "alt+shift+y"),
+        keywords = listOf("shortcuts", "keyboard", "tools", "menu", "actions", "alt+k", "alt+shift+k", "alt+shift+r", "alt+shift+y"),
         bodyHtml = """
             <h2>Default Keyboard Shortcuts</h2>
             <table>
               <tr><th>Shortcut</th><th>Action</th></tr>
+              <tr><td><code>Alt+K</code></td><td><strong>Add to Claude Session</strong> — in a code editor (also in its context menu): put <code>@file#L10-L25</code> for the selected lines, or <code>@file</code>, into the message field of the session you looked at last in the file's work tree. Nothing is sent. When no session is the obvious one, a list asks. Change the shortcut in <code>Settings › Keymap</code>.</td></tr>
               <tr><td><code>Alt+Shift+K</code></td><td><strong>Next Claude Session Needing Me</strong> — cycle to the next session waiting for input or unread.</td></tr>
               <tr><td><code>Alt+Shift+R</code></td><td><strong>Show Replies Panel</strong> — toggle the assistant replies panel beside the terminal.</td></tr>
               <tr><td><code>Alt+Shift+Y</code></td><td><strong>Go to Your Message...</strong> — list your messages in a session view and go to one of them.</td></tr>

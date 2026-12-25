@@ -140,6 +140,11 @@
       <add-to-group group-id="ToolsMenu" anchor="last"/>
       <keyboard-shortcut keymap="$default" first-keystroke="alt shift K"/>
     </action>
+    <action id="dev.myair.AddToSession" class="dev.myair.actions.AddToSessionAction" text="Add to Claude Session"
+            description="Put a reference to this file and the selected lines into the message field of an open Claude session">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+      <keyboard-shortcut keymap="$default" first-keystroke="alt K"/>
+    </action>
     <action id="dev.myair.InstallMyAirBuild" class="dev.myair.actions.InstallMyAirBuildAction" text="Install My Air Build and Restart"
             description="Install build/distributions/my-air-*.zip of this project over the running My Air and restart the IDE">
       <add-to-group group-id="ToolsMenu" anchor="last"/>

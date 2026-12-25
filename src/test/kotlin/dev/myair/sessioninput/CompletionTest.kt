@@ -40,6 +40,19 @@ class CompletionTest {
         assertEquals("@\"my file.txt\"", fileChoice("my file.txt"))
     }
 
+    @Test fun `an inserted reference stands apart from the words around it and changes none`() {
+        fun put(before: String, after: String): String {
+            val (inserted, caret) = apart(before + after, before.length, "@a.kt")
+            return (before + inserted + after).let { it.substring(0, caret) + "|" + it.substring(caret) }
+        }
+        assertEquals("@a.kt |", put("", ""))
+        assertEquals("see @a.kt |", put("see", ""))
+        assertEquals("see @a.kt |", put("see ", ""))
+        assertEquals("see @a.kt |now", put("see", " now"))
+        assertEquals("see @a.kt |now", put("see ", "now"))
+        assertEquals("one\n@a.kt |\ntwo", put("one\n", "\ntwo"))
+    }
+
     @Test fun `commands that begin with the query come first, then those with such a word`() {
         val all = commands("preview", "code-review", "clear", "review")
         assertEquals(listOf("review", "code-review", "preview"), matchingCommands(all, "Rev").map { it.name })
