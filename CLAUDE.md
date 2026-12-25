@@ -32,6 +32,12 @@ bash tools/sandbox-ui/ui.sh tree w=0; bash tools/sandbox-ui/ui.sh click w=0 text
 
 `ui.sh action id=<action id>` runs an action, `folder kind=Plan id=<folder id>` opens a folder's tab (the tree's menus close at once while the window is not active), `js code=<expression>` asks the page of the shown session view, `wheel` turns the mouse wheel, `tip` reads a tooltip, `drop` gives a file to a text field (`as=text`: its text, as a paste would, without the clipboard), `theme` and `size` change the looks. What a check needs and users must not get goes into the plugin only under the system property `myair.sandbox`, which `runIde` alone sets, as Tools › Try Session Input does (`sessioninput/SandboxSessionInput.kt`: the session view's bottom part on a real session of haiku in the project's directory).
 
+With the screen off `runIde` does not start. `tools/headless-ide/run.sh` then runs a scenario (a Java class beside it) in a headless IDE with the built plugin and a home of its own, checks editors, diffs and Swing parts and writes screenshots; no JCEF pages, focus or key presses there:
+
+```bash
+./gradlew prepareSandbox && bash tools/headless-ide/run.sh RemarksScenario C:/tmp/remarks
+```
+
 The two JCEF pages are npm projects built into the plugin's resources, and the built file is committed: `canvas-web/` (canvas frames) and `session-web/` (a session's thread, `src/main/resources/session/index.html`; its contract with the plugin is `session-web/src/protocol.json`). After a change in one:
 
 ```bash
