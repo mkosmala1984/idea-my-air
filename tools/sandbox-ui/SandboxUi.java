@@ -77,6 +77,7 @@ public class SandboxUi {
         serve(server, "/tip", args -> onEdt(() -> tip(find(window(args), args))));
         serve(server, "/key", args -> onEdt(() -> key(window(args), args.get("key"), args.getOrDefault("mods", ""))));
         serve(server, "/wheel", args -> onEdt(() -> wheel(window(args), args)));
+        serve(server, "/hover", SandboxUi::hover);
         serve(server, "/type", args -> onEdt(() -> type(window(args), args.get("text"))));
         serve(server, "/drop", args -> onEdt(() -> drop(window(args), args)));
         serve(server, "/action", args -> onEdt(() -> action(window(args), args.get("id"))));
@@ -238,6 +239,14 @@ public class SandboxUi {
     private static String tip(Target target) {
         var text = target.component() instanceof javax.swing.JComponent c ? c.getToolTipText() : null;
         return text == null ? "no tooltip" : text.replace("<br>", "\n").replaceAll("<[^>]+>", "");
+    }
+
+    /** x=, y= in the window, or text= as for a click: the mouse comes there and stays, without a press. */
+    private static String hover(Map<String, String> args) throws Exception {
+        var target = onEdt(() -> listening(find(window(args), args)));
+        var screen = onEdt(target.component::getLocationOnScreen);
+        for (int type : new int[]{MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_MOVED}) Toolkit.getDefaultToolkit().getSystemEventQueue().postEvent(event(target, screen, type, 0, 0, MouseEvent.NOBUTTON, false));
+        return "over " + target.component.getClass().getSimpleName() + " '" + target.text + "'";
     }
 
     private static String click(Map<String, String> args) throws Exception {

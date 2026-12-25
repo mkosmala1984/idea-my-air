@@ -3,6 +3,7 @@
 #   ui.sh windows                          the shown windows with their numbers; without w=<number> a command takes the newest
 #   ui.sh tree                             the texts of a window with their places
 #   ui.sh click text='Pause'               also nth=1, button=right, count=2, drag=40 (pixels to the right), dragDown=40, or x=.. y=..
+#   ui.sh hover x=530 y=300                the mouse over a place, which what shows only under it needs
 #   ui.sh tip text='5h'                   the tooltip of what click would click
 #   ui.sh set nth=0 value='My project'     a text field, combo box or spinner, counted from 0
 #   ui.sh say session=<id> text='Fix it'   a prompt to a session open in a tab; without text it presses Enter there, or keys=down+enter
