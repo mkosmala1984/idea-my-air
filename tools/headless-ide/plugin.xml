@@ -1,0 +1,11 @@
+<idea-plugin>
+  <id>dev.myair.headless-check</id>
+  <name>My Air Headless Check</name>
+  <vendor>mkosmala</vendor>
+  <version>1</version>
+  <depends>com.intellij.modules.platform</depends>
+  <depends>dev.myair</depends>
+  <extensions defaultExtensionNs="com.intellij">
+    <appStarter id="myAirHeadlessCheck" implementation="HeadlessCheck"/>
+  </extensions>
+</idea-plugin>
