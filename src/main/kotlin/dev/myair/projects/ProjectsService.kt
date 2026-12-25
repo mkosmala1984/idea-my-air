@@ -17,6 +17,7 @@ import dev.myair.actions.runClaude
 import dev.myair.claude.ClaudeHomeWatcher
 import dev.myair.claude.LiveSession
 import dev.myair.claude.LiveSessionRegistry
+import dev.myair.claude.SessionProcesses
 import dev.myair.editor.SessionHook
 import dev.myair.editor.SessionTerminals
 import dev.myair.editor.appendedSystemPrompt
@@ -320,6 +321,8 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
         return scope.async(Dispatchers.IO) {
             val goOn = handOver(folderId, request, prepared)
             try {
+                // Before the lock, for which others wait only 5 s.
+                files.thread(folderId, taskId)?.session?.let { session -> SessionProcesses.shared.free(session) { registry(prepared.profile)[session] } }
                 startLocked(folderId, taskId, request, prepared)
             } finally {
                 // Shows the job, or goes on by itself when none started.
@@ -340,13 +343,15 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
         return withContext(Dispatchers.EDT) { SessionTerminals.getInstance().handOver(session) }
     }
 
+    private fun registry(profile: Profile) = LiveSessionRegistry(profile.dir.resolve("sessions")).read()
+
     private suspend fun startLocked(folderId: String, taskId: String, request: ThreadRequest, prepared: Prepared): ThreadRecord {
         var wakes = false
         val record = files.locked(folderId) {
             val snapshot = files.snapshot(folderId)
             val now = Instant.now()
             // As it is now: a tab may have started a claude on the thread's session since the last refresh, or given it up.
-            val live = prepared.live.filterValues { it.profile != prepared.profile.name } + LiveSessionRegistry(prepared.profile.dir.resolve("sessions")).read()
+            val live = prepared.live.filterValues { it.profile != prepared.profile.name } + registry(prepared.profile)
             val start = threadStart(prepared.path, snapshot.project, prepared.task, threadViews(snapshot, checkNotNull(prepared.folder.plan), live, now), request)
             when (start) {
                 is ThreadStart.Refused -> throw IllegalArgumentException(start.reason)
