@@ -79,8 +79,10 @@ private fun chooser(project: Project, file: FilePlace, sessions: List<SessionPla
         Option(session.tab.title + where) { put(project, session, text) }
     }
     val tree = file.place.tree
+    // The composer can still move the session to the main checkout, where a relative path would name that one's own copy.
+    val reference = text(tree.takeIf { it == file.place.repository })
     val new = Option("New session in ${tree.fileName ?: tree}...") {
-        showContinuePopup(project, DEFAULT_PRESET, ContinueOrigin(file.place.repository, tree, folderId = null, planStart = null, initialPrompt = text(tree) + " "))
+        showContinuePopup(project, DEFAULT_PRESET, ContinueOrigin(file.place.repository, tree, folderId = null, planStart = null, initialPrompt = "$reference "))
     }
     return JBPopupFactory.getInstance().createPopupChooserBuilder(options + new)
         .setTitle(TITLE)
