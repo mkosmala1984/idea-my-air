@@ -34,6 +34,9 @@ sealed interface PageRequest {
     /** The search over the thread opened, and takes the keyboard, or closed. */
     data class Finding(val open: Boolean) : PageRequest
 
+    /** The list of the user's messages opened, and takes the keyboard, or closed; with [back] the keyboard goes back to where it was. */
+    data class Outlining(val open: Boolean, val back: Boolean) : PageRequest
+
     /** Escape was pressed in the page and nothing there took it. */
     data object Interrupt : PageRequest
 
@@ -59,11 +62,10 @@ sealed interface PageRequest {
             fun fields(vararg names: String) = require(o.keySet() == names.toSet() + "type") { "session page message with other fields than ${names.toList()}: $json" }
             fun number(name: String): Int = o[name]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble?.toInt()
                 ?: throw IllegalArgumentException("session page message without the number $name: $json")
-            fun open(): Boolean {
-                fields("open")
-                val open = o["open"]
-                require(open.isJsonPrimitive && open.asJsonPrimitive.isBoolean) { "session page message with a bad open: $json" }
-                return open.asBoolean
+            fun flag(name: String): Boolean {
+                val flag = o[name]
+                require(flag != null && flag.isJsonPrimitive && flag.asJsonPrimitive.isBoolean) { "session page message with a bad $name: $json" }
+                return flag.asBoolean
             }
             return when (val type = string("type")) {
                 "ready" -> Ready.also { fields() }
@@ -81,8 +83,9 @@ sealed interface PageRequest {
                     OpenImage(string("turn"), requireNotNull(index) { "session page message with a bad index: $json" })
                 }
                 "copy" -> fields("text").let { Copy(string("text")) }
-                "enlarged" -> Enlarged(open())
-                "finding" -> Finding(open())
+                "enlarged" -> fields("open").let { Enlarged(flag("open")) }
+                "finding" -> fields("open").let { Finding(flag("open")) }
+                "outlining" -> fields("open", "back").let { Outlining(flag("open"), flag("back")) }
                 "interrupt" -> Interrupt.also { fields() }
                 "rewind" -> fields("turn").let { Rewind(string("turn")) }
                 "newSession" -> fields("turn", "x", "y").let { NewSession(string("turn"), number("x"), number("y")) }

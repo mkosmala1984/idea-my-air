@@ -1,0 +1,36 @@
+/* The button stands in the margin the thread's column always has (.thread in session.css), so it covers no text and takes
+   no room; the list hangs over the thread. */
+.outline-button { position: absolute; z-index: 1; top: 0.5rem; left: calc((100vw - min(var(--width), 100vw)) / 2 + 0.1rem); display: flex; padding: 0.1rem; border: 0; border-radius: 4px; background: none; color: var(--mut); opacity: 0.75; }
+.outline-button:is(:hover, :focus-visible, [aria-expanded="true"]) { opacity: 1; color: var(--ink); background: var(--side); }
+.outline-button svg { width: 1.05rem; height: 1.05rem; }
+.outline-button svg, .outline-mark svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.outline {
+  --at: calc((100vw - min(var(--width), 100vw)) / 2 + 0.4rem);
+  position: absolute; z-index: 2; top: 2.1rem; left: var(--at); width: min(32rem, 100vw - 2 * var(--at)); min-width: min(24rem, 100vw - 0.8rem); max-height: min(34rem, calc(100% - 2.7rem));
+  display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--side); box-shadow: 0 4px 18px #0003; font-size: 0.9rem; user-select: none;
+}
+.outline input { flex: none; margin: 0; padding: 0.45rem 0.8rem; border: 0; border-bottom: 1px solid var(--line); outline: 0; background: none; color: var(--ink); font: inherit; }
+.outline input::placeholder { color: var(--mut); opacity: 1; }
+.outline-none { padding: 0.6rem 0.8rem; color: var(--mut); }
+/* Positioned: the rows' places are counted from it. */
+.outline-list { position: relative; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+.outline-list:not(:empty) { padding: 0.3rem; }
+@media (forced-colors: none) { .outline-list { --thumb: color-mix(in srgb, var(--mut) 40%, transparent); } }
+/* Of one height each, so those out of sight need no layout and are still where they will be. */
+.outline-row, .outline-day, .outline-compaction { height: 1.9rem; line-height: 1.9rem; content-visibility: auto; contain-intrinsic-size: auto 1.9rem; }
+.outline-row { display: flex; gap: 0.7rem; padding: 0 0.6rem; border-left: 2px solid transparent; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+.outline-row:hover { background: color-mix(in srgb, var(--line) 55%, transparent); }
+.outline-row[aria-selected="true"] { background: var(--line); }
+.outline-row[aria-current] { border-left-color: var(--acc); border-radius: 0 5px 5px 0; }
+.outline-row[aria-current] .outline-line { font-weight: 600; }
+.outline-row time { flex: none; color: var(--mut); font-size: 0.85em; font-variant-numeric: tabular-nums; }
+.outline-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.outline-line.wordless { color: var(--mut); font-style: italic; }
+.outline-mark { flex: none; display: flex; align-items: center; gap: 0.2rem; color: var(--mut); font-size: 0.85em; }
+.outline-mark svg { width: 1.1rem; height: 1.1rem; }
+.outline-day { padding: 0 0.7rem; color: var(--mut); font-size: 0.82rem; font-weight: 600; line-height: 2.2rem; }
+.outline-compaction { display: flex; align-items: center; gap: 0.6rem; height: 1.2rem; contain-intrinsic-size: auto 1.2rem; padding: 0 0.7rem; color: var(--mut); font-size: 0.75rem; line-height: 1.2rem; }
+.outline-compaction::before, .outline-compaction::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* A manager's thread may be only a few lines high. */
+@media (max-height: 260px) { .outline { top: 0.3rem; left: calc(var(--at) + 1.3rem); width: min(32rem, 100vw - 2 * var(--at) - 1.3rem); min-width: 0; max-height: calc(100% - 0.6rem); } }
+@media (forced-colors: active) { .outline-row[aria-selected="true"] { outline: 1px solid Highlight; outline-offset: -1px; } }

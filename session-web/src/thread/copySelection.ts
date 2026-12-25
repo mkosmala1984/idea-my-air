@@ -23,8 +23,8 @@ function selected(): Selected {
 
 const same = (a: Selected, b: Selected) => a.text === b.text && a.nodes.every((node, i) => node === b.nodes[i]) && a.offsets.every((offset, i) => offset === b.offsets[i]);
 
-/** The search's field: what is selected there is to be typed over. */
-const inSearch = (event: Event) => event.target instanceof Element && event.target.closest(".find") !== null;
+/** The fields of the search and of the list of messages: what is selected there is to be typed over. */
+const inSearch = (event: Event) => event.target instanceof Element && event.target.closest(".find, .outline") !== null;
 
 /** Whether a gap that stands for turns left out of the page lies in the selection. */
 function hasHole(): boolean {

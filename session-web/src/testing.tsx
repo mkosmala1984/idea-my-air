@@ -21,6 +21,9 @@ Object.assign(CSS, { highlights: new Map() });
 globalThis.Highlight ??= class extends Set { priority = 0; } as unknown as typeof Highlight;
 Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
+// Nor animations.
+HTMLElement.prototype.animate ??= () => ({}) as Animation;
+
 // Nor has it popovers.
 HTMLElement.prototype.showPopover ??= () => {};
 

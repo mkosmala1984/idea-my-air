@@ -3,18 +3,22 @@ import { flushSync } from "react-dom";
 import { useActions } from "../actions";
 import { isEnlarged } from "../figures";
 import type { Thread } from "../store";
+import { bring } from "../thread/bring";
 import type { Folds } from "../thread/folds";
 import { onFind, type FindStep } from "./ask";
 import { keyOf } from "./segments";
 import { elementOf, rangesIn, SEARCHED, showInBoxes } from "./page";
 import { Search, type From, type Match } from "./search";
 
+/** A turn drawn wherever the reader is, and the item of claude's hidden work that shows in it. */
+export type Drawn = Pick<Match, "turn" | "hidden">;
+
 /** What the search needs of the thread that shows it. */
 export interface FindView {
   scroller(): HTMLElement;
   folds: Folds;
   /** Draws the turn of [match] wherever the reader is, and its hidden item; null lets go of both. */
-  draw(match: Match | null): void;
+  draw(match: Drawn | null): void;
   /** Measures the thread after a change or a scroll of the search's, and draws what came into sight. */
   settle(): void;
   /** While a search is open the page does not follow the end by itself. */
@@ -107,13 +111,7 @@ export function Find({ thread, view }: { thread: Thread; view: FindView }) {
     const y = () => target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     const height = scroller.clientHeight;
     const wanted = y() >= UNDER_BAR && y() <= height - UNDER_BAR ? y() : height / 3;
-    // The turns that come into sight around it have other heights than estimated; each round measures some more.
-    for (let i = 0; i < 10; i++) {
-      const was = scroller.scrollTop;
-      scroller.scrollTop += y() - wanted;
-      view.settle();
-      if (Math.abs(y() - wanted) < 1 || scroller.scrollTop === was) break;
-    }
+    bring(scroller, y, wanted, view.settle);
     mark();
   };
 
@@ -174,10 +172,13 @@ export function Find({ thread, view }: { thread: Thread; view: FindView }) {
       input.current!.select();
     } else go(step < 0);
   };
-  const calls = useRef({ run, close, mark, feed });
-  calls.current = { run, close, mark, feed };
+  const leave = () => {
+    if (open) close();
+  };
+  const calls = useRef({ run, close, leave, mark, feed });
+  calls.current = { run, close, leave, mark, feed };
 
-  useEffect(() => onFind((step) => calls.current.run(step)), []);
+  useEffect(() => onFind((step) => calls.current.run(step), () => calls.current.leave()), []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

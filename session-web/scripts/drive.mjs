@@ -1728,7 +1728,151 @@ async function finding() {
   await hidden.close();
 }
 
-const parts = { finding, pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+/** The message gone to: whose it is, how far below the top it stands and how far it could still go up, whether anything covers it and whether it is marked. */
+const messageNow = (page, turn) => page.evaluate((turn) => {
+  const prompt = document.querySelector(`[data-turn="${turn}"] .prompt`);
+  if (!prompt) return null;
+  const box = prompt.getBoundingClientRect();
+  const time = prompt.querySelector("time").getBoundingClientRect();
+  const on = document.elementFromPoint(box.left + 30, box.top + 8);
+  return { top: Math.round(box.top), time: Math.round(time.top), left: Math.round(left()), seen: prompt.contains(on), marked: prompt.getAnimations().length === 1 };
+}, turn);
+
+async function outlining() {
+  const day = 24 * 3600_000;
+  for (const [theme, width, height] of [["light", 1200, 800], ["dark", 1200, 800], ["light", 360, 640], ["dark", 360, 640], ["dark", 700, 190]]) {
+    const { page, errors, close } = await open(`t=${theme}&stream=0`, { width, height });
+    await page.evaluate(async ([dark, day]) => {
+      const at = (days, minutes) => new Date(Date.now() - days * day + minutes * 60_000).toISOString();
+      const turn = (id, text, time, rest = {}, items = []) => ({ id, prompt: { text, images: [], time, pastes: [], ...rest }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", markdown: "An answer of some lines.\n\n".repeat(6), streaming: false }, ...items] });
+      const log = "2026-12-24 14:01:11 INFO scanned\n2026-12-24 14:01:12 INFO done";
+      const turns = [
+        turn("a", "Why does the session list take so long to load after the IDE starts? It was fast a week ago, and nothing in the project has changed since then.", at(2, 0)),
+        turn("b", "Fix it: the cache first, then the scan in the background.", at(2, 14), { images: [null] }),
+        turn("c", `${log}\n\nWhat does this log say?`, at(1, 0), { pastes: [{ from: 0, to: log.length }] }, [{ kind: "notice", id: "n", level: "compact", text: "Conversation compacted", short: null }]),
+        { ...turn("w", "", at(1, 5)), prompt: null },
+        turn("d", "", at(1, 9), { images: [null, null, null] }),
+        turn("e", "Run the whole test suite.", at(0, 0)),
+        ...Array.from({ length: 12 }, (_, i) => turn(`m${i}`, `Next step ${i + 1}`, at(0, i + 1))),
+      ];
+      send({ type: "reset", dark, look: look({}), turns });
+      await frame(); await frame();
+    }, [theme === "dark", day]);
+    const name = `${theme}-${width}x${height}-outline`;
+    const covered = await page.evaluate(async () => {
+      // Through the whole thread the button stands over nothing but the page's ground.
+      const button = document.querySelector(".outline-button").getBoundingClientRect();
+      let over = 0;
+      const box = document.querySelector(".thread").getBoundingClientRect();
+      for (let top = 0; top < scroller().scrollHeight; top += 150) {
+        scroller().scrollTop = top;
+        await frame();
+        over += [...document.querySelectorAll(".turn *")].filter((e) => !e.closest(".sr-only")).some((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left < button.right - 0.5 && r.right > button.left && r.top < button.bottom && r.bottom > button.top; }) ? 1 : 0;
+      }
+      return { over, inside: button.left >= 0, width: box.width };
+    });
+    await page.evaluate(async () => { scroller().scrollTop = 0; await frame(); });
+    await shot(page, `${name}-closed`);
+    await page.evaluate(async () => { const e = document.querySelector('[data-turn="c"]'); if (e) scroller().scrollTop += e.getBoundingClientRect().top; await frame(); });
+    await page.evaluate(() => send({ type: "outline" }));
+    const opened = await page.evaluate(() => {
+      const [panel, list, reading] = [".outline", ".outline-list", ".outline-row[aria-current]"].map((s) => document.querySelector(s));
+      const [p, r] = [panel, reading].map((e) => e.getBoundingClientRect());
+      return { rows: document.querySelectorAll(".outline-row").length, days: [...document.querySelectorAll(".outline-day")].length, compacted: document.querySelectorAll(".outline-compaction").length, reading: reading.id, inside: p.left >= 0 && p.right <= innerWidth && p.bottom <= innerHeight && p.top >= 0, seen: r.top >= p.top && r.bottom <= p.bottom, sideways: list.scrollWidth - list.clientWidth, thread: document.querySelector(".thread").getBoundingClientRect().width };
+    });
+    await shot(page, name);
+    check(`${theme} ${width}x${height}: the button covers nothing and takes no width, the list lies within the page and shows the place being read`,
+      covered.over === 0 && covered.inside && covered.width === opened.thread && opened.inside && opened.seen && opened.reading === "outline-c" && opened.sideways <= 0 && opened.rows === 17 && opened.days === 3 && opened.compacted === 1, { covered, opened });
+    await page.keyboard.type("log");
+    await shot(page, `${name}-query`);
+    const matches = await page.locator(".outline-row").count();
+    await page.keyboard.press("Enter");
+    const there = await messageNow(page, "c");
+    await shot(page, `${name}-gone`);
+    check(`${theme} ${width}x${height}: Enter goes to the message, at the top, in full sight and marked; no errors`, matches === 1 && there.seen && there.marked && there.time >= 0 && there.top < 40 && errors.length === 0, { matches, there, errors });
+    await page.waitForTimeout(1700);
+    check(`${theme} ${width}x${height}: the mark goes away`, !(await messageNow(page, "c")).marked);
+    await close();
+  }
+
+  const { page, errors, close } = await open("t=light&turns=2000&stream=0", { width: 1000, height: 800 });
+  await page.evaluate(() => {
+    window.worst = 0;
+    window.long = new PerformanceObserver((list) => { for (const e of list.getEntries()) worst = Math.max(worst, e.duration); });
+    long.observe({ type: "longtask" });
+  });
+  const held = async () => { await page.waitForTimeout(60); return page.evaluate(() => { const was = worst; worst = 0; return Math.round(was); }); };
+  await held();
+  await page.evaluate(() => send({ type: "outline" }));
+  const opening = await held();
+  const rows = await page.evaluate(() => ({ rows: document.querySelectorAll(".outline-row").length, drawn: document.querySelectorAll("[data-turn]").length, reading: document.querySelector(".outline-row[aria-current]").id, unloaded: !document.querySelector('[data-turn="n600"]') }));
+  await page.keyboard.type("601. ", { delay: 30 });
+  const typing = await held();
+  await page.keyboard.press("Enter");
+  const there = await messageNow(page, "n600");
+  const jump = await held();
+  await shot(page, "outline-unloaded");
+  check("the list has every message of 2000 turns, and goes to one that was not loaded", rows.rows === 1667 && rows.unloaded && rows.drawn < 40 && there?.seen && there.marked && there.top > 10 && there.top < 40, { rows, there });
+  check("opening, typing and going there do not hold the page up", Math.max(opening, typing, jump) < 250, { opening, typing, jump });
+
+  await page.evaluate(() => send({ type: "outline" }));
+  const again = await page.evaluate(() => document.querySelector(".outline-row[aria-current]").id);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+  const steady = await page.evaluate(async () => {
+    const state = () => ({ place: document.querySelector('[data-turn="n600"] .prompt').getBoundingClientRect().top, list: document.querySelector(".outline-list").scrollTop, active: document.querySelector('[aria-selected="true"]').id });
+    const before = state();
+    let written = 0;
+    const changes = new MutationObserver((list) => (written += list.length));
+    send({ type: "turn", turn: live("First") });
+    await frame(); await frame();
+    changes.observe(document.querySelector(".outline"), { childList: true, subtree: true, attributes: true, characterData: true });
+    worst = 0;
+    for (let i = 0; i < 60; i++) { send({ type: "delta", turn: "x", item: "a", text: i % 5 ? " more" : "\n\nmore" }); await frame(); }
+    changes.disconnect();
+    const after = state();
+    return { same: before.place === after.place && before.list === after.list && before.active === after.active, written, rows: document.querySelectorAll(".outline-row").length, worst };
+  });
+  check("an answer being written and a new message leave the list open, its place and that of the page alone, and write nothing in it", again === "outline-n600" && steady.same && steady.written === 0 && steady.rows === 1668 && steady.worst < 250, { again, ...steady });
+
+  // The reader's scroll carries the mark along; the list stays.
+  await page.mouse.move(980, 700);
+  await page.mouse.wheel(0, 6000);
+  await page.waitForTimeout(200);
+  const carried = await page.evaluate(() => document.querySelector(".outline-row[aria-current]").id);
+  check("scrolling beside the list carries its mark along", carried !== "outline-n600", { carried });
+  const place = await page.evaluate(() => scroller().scrollTop);
+  await page.mouse.click(900, 600);
+  const closed = await page.evaluate(() => ({ gone: !document.querySelector(".outline"), top: scroller().scrollTop, posted: posted.filter((m) => m.type === "outlining").at(-1) }));
+  check("a press outside closes it where the page is", closed.gone && Math.abs(closed.top - place) < 1 && closed.posted.open === false && closed.posted.back === false, { place, closed });
+
+  await page.evaluate(async () => { scroller().scrollTo(0, 1e9); await frame(); await frame(); });
+  await page.locator(".outline-button").click();
+  const end = await page.evaluate(() => document.querySelector(".outline-row[aria-current]").id);
+  await page.keyboard.press("Escape");
+  await page.evaluate(async () => { for (let i = 0; i < 10; i++) { send({ type: "delta", turn: "x", item: "a", text: "\n\nmore" }); await frame(); } });
+  check("closed with Escape at the end it follows the end again", end === "outline-x" && (await page.evaluate(() => left())) <= 2, { end });
+
+  // All over the thread, there and back.
+  const missed = await page.evaluate(async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `n${((i * 787) % 333) * 6}`);
+    const missed = [];
+    for (const id of ids) {
+      send({ type: "outline" });
+      document.getElementById(`outline-${id}`).click();
+      const top = document.querySelector(`[data-turn="${id}"] .prompt`).getBoundingClientRect().top;
+      if (!(top > 0 && top < 40)) missed.push([id, top]);
+      await frame();
+      const after = document.querySelector(`[data-turn="${id}"] .prompt`).getBoundingClientRect().top;
+      if (Math.abs(after - top) > 1) missed.push([id, top, after]);
+    }
+    return missed;
+  });
+  const said = await page.evaluate(() => posted.filter((m) => m.type === "copy" || m.type === "scriptError" || m.type === "ended").length);
+  check("forty messages gone to all over the thread come to the top and stay there; nothing is copied, no errors", missed.length === 0 && said === 0 && errors.length === 0, { missed, said, errors });
+  await close();
+}
+
+const parts = { outlining, finding, pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

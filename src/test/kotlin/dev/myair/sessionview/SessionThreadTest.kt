@@ -273,6 +273,16 @@ class SessionThreadTest {
         val automatic = thread()
         automatic.load(dir.resolve("u.jsonl").apply { writeText(listOf(line("a", null, "one"), line("b", "a", "two"), boundary("c", "b").replace("manual", "auto"), line("f", "c", "three")).joinToString("\n", postfix = "\n")) })
         assertEquals("b", automatic.compacted)
+        assertEquals(listOf(NoticeLevel.COMPACT), automatic.turns[1].items.map { (it as NoticeItem).level })
+    }
+
+    @Test fun `a compaction the user asked for is marked in the turn of the command, and one that did nothing is not`() {
+        val turns = history("compact")
+        assertEquals(listOf("Say only: one", "/compact", "Say only: two"), turns.map { it.prompt?.text })
+        assertEquals(listOf("Compacted" to NoticeLevel.COMPACT), turns[1].items.map { (it as NoticeItem).text to it.level })
+        val nothing = thread()
+        nothing.load(dir.resolve("n.jsonl").apply { writeText(listOf(line("a", null, "one"), line("b", "a", "<command-name>/compact</command-name>"), line("c", "b", "<local-command-stdout>Not enough messages to compact.</local-command-stdout>")).joinToString("\n", postfix = "\n")) })
+        assertIs<TextItem>(nothing.turns.last().items.single())
     }
 
     @Test fun `parallel tools stay whole though only one of them leads on`() {

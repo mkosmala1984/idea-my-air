@@ -263,6 +263,11 @@ class SessionPane(
     /** Whether the pane shows the session's thread instead of a terminal. */
     val showsThread: Boolean get() = thread != null
 
+    /** As [SessionView.listMessages], when a thread shows. */
+    fun listMessages() {
+        thread?.listMessages()
+    }
+
     /** Whether the session waits for the user to trust its folder before it starts. */
     val waitsForTrust: Boolean get() = SessionTerminals.getInstance().waitsForTrust(file)
 

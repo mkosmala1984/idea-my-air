@@ -8,7 +8,8 @@
     "theme": ["dark", "look"],
     "points": ["rewind", "newSession", "compacted"],
     "closeEnlarged": [],
-    "find": ["step"]
+    "find": ["step"],
+    "outline": []
   },
   "toPlugin": {
     "ready": [],
@@ -19,6 +20,7 @@
     "copy": ["text"],
     "enlarged": ["open"],
     "finding": ["open"],
+    "outlining": ["open", "back"],
     "interrupt": [],
     "rewind": ["turn"],
     "newSession": ["turn", "x", "y"],
@@ -40,5 +42,5 @@
   "hunk": ["oldStart", "newStart", "lines"],
   "turnStates": ["working", "done", "interrupted", "failed"],
   "toolStates": ["running", "done", "error", "denied"],
-  "noticeLevels": ["info", "wake", "task", "error"]
+  "noticeLevels": ["info", "wake", "task", "compact", "error"]
 }

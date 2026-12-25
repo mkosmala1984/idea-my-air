@@ -67,7 +67,7 @@ class ThreadFind(private val view: JComponent, private val page: () -> SessionPa
 
         override fun actionPerformed(e: AnActionEvent) {
             val page = page() ?: return
-            focus.asked(step, ownerBeside(page))
+            focus.asked(step, ownerBeside(view, page))
             if (step == FindStep.OPEN) page.component.requestFocusInWindow()
             page.find(step)
         }
@@ -80,7 +80,8 @@ class ThreadFind(private val view: JComponent, private val page: () -> SessionPa
             page()?.component?.requestFocusInWindow()
         } else focus.closed()?.takeIf { it.isShowing }?.requestFocusInWindow()
     }
-
-    private fun ownerBeside(page: SessionPage): Component? =
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner?.takeIf { SwingUtilities.isDescendingFrom(it, view) && !SwingUtilities.isDescendingFrom(it, page.component) }
 }
+
+/** Who in [view] but outside its [page] has the keyboard. */
+internal fun ownerBeside(view: JComponent, page: SessionPage): Component? =
+    KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner?.takeIf { SwingUtilities.isDescendingFrom(it, view) && !SwingUtilities.isDescendingFrom(it, page.component) }

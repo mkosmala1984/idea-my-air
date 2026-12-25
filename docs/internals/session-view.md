@@ -46,7 +46,7 @@
 
 The kinds come from the types of `@anthropic-ai/claude-agent-sdk` 0.3.358 (`sdk.d.ts`, the release of claude 2.1.358: `SDKMessage`, `StdoutMessage`, `SDKControlRequest`), the names in claude's binary, which has some the types leave out, and what recordings and real transcripts hold. For a new claude compare the types of the SDK release with the same last number.
 
-- **Shown:** `informational`, `compact_boundary`, `model_refusal_fallback` (the notice claude words itself: another model answers from here on), `local_command_output` (as the output of a command), and `session_writes_lost` when the transcript lost lines, which is told nowhere else.
+- **Shown:** `informational`, `compact_boundary` (a notice of level `compact`; after `/compact` the command's own output takes its place, at that level), `model_refusal_fallback` (the notice claude words itself: another model answers from here on), `local_command_output` (as the output of a command), and `session_writes_lost` when the transcript lost lines, which is told nowhere else.
 - **Used:** the `task_*` ones and `background_tasks_changed` (what woke claude), `init`, `status`, `command_lifecycle`, `conversation_reset`.
 - **Ignored, as the thread has nothing to show from them:** `vcs_state_changed` (`kind`, `branch`, `cwd`; it comes before the result of a tool that made a commit, not for `checkout -b` nor for a branch switched outside), `permission_denied` (the tool's result says it), `model_refusal_no_fallback` (an error in the answer says it), `mirror_error` (only for a host that keeps transcripts itself), `memory_recall`, `notification` (a passing line of the terminal), `active_goal`, `per_turn_effort_changed`, and progress of claude's own. `shell_cwd` and `task_list_status` are named in the binary only and never came in a recording.
 - **Content blocks:** `fallback` and `compaction` are marks a `system` line tells in words. In a message of the user only text, images and tool results are known.
@@ -221,6 +221,19 @@ Ctrl+F, F3 and Shift+F3 (whatever the keymap has for Find, Find Next and Find Pr
 - **Claude's hidden work** (`showWork` false) is searched too. Only the step or notice with the match shows, where it stood, under "From Claude's hidden work, shown while you search" (`Revealed.tsx`), until the search goes on or closes.
 - **The page stands still** while the search is open: it follows neither an answer nor a new message. The count goes on, at most five times a second. The end is followed again after closing if neither the search nor the reader went anywhere.
 - **Closing** (Escape in the page, not in the message field, where it goes on interrupting) puts the folds back and keeps the match where it is, or the line that hides it (`KeepPlace.through`). The focus returns to what had it: the page tells `finding`, and `FindFocus` knows whether that was the message field.
+
+### The list of messages
+
+Alt+Shift+Y (`SessionMessagesAction`, "Go to Your Message..." in the tab's menu, Tools and Keymap) or the button at the left edge of the thread opens a list of the user's own messages over it. The list is all in the page (`session-web/src/outline`), which holds the whole thread, so messages of turns it has not drawn are there too.
+
+- **What is listed** (`entries.ts`): every turn with a prompt, so messages claude read while it worked and commands as well. A turn without one (a message of another session or subagent, a background task, a hook, a continuation) was not begun by the user. Messages claude took up together are one turn and one row, as nothing tells where one ends; the field finds words of each. Messages My Air sends for the user, such as a review's button or the task a project's thread starts with, reach claude as the user's and are listed.
+- **Compactions** are the notices of level `compact`: one of its own for an automatic compaction, and the output of a `/compact` that compacted something (`SessionThread.output`). They part the list with a thin line.
+- **A row** has the time, the first line (of what was typed before what was pasted) and marks for images and pastes; days are named when there are several. The field looks through whole messages and shows the line that matches.
+- **The place being read** is the last message at or above a line a little below the top of the page, at the very end the last one, and after a choice the chosen one, which near the end cannot come up to the top. The list opens there, and scrolling the thread carries the mark along.
+- **Going to a message** draws its turn wherever it is, scrolls it to the top and measures until it holds still (`bring`, shared with the search), then outlines it for a moment with an animation that changes no element.
+- **While it is open** the page follows nothing, as with the search (`FindView.pause`, which counts, since one opens before the other has closed), and the list is not rendered for an answer being written (`unlessSame`). Search and list take each other's place.
+- **Closing:** with Escape, the shortcut, the button or a choice the keyboard returns to what had it, the message field included (`outlining { open, back }`, `ThreadOutline`). A press outside or the keyboard leaving the page closes it too, and then the keyboard stays where the user took it. The page waits 250 ms before it believes that the keyboard is gone, as closing the search may take it away and back.
+- **The button** stands in the margin of 1.5 rem the column always has, so it covers no text at any width.
 
 ### The look
 

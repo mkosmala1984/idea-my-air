@@ -5,8 +5,8 @@ import type { Turn } from "../protocol";
 import { LookContext, resizes as resizesTurns } from "../look";
 import { Folds, FoldsContext } from "./folds";
 import { KeepPlace } from "./KeepPlace";
-import { Find, type FindView } from "../find/Find";
-import type { Match } from "../find/search";
+import { Find, type Drawn, type FindView } from "../find/Find";
+import { Outline } from "../outline/Outline";
 import { RevealedContext } from "./Revealed";
 import { watchScrollbars } from "./scrollbars";
 import { TurnView } from "./TurnView";
@@ -41,11 +41,13 @@ export function ThreadView({ thread }: { thread: Thread }) {
   const [range, setRange] = useState<Range>({ first: Math.max(0, turns.length - 3), last: turns.length - 1 });
   const [pins, setPins] = useState<{ selection: [string, string] | null; focus: string | null }>({ selection: null, focus: null });
   const [away, setAway] = useState(false);
-  /** The match the search went to. */
-  const [found, setFound] = useState<Match | null>(null);
-  /** The search is open: only the reader goes to the end, and [resume] says whether it is followed again afterwards. */
+  /** The match the search went to, or the message gone to from the list. */
+  const [found, setFound] = useState<Drawn | null>(null);
+  /** The search or the list of messages is open: only the reader goes to the end, and [resume] says whether it is followed again afterwards. */
   const paused = useRef(false);
   const resume = useRef(false);
+  /** How many of the two pause it: one opens before the other has closed. */
+  const pauses = useRef(0);
   /** What is drawn now, and whether that is what [settle] asked for last: then it goes on measuring instead of starting anew. */
   const shown = useRef({ range, away });
   shown.current = { range, away };
@@ -171,10 +173,11 @@ export function ThreadView({ thread }: { thread: Thread }) {
     draw: setFound,
     settle: () => flushSync(settle),
     pause: (on) => {
-      paused.current = on;
-      if (on) resume.current = atEnd.current;
-      atEnd.current = !on && resume.current;
-      if (!on) flushSync(settle);
+      if (on && pauses.current === 0) resume.current = atEnd.current;
+      pauses.current += on ? 1 : -1;
+      paused.current = pauses.current > 0;
+      atEnd.current = !paused.current && resume.current;
+      if (!paused.current) flushSync(settle);
     },
     leave: () => {
       atEnd.current = false;
@@ -236,6 +239,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
       </LookContext.Provider>
       {away && <button type="button" className="jump" onClick={jump}>Jump to latest <span aria-hidden="true">↓</span></button>}
       <Find thread={thread} view={findView} />
+      <Outline thread={thread} view={findView} />
     </FoldsContext.Provider>
   );
 }

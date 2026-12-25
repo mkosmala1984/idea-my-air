@@ -44,6 +44,7 @@ class SessionPageProtocolTest {
         "copy" to """{"type":"copy","text":"x"}""" to PageRequest.Copy("x"),
         "enlarged" to """{"type":"enlarged","open":true}""" to PageRequest.Enlarged(true),
         "finding" to """{"type":"finding","open":true}""" to PageRequest.Finding(true),
+        "outlining" to """{"type":"outlining","open":false,"back":true}""" to PageRequest.Outlining(false, true),
         "interrupt" to """{"type":"interrupt"}""" to PageRequest.Interrupt,
         "scriptError" to """{"type":"scriptError","message":"m"}""" to PageRequest.ScriptError("m"),
         "rewind" to """{"type":"rewind","turn":"t"}""" to PageRequest.Rewind("t"),
@@ -65,7 +66,7 @@ class SessionPageProtocolTest {
 
     @Test
     fun `an unknown message, a missing field and one too many are refused`() {
-        for (bad in listOf("""{"type":"run","command":"x"}""", """{"type":"openUrl"}""", """{"type":"copy","text":3}""", """{"type":"copy","text":"x","more":1}""", """{"type":"openFile","path":"a"}""", """{"type":"openImage","turn":"t","index":"1"}""", """{"type":"openImage","turn":"t","index":0.5}""", """{"type":"finding","open":"yes"}"""))
+        for (bad in listOf("""{"type":"run","command":"x"}""", """{"type":"openUrl"}""", """{"type":"copy","text":3}""", """{"type":"copy","text":"x","more":1}""", """{"type":"openFile","path":"a"}""", """{"type":"openImage","turn":"t","index":"1"}""", """{"type":"openImage","turn":"t","index":0.5}""", """{"type":"finding","open":"yes"}""", """{"type":"outlining","open":true}"""))
             assertThrows<IllegalArgumentException>(bad) { PageRequest.parse(bad) }
     }
 
@@ -82,7 +83,7 @@ class SessionPageProtocolTest {
         val look = pageLook(SessionAppearance(), true, 14)
         val sent = listOf(
             pageMessage(ThreadChange.Reset(listOf(turn)), true, look), pageMessage(ThreadChange.TurnChanged(turn), true, look),
-            pageMessage(ThreadChange.Delta("t", "a", "x"), true, look), themeMessage(true, look), closeEnlargedMessage(), findMessage(FindStep.NEXT), pointsMessage(Points(null, "x", "t")),
+            pageMessage(ThreadChange.Delta("t", "a", "x"), true, look), themeMessage(true, look), closeEnlargedMessage(), findMessage(FindStep.NEXT), outlineMessage(), pointsMessage(Points(null, "x", "t")),
         ).associateBy { it["type"].asString }
         val expected = table("toPage")
         assertEquals(expected.keySet(), sent.keys)
