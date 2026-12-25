@@ -13,6 +13,7 @@
     "openUrl": ["url"],
     "openFile": ["path", "line"],
     "openDiff": ["turn", "item"],
+    "openImage": ["turn", "index"],
     "copy": ["text"],
     "enlarged": ["open"],
     "interrupt": [],

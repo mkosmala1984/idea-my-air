@@ -103,11 +103,55 @@ describe("a turn", () => {
   });
 
   it("shows its prompt as plain text with its images, and none when there was none", () => {
-    page.reset(turn([], { id: "a", prompt: { text: "**x** <b>", images: 2, time: TIME, pastes: [] } }), turn([], { id: "b", prompt: null }));
+    page.reset(turn([], { id: "a", prompt: { text: "**x** <b>", images: [null, null], time: TIME, pastes: [] } }), turn([], { id: "b", prompt: null }));
     expect(page.root.querySelectorAll(".prompt")).toHaveLength(1);
     expect(page.root.querySelector(".prompt-text")!.innerHTML).toBe("**x** &lt;b&gt;");
     expect(page.root.querySelector(".prompt-meta")!.textContent).toContain("2 images");
     expect(page.root.querySelector(".prompt-meta + .prompt-text")).not.toBeNull();
+  });
+
+  describe("the images of its prompt", () => {
+    const prompt = (text: string, images: (number | null)[], pastes: { from: number; to: number }[] = []) => page.reset(turn([], { prompt: { text, images, time: TIME, pastes } }));
+    const marks = () => [...page.root.querySelectorAll<HTMLElement>(".image-mark")];
+    const counts = () => [...page.root.querySelectorAll<HTMLButtonElement>(".prompt-meta button")];
+
+    it.each([false, true])("open from their marks by mouse and keyboard, in the order claude numbered them (Markdown: %s)", (promptMarkdown) => {
+      page.apply({ type: "theme", dark: false, look: { ...PLAIN_LOOK, promptMarkdown } });
+      prompt("see [Image #4], **not** [Image #3] or [Image #9]", [3, 4]);
+      page.apply({ type: "theme", dark: false, look: { ...PLAIN_LOOK, promptMarkdown } });
+      expect(marks().map((mark) => mark.textContent)).toEqual(["[Image #4]", "[Image #3]"]);
+      expect(marks()[0].getAttribute("aria-label")).toBe("Open Image #4");
+      act(() => marks()[0].click());
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", index: 1 });
+      act(() => void marks()[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", index: 0 });
+      expect(page.root.querySelector(".prompt-text")!.textContent).toContain("or [Image #9]");
+    });
+
+    it("are not guessed from a mark that is pasted, typed by hand or in an answer", () => {
+      prompt("[Image #1]", [null]);
+      expect(marks()).toEqual([]);
+      prompt("log\n[Image #1]", [1], [{ from: 4, to: 14 }]);
+      expect(marks()).toEqual([]);
+      page.reset(turn([text("a", "See [Image #1]")], { prompt: { text: "x", images: [1], time: TIME, pastes: [] } }));
+      expect(marks()).toEqual([]);
+    });
+
+    it("open from their count, which gives several a number each", () => {
+      prompt("x", [null]);
+      expect(counts().map((button) => button.textContent)).toEqual(["1 image"]);
+      act(() => counts()[0].click());
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", index: 0 });
+      prompt("x", [null, 5]);
+      expect(counts().map((button) => button.textContent)).toEqual(["2 images"]);
+      act(() => counts()[0].click());
+      expect(counts().map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Open image 1 of 2", "Open image 2 of 2", "2 images"]);
+      act(() => counts()[1].click());
+      expect(page.posted.at(-1)).toEqual({ type: "openImage", turn: "t", index: 1 });
+      prompt("x", [4, 5]);
+      act(() => counts()[0].click());
+      expect(counts().map((button) => button.textContent)).toEqual(["#4", "#5", "2 images"]);
+    });
   });
 
   it("looks the same watched to its end as read back", () => {
@@ -152,7 +196,7 @@ describe("the look the user set", () => {
   });
 
   it("shows a prompt as Markdown when asked to, with no HTML of its own", () => {
-    page.reset(turn([], { prompt: { text: "**x** <b>y</b>\nnext", images: 0, time: TIME, pastes: [] } }));
+    page.reset(turn([], { prompt: { text: "**x** <b>y</b>\nnext", images: [], time: TIME, pastes: [] } }));
     page.apply({ type: "theme", dark: false, look: { ...PLAIN_LOOK, promptMarkdown: true } });
     const prompt = page.root.querySelector(".prompt-text")!;
     expect(prompt.querySelector("strong")!.textContent).toBe("x");

@@ -12,10 +12,11 @@ shows it. How it fits together is in `docs/internals/session-view.md`, "The tab"
   session is in the terminal, the page goes), `started(capabilities, flags)`, `failed(problem)`, `problem(text, cause)`, `send(text)`,
   `insert(text)` (into the message field), `askTrust(folder)`, `interrupt()`, `screenLines(max)`, `working`, `asks`,
   `noPrompt`, `focusTarget`, `settingsKept`, `model`; `SessionViewTab`, what it asks of its tab
-  (`project`, `dir`, `startAgain`, `openInTerminal`, `trust`, `sessionChanged`). Below the page is its `sessioninput.SessionInput`.
+  (`project`, `dir`, `transcripts`, `startAgain`, `openInTerminal`, `trust`, `sessionChanged`). Below the page is its `sessioninput.SessionInput`.
 - `SessionPage.kt`: the page: `begin(turns)`, `post(changes)`, `restyle()`, `closeEnlarged()`, `close()`, `component`.
 - `PageProtocol.kt`: `PageRequest` and its `parse`, `applyScript`, `connectScript`, `pageLook(looks, dark, fontSize)`, `themeMessage`, `closeEnlargedMessage`, `isWebUrl(url)`,
   `sessionFile(path, dir)`; the plugin's side of `session-web/src/protocol.json`.
+- `PromptImageFile.kt`: `PromptImageFile`, an image of a message for the image viewer, and its `imageName`.
 - `PageQueue.kt`: `PageQueue`, which joins the changes that wait for the page.
 - `EditDiff.kt`: `editTexts(patch, current)`, the two sides of an edit's diff.
 - `ScreenText.kt`: `screenText(...)`, `requestText(request)`: the thread's end as plain lines, for the remote control.

@@ -28,7 +28,7 @@ describe("what the plugin sends", () => {
     ["a color of a message that is a name", { type: "theme", dark: true, look: { ...PLAIN_LOOK, promptColor: "red" } }, /promptColor is not allowed/],
     ["a size that is a string", { type: "theme", dark: true, look: { ...PLAIN_LOOK, fontSize: "14px" } }, /fontSize is not a number/],
     ["a look that does not say whether to copy", { type: "theme", dark: true, look: { ...PLAIN_LOOK, copySelection: null } }, /copySelection is not a boolean/],
-    ["a paste that ends behind the text", { type: "turn", turn: { ...turn([]), prompt: { text: "ab", images: 0, time: TIME, pastes: [{ from: 1, to: 3 }] } } }, /pastes\[0\]\.to is not a number from 1 to 2/],
+    ["a paste that ends behind the text", { type: "turn", turn: { ...turn([]), prompt: { text: "ab", images: [], time: TIME, pastes: [{ from: 1, to: 3 }] } } }, /pastes\[0\]\.to is not a number from 1 to 2/],
     ["a width of nothing", { type: "theme", dark: true, look: { ...PLAIN_LOOK, width: 0 } }, /width is not a number/],
     ["an unknown style of messages", { type: "theme", dark: true, look: { ...PLAIN_LOOK, promptStyle: "card" } }, /promptStyle is unknown/],
     ["an unknown field of a turn", { type: "turn", turn: { ...whole, model: "opus" } }, /unknown field model/],

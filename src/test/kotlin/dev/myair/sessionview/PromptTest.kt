@@ -8,7 +8,7 @@ class PromptTest {
     private fun paste(text: String, id: String = "1a2b") = "<pasted_content id=\"$id\">\n$text\n</pasted_content id=\"$id\">"
 
     /** The text, and what of it was pasted. */
-    private fun read(marked: String) = Prompt.of(marked, 0, Instant.EPOCH).let { p -> p.text to p.pastes.map { p.text.substring(it.from, it.to) } }
+    private fun read(marked: String) = Prompt.of(marked, emptyList(), Instant.EPOCH).let { p -> p.text to p.pastes.map { p.text.substring(it.from, it.to) } }
 
     @Test fun `a paste is known without its marks, with the words around it`() =
         assertEquals("look:\n\na\n\n  b\nand fix" to listOf("a\n\n  b"), read("look:\n\n${paste("a\n\n  b")}\nand fix"))

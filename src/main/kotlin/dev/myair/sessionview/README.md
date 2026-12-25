@@ -9,7 +9,7 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 ## Interface
 
 - `SessionHost.kt`: `SessionHost(listener, onProblem)`, the entry point (used by `editor.SessionTerminals`): `load(transcript)`, `start(command, dir, env)`,
-  `send(text, images)`, `close(grace)`, `withTurns(action)` (the turns under the lock, for a listener that starts late), `turns`, `working`, `queued`, `unread` (what claude had not taken up when it
+  `send(text, images)`, `openImage(image, transcripts)`, `close(grace)`, `withTurns(action)` (the turns under the lock, for a listener that starts late), `turns`, `working`, `queued`, `unread` (what claude had not taken up when it
   ended), `requests` (what claude waits for), `process`; `SessionHost.Listener` (`changed`, `requested`, `requestWithdrawn`, `info`, `modeChanged`, `ended`),
   called under the host's lock.
 - `SessionProcess.kt`: `SessionProcess(command, dir, env, listener, onProblem)`: `start`, `send`, `interrupt`,
@@ -21,6 +21,7 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 - `SessionThread.kt`: `SessionThread(onProblem, now)`: `load(file)`, `sent`, `event(line)`, `notice`, `processEnded`,
   `turns`, `working`, `queued`.
 - `Prompt.kt`: `Prompt` (`Prompt.of` reads one with claude's marks around pasted text) and `Paste`.
+- `PromptImages.kt`: `PromptImage` (which image of which message), `readImage(transcripts, image)`, `checkedImage(bytes)`, `OpenedImage`, `NoImage` (why one cannot be shown).
 - `Turn.kt`: `Turn`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,
   `pageMessage(change, dark, look)`, `turnJson(turn)`, `MAX_RESULT_CHARS`.
 - `Wake.kt`: what started a turn without a prompt and its notice (internal). `Rewound.kt`: `rewoundLines`, the lines of a

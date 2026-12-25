@@ -6,7 +6,7 @@ import java.time.Instant
 data class Paste(val from: Int, val to: Int)
 
 /** A message of the user's. claude's marks around what was pasted are not in [text]; [pastes] say where it is, in order. */
-data class Prompt(val text: String, val images: Int, val time: Instant, val pastes: List<Paste> = emptyList()) {
+data class Prompt(val text: String, val images: List<PromptImage>, val time: Instant, val pastes: List<Paste> = emptyList()) {
     /** This and [next], read by claude as one message. */
     operator fun plus(next: Prompt): Prompt {
         val at = text.length + 1
@@ -20,7 +20,7 @@ data class Prompt(val text: String, val images: Int, val time: Instant, val past
          * A prompt as claude writes it: its terminal and desktop app put a paste between `<pasted_content id="1a2b">` and
          * `</pasted_content id="1a2b">`, on lines of their own. Words that look like one of them without its pair stay.
          */
-        fun of(marked: String, images: Int, time: Instant): Prompt {
+        fun of(marked: String, images: List<PromptImage>, time: Instant): Prompt {
             val text = StringBuilder()
             val pastes = ArrayList<Paste>()
             var at = 0

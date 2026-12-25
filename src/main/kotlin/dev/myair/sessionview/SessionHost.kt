@@ -33,6 +33,12 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
     /** The messages in [queued] with their images, by uuid. */
     private val waiting = LinkedHashMap<String, UserMessage>()
 
+    /**
+     * The images sent through this host, by the uuid of their message: a transcript gets the line some time after the page
+     * shows the message, and joins messages taken up together into one.
+     */
+    private val sentImages = HashMap<String, List<ImageAttachment>>()
+
     /** The running process, for its requests, model and mode; throws before [start]. */
     val process: SessionProcess get() = checkNotNull(synchronized(lock) { started }) { "the session has no process" }
 
@@ -70,9 +76,14 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
             process.send(uuid, text, images)
             thread.sent(uuid, text, images.size, Instant.now())
             waiting[uuid] = UserMessage(text, images)
+            if (images.isNotEmpty()) sentImages[uuid] = images
         }
         return uuid
     }
+
+    /** What [readImage] reads, or already here when it was sent through this host. Reads files, so never on the EDT; throws [NoImage]. */
+    fun openImage(image: PromptImage, transcripts: () -> List<Path>): OpenedImage =
+        synchronized(lock) { sentImages[image.message] }?.let { checkedImage(it[image.index].bytes) } ?: readImage(transcripts(), image)
 
     /** Ends the process, interrupting a running turn. The session may be started elsewhere once this completes. */
     fun close(grace: Duration = Duration.ofSeconds(5)): CompletableFuture<ProcessEnd> = process.close(interrupt = working, grace)

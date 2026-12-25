@@ -3,6 +3,7 @@ import { Component, createContext, Fragment, memo, useContext, useState, type Ke
 import type { Nodes, Parents, Table } from "mdast";
 import { useActions } from "../actions";
 import { Guard } from "../thread/Guard";
+import { hasMark, MarkedText } from "../thread/PromptImages";
 import { BlockParser, type Block } from "./blocks";
 import { FenceView } from "./fences";
 import { FileIcon } from "./FileIcon";
@@ -68,7 +69,7 @@ function children(node: Parents, block: Block): ReactNode[] {
 /** Of the nodes only a paragraph and a list, in its last point, take a [tail]. */
 function render(node: Nodes, block: Block, key: number, tail: ReactNode = null): ReactNode {
   switch (node.type) {
-    case "text": return node.value;
+    case "text": return hasMark(node.value) ? <MarkedText key={key} text={node.value} /> : node.value;
     case "paragraph": return <p key={key}>{children(node, block)}{tail}</p>;
     case "heading": {
       // The page's own headings are h2 (one per prompt), so an answer's start at h3.

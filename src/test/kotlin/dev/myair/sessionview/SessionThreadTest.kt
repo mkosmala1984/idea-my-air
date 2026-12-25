@@ -276,7 +276,7 @@ class SessionThreadTest {
         assertEquals(listOf(TurnState.DONE to "Done so"), thread.turns.map { it.state to (it.items.single() as TextItem).markdown })
     }
 
-    @Test fun `images count and need no text`() = assertEquals(listOf(1 to false, 1 to true), live("image").map { it.prompt!!.images to it.prompt!!.text.isEmpty() })
+    @Test fun `images count and need no text`() = assertEquals(listOf(1 to false, 1 to true), live("image").map { it.prompt!!.images.size to it.prompt!!.text.isEmpty() })
 
     @Test fun `an API error fails the turn`() {
         val turn = live("api-error").single()
@@ -338,7 +338,7 @@ class SessionThreadTest {
         val time = Instant.parse("2026-12-24T10:00:00Z")
         val long = "x".repeat(MAX_RESULT_CHARS)
         val turn = Turn(
-            "t", Prompt("hi", 2, time, listOf(Paste(1, 2))), TurnState.WORKING, time, null,
+            "t", Prompt("hi", listOf(PromptImage("t", 0, 2, 5), PromptImage("t", 1, 2, null)), time, listOf(Paste(1, 2))), TurnState.WORKING, time, null,
             listOf(
                 TextItem("a", "**b**", true),
                 ToolItem("c", "Edit", "f", ToolState.DONE, json("k" to 1), long, true, Patch("f", listOf(Hunk(3, 4, listOf(" a", "+b"))))),
@@ -346,7 +346,7 @@ class SessionThreadTest {
                 NoticeItem("e", NoticeLevel.INFO, "n"),
             ),
         )
-        val expected = """{"type":"turn","turn":{"id":"t","prompt":{"text":"hi","images":2,"time":"2026-12-24T10:00:00Z","pastes":[{"from":1,"to":2}]},"state":"working",
+        val expected = """{"type":"turn","turn":{"id":"t","prompt":{"text":"hi","images":[5,null],"time":"2026-12-24T10:00:00Z","pastes":[{"from":1,"to":2}]},"state":"working",
             "started":"2026-12-24T10:00:00Z","ended":null,"items":[
             {"kind":"text","id":"a","markdown":"**b**","streaming":true},
             {"kind":"tool","id":"c","name":"Edit","summary":"f","state":"done","input":{"k":1},"result":"$long","truncated":true,
@@ -384,11 +384,11 @@ class SessionThreadTest {
 
     @Test fun `messages read as one keep the places of what was pasted`() {
         val time = Instant.EPOCH
-        val pasted = Prompt.of("see\n\n<pasted_content id=\"1a2b\">\nlog\n</pasted_content id=\"1a2b\">", 1, time)
+        val pasted = Prompt.of("see\n\n<pasted_content id=\"1a2b\">\nlog\n</pasted_content id=\"1a2b\">", listOf(PromptImage("u", 0, 1, null)), time)
         val both = pasted + pasted
         assertEquals("see\n\nlog\nsee\n\nlog", both.text)
         assertEquals(listOf("log", "log"), both.pastes.map { both.text.substring(it.from, it.to) })
-        assertEquals(2, both.images)
+        assertEquals(2, both.images.size)
     }
 
     @Test fun `a long result is cut`() {

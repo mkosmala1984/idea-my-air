@@ -4,7 +4,8 @@ import contract from "./protocol.json";
 
 /** The part of a prompt's text from [from] to before [to], in UTF-16 units, that was pasted. */
 export interface Paste { from: number; to: number }
-export interface Prompt { text: string; images: number; time: string; pastes: Paste[] }
+/** [images]: for each image the number in claude's mark of it in the text, "[Image #3]", or null when no mark is known to be its own. */
+export interface Prompt { text: string; images: (number | null)[]; time: string; pastes: Paste[] }
 export interface Hunk { oldStart: number; newStart: number; lines: string[] }
 export interface Patch { file: string; hunks: Hunk[] }
 export interface TextItem { kind: "text"; id: string; markdown: string; streaming: boolean }
@@ -49,6 +50,8 @@ export type PageMessage =
   | { type: "openUrl"; url: string }
   | { type: "openFile"; path: string; line: number | null }
   | { type: "openDiff"; turn: string; item: string }
+  /** Image [index], from 0, of the prompt of [turn]. */
+  | { type: "openImage"; turn: string; index: number }
   | { type: "copy"; text: string }
   /** An enlarged diagram covers the page, or no longer does: Escape is its key meanwhile. */
   | { type: "enlarged"; open: boolean }
@@ -144,7 +147,7 @@ function checkTurn(value: unknown, where: string): string {
   if (turn.prompt !== null) {
     const prompt = record(turn.prompt, `${where}.prompt`, contract.prompt);
     is("string", prompt.text, `${where}.prompt.text`);
-    is("number", prompt.images, `${where}.prompt.images`);
+    list(prompt.images, `${where}.prompt.images`).forEach((number, i) => number === null || is("number", number, `${where}.prompt.images[${i}]`));
     time(prompt.time, `${where}.prompt.time`);
     let end = 0;
     list(prompt.pastes, `${where}.prompt.pastes`).forEach((p, i) => {

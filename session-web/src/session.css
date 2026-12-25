@@ -92,6 +92,11 @@ button:hover { border-color: var(--acc); }
    lies on the page's ground, whatever the block's is. That room is 1.4rem at least, of which this takes 1.2. */
 .prompt { position: relative; }
 .prompt-meta { position: absolute; right: 0; bottom: calc(100% + 0.2rem); display: flex; gap: 0.8rem; white-space: nowrap; color: var(--mut); font-size: 0.8rem; line-height: 1rem; }
+.image-mark { color: var(--link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* What opens an image looks like the rest of the line until pointed at, as the time beside it does. */
+.images { padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; font-size: inherit; line-height: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 0.2em; }
+.images:hover { color: var(--ink); text-decoration-color: currentColor; }
+.choice { display: flex; gap: 0.7rem; max-width: 14rem; overflow-x: auto; scrollbar-width: none; }
 .prompt .more { display: block; margin-top: 0.4rem; }
 /* What was pasted into the message: a sheet on its ground, in the plain weight. */
 .pasted { margin: 0.6rem 0 0.2rem; padding: 0.5rem 0.8rem; border-radius: 6px; background: color-mix(in srgb, var(--bg) 60%, transparent); border: 1px solid color-mix(in srgb, var(--mut) 28%, transparent); }

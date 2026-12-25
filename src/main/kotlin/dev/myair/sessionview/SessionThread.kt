@@ -123,7 +123,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         when (type) {
             "assistant" -> assistant(line, uuid, time)
             "system" -> when (line.string("subtype")) {
-                "local_command" -> userText(UserText.of(line.required("content")), 0, uuid, uuid, time)
+                "local_command" -> userText(UserText.of(line.required("content")), emptyList(), uuid, uuid, time)
                 "compact_boundary", "informational" -> systemNotice(line, uuid, time)
             }
             "attachment" -> {
@@ -132,7 +132,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
                 val content = checkNotNull(command["prompt"]) { "queued command without a prompt: $uuid" }
                 val text = UserText.ofContent(content, typed = true) as? UserText.Typed ?: return
                 val id = command.string("source_uuid") ?: uuid
-                takeUp(id, Prompt.of(text.text, UserText.imageCount(content), time), time)
+                takeUp(id, Prompt.of(text.text, promptImages(content, id, command), time), time)
             }
             "user" -> {
                 toolResults(line, "toolUseResult", time) { denial(line.string("toolDenialKind"), line.string("toolCallEnded")) }
@@ -144,12 +144,12 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
                 val text = UserText.ofContent(content, typed) ?: return
                 val joined = line["mergedSendUuids"]?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty() + uuid
                 joined.drop(1).forEach { merged[it] = joined.first() }
-                userText(text, UserText.imageCount(content), joined.first(), uuid, time, line["sentAtMs"]?.asLong?.let(Instant::ofEpochMilli))
+                userText(text, promptImages(content, uuid, line), joined.first(), uuid, time, line["sentAtMs"]?.asLong?.let(Instant::ofEpochMilli))
             }
         }
     }
 
-    private fun userText(text: UserText, images: Int, turnId: String, uuid: String, time: Instant, sent: Instant? = null) {
+    private fun userText(text: UserText, images: List<PromptImage>, turnId: String, uuid: String, time: Instant, sent: Instant? = null) {
         when (text) {
             is UserText.Typed -> {
                 val prompt = Prompt.of(text.text, images, sent ?: time)
@@ -196,7 +196,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
 
     /** Takes note of a message written to the process; it becomes a turn when claude starts on it. */
     fun sent(uuid: String, text: String, images: Int, time: Instant) {
-        check(unstarted.put(uuid, Prompt.of(text.trim(), images, time)) == null) { "message $uuid was already sent" }
+        check(unstarted.put(uuid, Prompt.of(text.trim(), List(images) { PromptImage(uuid, it, images, null) }, time)) == null) { "message $uuid was already sent" }
     }
 
     /** Takes one line of the process's stdout. */
@@ -444,7 +444,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             UserText.Interrupted -> if (seenLines.add(uuid)) interrupted(time)
             // The echo of a message (--replay-user-messages) tells the text of one this host did not send.
             is UserText.Typed -> if (line.flag("isReplay")) {
-                val prompt = Prompt.of(text.text, UserText.imageCount(content), time)
+                val prompt = Prompt.of(text.text, promptImages(content, uuid), time)
                 echo = uuid to prompt
                 val shown = byId[uuid] ?: return
                 if (shown.prompt == null) edit(uuid) { it.copy(prompt = prompt) }

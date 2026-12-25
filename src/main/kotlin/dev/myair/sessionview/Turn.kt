@@ -53,7 +53,7 @@ fun pageMessage(change: ThreadChange, dark: Boolean, look: JsonObject): JsonObje
 
 fun turnJson(turn: Turn): JsonObject = json(
     "id" to turn.id,
-    "prompt" to turn.prompt?.let { json("text" to it.text, "images" to it.images, "time" to it.time.toString(), "pastes" to JsonArray().apply { it.pastes.forEach { p -> add(json("from" to p.from, "to" to p.to)) } }) },
+    "prompt" to turn.prompt?.let { json("text" to it.text, "images" to JsonArray().apply { imageNumbers(it.images).forEach(::add) }, "time" to it.time.toString(), "pastes" to JsonArray().apply { it.pastes.forEach { p -> add(json("from" to p.from, "to" to p.to)) } }) },
     "state" to turn.state.wire,
     "started" to turn.started.toString(),
     "ended" to turn.ended?.toString(),

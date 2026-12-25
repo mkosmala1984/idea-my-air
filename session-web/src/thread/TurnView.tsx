@@ -6,6 +6,7 @@ import { DiffView } from "./DiffView";
 import { useFold } from "./folds";
 import { Given, givenPlace } from "./Given";
 import { Guard } from "./Guard";
+import { ImageCount, ImageMarks, MarkedText } from "./PromptImages";
 import { Step } from "./Step";
 import { beginning, isLong, partsOf } from "./prompt";
 import { activity, clock, countLine, duration, showsInThread, tookMs, toolsOf } from "./work";
@@ -38,12 +39,14 @@ function PromptView({ turn, prompt }: { turn: string; prompt: Prompt }) {
     <div className="prompt">
       <h2 className="sr-only">Prompt</h2>
       <div className="prompt-meta">
-        {prompt.images > 0 && <span>{prompt.images} {prompt.images === 1 ? "image" : "images"}</span>}
+        {prompt.images.length > 0 && <ImageCount turn={turn} images={prompt.images} />}
         <time dateTime={prompt.time}>{clock(prompt.time)}</time>
       </div>
-      {partsOf(prompt).map((part, i) => part.pasted
-        ? <Pasted key={i} fold={`${turn}/prompt/${i}`} text={part.text} />
-        : <Typed key={i} fold={`${turn}/prompt/${i}`} text={part.text} />)}
+      <ImageMarks turn={turn} images={prompt.images}>
+        {partsOf(prompt).map((part, i) => part.pasted
+          ? <Pasted key={i} fold={`${turn}/prompt/${i}`} text={part.text} />
+          : <Typed key={i} fold={`${turn}/prompt/${i}`} text={part.text} />)}
+      </ImageMarks>
     </div>
   );
 }
@@ -56,7 +59,7 @@ function Typed({ fold, text }: { fold: string; text: string }) {
   return (
     <>
       <div ref={ref} className={all || !long ? "prompt-text" : higher ? "prompt-text short cut" : "prompt-text short"}>
-        {promptMarkdown ? <Guard source={text}><Markdown text={text} streaming={false} /></Guard> : text}
+        {promptMarkdown ? <Guard source={text}><Markdown text={text} streaming={false} /></Guard> : <MarkedText text={text} />}
       </div>
       {higher && <button type="button" className="more" aria-expanded={all} onClick={toggle}>{all ? "Show less" : "Show all"}</button>}
     </>
