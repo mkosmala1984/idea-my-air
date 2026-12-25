@@ -10,9 +10,9 @@ shows it. How it fits together is in `docs/internals/session-view.md`, "The tab"
 
 - `SessionView.kt`: `SessionView(tab)`, a panel and the `SessionHost.Listener`: `attach(host, session)`, `open()`, `rest()` (the
   session is in the terminal, the page goes), `started(capabilities, flags)`, `failed(problem)`, `problem(text, cause)`, `send(text)`,
-  `insert(text)` (into the message field), `askTrust(folder)`, `interrupt()`, `screenLines(max)`, `working`, `asks`,
+  `insert(text)` (into the message field), `askTrust(folder)`, `follow(host, session, state)`, `jobDoes(state)`, `jobStopped()` and `follows` (a background job runs the session), `engaged`, `interrupt()`, `screenLines(max)`, `working`, `asks`,
   `noPrompt`, `focusTarget`, `settingsKept`, `model`; `SessionViewTab`, what it asks of its tab
-  (`project`, `dir`, `profile`, `transcripts`, `startAgain`, `openInTerminal`, `trust`, `sessionChanged`, `transcript`, `startFrom(point)`). Below the page is its `sessioninput.SessionInput`.
+  (`project`, `dir`, `profile`, `transcripts`, `startAgain`, `openInTerminal`, `stopJob`, `trust`, `sessionChanged`, `transcript`, `startFrom(point)`). Below the page is its `sessioninput.SessionInput`.
 - `SessionPage.kt`: the page: `begin(turns)`, `post(changes)`, `show(points)`, `restyle()`, `closeEnlarged()`, `close()`, `component`.
 - `PageProtocol.kt`: `PageRequest` and its `parse`, `applyScript`, `connectScript`, `pageLook(looks, dark, fontSize)`, `themeMessage`, `closeEnlargedMessage`, `isWebUrl(url)`,
   `sessionFile(path, dir)`; the plugin's side of `session-web/src/protocol.json`.

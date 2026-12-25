@@ -53,6 +53,13 @@ data class ThreadView(val record: ThreadRecord, val state: ThreadState, val live
     val runs get() = live != null || state == ThreadState.STARTING && record.job != null
 }
 
+/** Whether [session] is that of this thread; a job's session, which the record learns a moment after the start, begins with the job's id. */
+fun ThreadRecord.runs(session: String): Boolean = if (this.session != null) this.session == session else job != null && session.startsWith(job)
+
+/** Whether [thread], whose newest report is [report], was started or woken a moment ago and its job is not in the registry yet: nothing else may run its session. */
+fun startsNow(thread: ThreadRecord, report: ThreadReport?, now: Instant): Boolean =
+    threadView(thread, PlanStatus.IN_PROGRESS, live = null, report, changed = false, now).state == ThreadState.STARTING
+
 /** The registry's entry of [thread]: that of its session, whoever runs it, else that of its job. */
 fun Map<String, LiveSession>.ofThread(thread: ThreadRecord): LiveSession? =
     thread.session?.let(::get) ?: thread.job?.let { job -> values.firstOrNull { it.job == job } }

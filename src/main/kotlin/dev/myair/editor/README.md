@@ -37,6 +37,7 @@ This package covers session tabs. A tab file (`ClaudeSessionVirtualFile`, URL `m
   - `SessionTerminals` (`@Service(APP)`) offers `attach`, `release`, `detach` (whatever `keepDetached` says), `starting` (no view yet), `switch(file, look)`, `choose(file, look)` (the look of the next process, kept for the folder it manages), `send(file, text)` (to a session in the view, held while claude starts), `viewModel(file)` (the model the session view runs it with), `startAgain(file)`, `waitsForTrust(file)`, `waitingForTrust()` (the sessions that wait for the user to trust their folder, as live ones), `startDetached(file, project)` (no pane, detached from the start, `deferSessionStartUntilUiShown = false`), `close`, `runs`, `detached`, `detachedTimes`, `subscribe`, `retireIdle(live, sessions, now, held)`, `jobOf`, `interrupted`, `wouldInterrupt` and `getInstance()`.
   - `SessionTerminals.ProjectClose` is a `ProjectCloseListener`.
   - `claudeExecutable()` finds `claude` on PATH.
+- `JobWatch(session, job)` (`JobWatch.kt`): `look(live, starting, stopped, now)` gives a `JobSight` (`Starting`, `Runs`, `Moved`, `Ended`), what became of the background job a session view follows. `SessionTerminals.handOver(sessionId)` gives up the view's idle claude for a job; what it returns lets the tab go on.
 - Lifecycle rules (`Retirement.kt`): `DETACHED_GRACE` (60 s), `retires(detachedFor, status, runningTasks, held = false)`, `runningTasks(tasks, processStart)`, `Release` (`IGNORE`, `CLOSE`, `DETACH`) and `releaseOf(owns, started, ended, keep, reopening, job)`.
 - Close confirmation (`CloseConfirmation.kt`):
   - `interrupts(status, runningTasks)`;
@@ -80,6 +81,7 @@ This package covers session tabs. A tab file (`ClaudeSessionVirtualFile`, URL `m
   - a process that has not started, or has ended, is closed;
   - a platform reopen (`CLOSING_TO_REOPEN`) detaches the process;
   - otherwise the process detaches when `keep` is on and it is not a job view, and is closed when either condition fails.
+- The session view starts no `claude` while a background job runs the session or a project's thread is being woken; it follows the job (`Followed`).
 - A detached process retires only when it has been detached at least `DETACHED_GRACE`, is `IDLE`, has no background task it started still open and is not `held` (its session in `retireIdle`'s `held`) (`retires`, `runningTasks`). `retireIdle` asserts that every detached runtime has `detachedAt`.
 - A view of a background job never counts as interrupting (`wouldInterrupt`). `interrupts` is true for `WORKING`, for `NEEDS_INPUT`, or when a background task runs.
 - `confirmation` requires a non-empty list of titles. `ProjectCloseConfirmation` does not ask while the application exits, because `ExitConfirmation` asks then.

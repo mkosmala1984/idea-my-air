@@ -47,6 +47,7 @@ internal class PointActions(
     @Volatile private var host: SessionHost? = null
     @Volatile private var known = false
     @Volatile private var running = false
+    @Volatile private var followed = false
     @Volatile private var hasBegun = true
     @Volatile private var told: Points? = null
 
@@ -56,7 +57,14 @@ internal class PointActions(
     fun attach(host: SessionHost, begun: Boolean) {
         this.host = host
         running = false
+        followed = false
         hasBegun = begun
+        changed()
+    }
+
+    /** A background job runs the session, and only its own terminal can ask it for anything. */
+    fun follow() {
+        followed = true
         changed()
     }
 
@@ -76,7 +84,7 @@ internal class PointActions(
         changed()
     }
 
-    private fun now() = pointsOf(known, running, hasBegun, host?.compacted)
+    private fun now() = pointsOf(known, running, hasBegun, host?.compacted, followed)
 
     fun changed() {
         val now = now()

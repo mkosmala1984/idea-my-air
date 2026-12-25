@@ -65,6 +65,9 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
 
     /** How [current] ends if nothing more comes: null while claude owes an answer. */
     private var ending: TurnState? = null
+
+    /** [current] shows as ended ([rest]), but a line of the transcript may still go on with it. */
+    private var resting = false
     private var lastTime: Instant? = null
     private var stream: StreamedMessage? = null
 
@@ -87,7 +90,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     val turns: List<Turn> get() = byId.values.toList()
 
     /** Whether claude works on a turn. */
-    val working: Boolean get() = current != null
+    val working: Boolean get() = current != null && !resting
 
     /** The messages sent while claude worked and not taken up yet, by uuid; they are no turns before that. */
     val queued: Map<String, Prompt> get() = unstarted.toMap()
@@ -97,22 +100,55 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
      * was rewound is left out. With [upTo] the conversation ends at that line, whatever was said after it.
      */
     fun load(file: Path, upTo: String? = null): ThreadChange.Reset {
-        check(byId.isEmpty()) { "the thread already has turns" }
-        val rewound = rewoundLines(file, onProblem, upTo)
-        ClaudeSessionScanner.forEachCompleteLine(file, 0) { line ->
-            if (HISTORY_TYPES.none { it in line } && "\"parentUuid\"" !in line) return@forEachCompleteLine
-            try {
-                val json = JsonParser.parseString(line).asJsonObject
-                if (json.string("uuid") !in rewound) historyLine(json)
-            } catch (e: RuntimeException) {
-                onProblem("cannot read a line of $file: ${line.take(200)}", e)
-            }
-        }
+        follow(file, upTo)
         openModelCommand()
         endHistoryTurn()
         finished.clear()
         dirty.clear()
         return ThreadChange.Reset(turns)
+    }
+
+    /**
+     * Reads the transcript [file] of a session another process may still write to: its last turn goes on with [written] until
+     * claude [rest]s. Returns where the lines read end.
+     */
+    fun follow(file: Path, upTo: String? = null): Long {
+        check(byId.isEmpty()) { "the thread already has turns" }
+        val rewound = rewoundLines(file, onProblem, upTo)
+        val end = ClaudeSessionScanner.forEachCompleteLine(file, 0) { writtenLine(it, file, rewound) }
+        dirty.clear()
+        return end
+    }
+
+    /** Takes a [line] the process of another host added to the transcript [file]. */
+    fun written(line: String, file: Path): List<ThreadChange> = changes { writtenLine(line, file, emptySet()) }
+
+    /** The process that writes the transcript is idle, which no line of it tells: the turn ends as [load] would end it, unless more of it comes. */
+    fun rest(): List<ThreadChange> = changes {
+        val turn = current ?: return@changes
+        val state = historyEnding(answerDue = true)
+        val shown = byId.getValue(turn)
+        // Also when it rests already: a command may have told its outcome since.
+        if (!resting || shown.state != state || shown.ended != lastTime) showEnd(turn, state)
+        resting = true
+    }
+
+    private fun writtenLine(line: String, file: Path, rewound: Set<String>) {
+        if (HISTORY_TYPES.none { it in line } && "\"parentUuid\"" !in line) return
+        try {
+            val json = JsonParser.parseString(line).asJsonObject
+            if (json.string("uuid") !in rewound) historyLine(json)
+        } catch (e: RuntimeException) {
+            onProblem("cannot read a line of $file: ${line.take(200)}", e)
+        }
+    }
+
+    /** What claude says or does in the turn that seemed to have ended goes on with it. */
+    private fun wakeResting() {
+        val turn = current
+        if (!resting || turn == null) return
+        resting = false
+        edit(turn) { it.copy(state = TurnState.WORKING, ended = null) }
     }
 
     private fun historyLine(line: JsonObject) {
@@ -136,7 +172,10 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             openModelCommand()
         }
         when (type) {
-            "assistant" -> assistant(line, uuid, time)
+            "assistant" -> {
+                wakeResting()
+                assistant(line, uuid, time)
+            }
             "system" -> when (val subtype = line.required("subtype")) {
                 "local_command" -> userText(UserText.of(line.required("content")), emptyList(), uuid, uuid, time)
                 "compact_boundary", "informational", "model_refusal_fallback" -> systemNotice(line, uuid, time)
@@ -152,6 +191,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
                 takeUp(id, Prompt.of(text.text, promptImages(content, id, command), time), time)
             }
             "user" -> {
+                if (line.obj("message")?.objects("content").orEmpty().any { it.string("type") == "tool_result" }) wakeResting()
                 toolResults(line, "toolUseResult", time) { denial(line.string("toolDenialKind"), line.string("toolCallEnded")) }
                 // Claude was idle: what comes while it works is an attachment.
                 val typed = UserText.isTyped(line)
@@ -202,9 +242,13 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
 
     /** [answerDue] is false when claude went on to something else, so a message it left without an answer needed none. */
     private fun endHistoryTurn(answerDue: Boolean = true) {
-        val turn = current?.let(byId::getValue) ?: return
+        if (current != null) end(historyEnding(answerDue))
+    }
+
+    private fun historyEnding(answerDue: Boolean): TurnState {
+        val turn = byId.getValue(checkNotNull(current))
         val unanswered = turn.prompt == null && turn.items.all { it is NoticeItem }
-        end(ending ?: if (unanswered && !answerDue) TurnState.DONE else TurnState.INTERRUPTED)
+        return ending ?: if (unanswered && !answerDue) TurnState.DONE else TurnState.INTERRUPTED
     }
 
     private fun openWoken(uuid: String, wake: Wake.Message, time: Instant) {
@@ -323,6 +367,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         }
         lastTime = time
         ending = null
+        resting = false
         current = id
         val known = byId[id]
         byId[id] = known?.copy(state = TurnState.WORKING, ended = null) ?: Turn(id, prompt, TurnState.WORKING, time, null, emptyList())
@@ -332,15 +377,18 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private fun end(state: TurnState) {
         val id = checkNotNull(current) { "no turn to end" }
         dropUnfinished()
-        edit(id) { turn ->
-            turn.copy(
-                state = state,
-                ended = lastTime ?: now(),
-                items = turn.items.map { if (it is ToolItem && it.state == ToolState.RUNNING) it.copy(state = ToolState.ERROR) else it },
-            )
-        }
+        showEnd(id, state)
         current = null
         ending = null
+        resting = false
+    }
+
+    private fun showEnd(id: String, state: TurnState) = edit(id) { turn ->
+        turn.copy(
+            state = state,
+            ended = lastTime ?: now(),
+            items = turn.items.map { if (it is ToolItem && it.state == ToolState.RUNNING) it.copy(state = ToolState.ERROR) else it },
+        )
     }
 
     /** The turn an answer belongs to; one that comes while claude was idle starts a turn without a prompt. */

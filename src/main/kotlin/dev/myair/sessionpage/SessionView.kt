@@ -29,6 +29,8 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.EditorNotificationPanel
 import com.intellij.util.ui.JBUI
 import dev.myair.MyAirSettings
+import dev.myair.sessioninput.JobCard
+import dev.myair.sessioninput.JobState
 import dev.myair.sessioninput.SessionAppearance
 import dev.myair.sessioninput.SessionAppearanceListener
 import dev.myair.sessioninput.SessionDrafts
@@ -81,6 +83,9 @@ interface SessionViewTab {
     fun trust()
     fun openInTerminal()
 
+    /** The user wants the background job [SessionView.follow] shows to end, so that the session goes on here. */
+    fun stopJob()
+
     /** [SessionView.model] is another. EDT. */
     fun modelChanged()
 
@@ -115,12 +120,16 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     private val points: PointActions = PointActions(tab, input, { page?.component ?: this }, { page?.show(it) }, ::notify, ::warnOfRewind, ::edt)
 
-    /** Holds [input], or in its place the question whether to trust the folder. */
+    /** Holds [input], or in its place the question whether to trust the folder or what the background job does. */
     private val bottom = JPanel(BorderLayout())
 
     /** The folder the session waits to be trusted. */
     @Volatile
     private var untrusted: Path? = null
+
+    /** What the background job does that runs the session, null when none does. */
+    @Volatile
+    private var job: JobState? = null
 
     /** A diagram covers the page, and Escape closes it. */
     private var enlarged = false
@@ -140,7 +149,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     private fun restyle() {
         input.refreshLooks()
         // The question of trust, when it stands in place of the field.
-        bottom.components.forEach { (it as? TrustCard)?.refreshLooks() }
+        bottom.components.forEach { (it as? TrustCard)?.refreshLooks(); (it as? JobCard)?.refreshLooks() }
         page?.restyle()
         if (lookWarned && MyAirSettings.getInstance().appearanceProblem == null) hideWarning()
     }
@@ -192,8 +201,11 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     val working: Boolean get() = host?.working == true
 
+    /** Something would be lost if the process ended now: it works or waits for an answer, has messages to read or tasks that run. */
+    val engaged: Boolean get() = working || asks || host?.let { it.queued.isNotEmpty() || it.runningTasks > 0 } == true
+
     /** Claude waits for a permission or an answer. */
-    val asks: Boolean get() = host?.requests?.isNotEmpty() == true
+    val asks: Boolean get() = host?.takeUnless { follows }?.requests?.isNotEmpty() == true
 
     /**
      * Takes [next] of [session], whose process has not started, in place of the host before, which has ended. [begun] is
@@ -205,10 +217,39 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
         top.removeAll()
         input.attach(next, session)
         untrusted = null
+        job = null
         putBelow(input)
         begin()
         revalidate()
     }
+
+    /**
+     * Takes [next] of [session], which a background job runs: the thread grows as the job writes it, and [state] stands in
+     * place of the message field until the next [attach].
+     */
+    fun follow(next: SessionHost, session: String, state: JobState) {
+        attach(next, session)
+        points.follow()
+        jobDoes(state)
+    }
+
+    /** What the job the view follows does now; the message field with what is being written in it waits underneath. */
+    fun jobDoes(state: JobState) {
+        if (job == state) return
+        job = state
+        putBelow(JobCard(state, tab::openInTerminal, tab::stopJob))
+    }
+
+    /** The job ended because somebody stopped it, so nothing goes on here by itself. */
+    fun jobStopped() {
+        job = null
+        putBelow(input)
+        input.failed("Claude is not running.")
+        warn("The background job of this session was stopped.", "Start Again" to tab::startAgain, "Open in Terminal" to tab::openInTerminal)
+    }
+
+    /** A background job runs the session; the view only shows what it writes. */
+    val follows: Boolean get() = job != null
 
     /** Asks whether to trust [folder] in place of the message field; the process starts only after [SessionViewTab.trust]. */
     fun askTrust(folder: Path) {
@@ -260,7 +301,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     /** Sends [text] as a message; false when no process takes it. */
     fun send(text: String): Boolean {
-        val host = host ?: return false
+        val host = host?.takeUnless { follows } ?: return false
         return try {
             host.send(text)
             true
@@ -272,12 +313,15 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     /** Ends the running turn; false when there is none. */
     fun interrupt(): Boolean {
-        val host = host?.takeIf { it.working } ?: return false
+        val host = host?.takeIf { it.working && !follows } ?: return false
         host.process.interrupt().whenComplete { _, e -> if (e != null) edt { warn("Claude was not interrupted: ${e.message}", "Hide" to ::hideWarning) } }
         return true
     }
 
-    fun screenLines(max: Int): List<String> = untrusted?.let { listOf(trustQuestion(it, tab.dir), "Answer it in the session's tab in the IDE.") } ?: host?.let { screenText(it.turns, it.queued, it.requests, max) }.orEmpty()
+    fun screenLines(max: Int): List<String> = untrusted?.let { listOf(trustQuestion(it, tab.dir), "Answer it in the session's tab in the IDE.") } ?: host?.let { host ->
+        val state = job?.let { listOf(it.title, it.meaning) }.orEmpty()
+        screenText(host.turns, host.queued, host.requests, max - state.size) + state
+    }.orEmpty()
 
     override fun changed(changes: List<ThreadChange>) {
         page?.post(changes)
