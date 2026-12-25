@@ -92,6 +92,32 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!only.
       await frame();
       return { first, counted, total, steps, slowest: Math.round(slowest), lost, out };
     }, query);
+    // The list of the user's messages against the thread's; "lost" counts those gone to that are neither at the top nor as high as the end lets them.
+    await step("messages", async (prompts) => {
+      const ask = () => mySession.apply(JSON.stringify({ type: "outline" }));
+      const rows = () => [...document.querySelectorAll(".outline-row")];
+      let t = performance.now();
+      ask();
+      const opened = Math.round(performance.now() - t);
+      const ids = rows().map((row) => row.id.slice("outline-".length));
+      const same = ids.length === prompts.length && ids.every((id, i) => id === prompts[i]);
+      const compacted = document.querySelectorAll(".outline-compaction").length;
+      ask();
+      let lost = 0, slowest = 0, steps = 0;
+      const until = performance.now() + 4000;
+      for (; steps < 60 && ids.length && performance.now() < until; steps++) {
+        const id = ids[(steps * 37) % ids.length];
+        ask();
+        t = performance.now();
+        document.getElementById(`outline-${id}`).click();
+        slowest = Math.max(slowest, performance.now() - t);
+        const top = () => document.querySelector(`[data-turn="${CSS.escape(id)}"] .prompt`)?.getBoundingClientRect().top;
+        const was = top();
+        await frame();
+        if (!(was >= 0 && (was < 60 || left() <= 2 && was < innerHeight)) || Math.abs(top() - was) > 1) lost++;
+      }
+      return { listed: ids.length, same, compacted, opened, steps, slowest: Math.round(slowest), lost };
+    }, message.turns.filter((turn) => turn.prompt).map((turn) => turn.id));
     await step("stream", async () => {
       const time = new Date().toISOString();
       const turn = (streaming, markdown) => ({ id: "live", prompt: { text: "Go on", images: [], time, pastes: [] }, state: streaming ? "working" : "done", started: time, ended: streaming ? null : time, items: [{ kind: "text", id: "a", markdown, streaming }] });
