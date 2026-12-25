@@ -33,6 +33,7 @@ import dev.myair.sessionpage.SessionView;
 import dev.myair.sessionpage.SessionViewTab;
 import dev.myair.store.ProfileStore;
 import java.awt.Component;
+import java.awt.Container;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.util.List;
@@ -60,6 +61,7 @@ class RemarksScenario extends HeadlessCheck {
         diff.remark(1, 1, 2, "Why two?\nOne is enough, and the sum never changes, so please make it a single constant whose name says what it is.");
         diff.remark(0, 1, 1, "Why removed?");
         diff.shots("side-by-side");
+        check(diff.inlays(1).stream().allMatch(c -> c.getMinimumSize().width < 50), "a remark gets narrower with its editor");
         check(places("side").equals(List.of("lines 2-3", "removed line 2")), "both sides take remarks: " + places("side"));
         diff.click(0, "Edit");
         diff.write(0, "Edited");
@@ -188,6 +190,10 @@ class RemarksScenario extends HeadlessCheck {
         void click(int side, String label) throws Exception {
             edt(() -> ((AbstractButton) UIUtil.uiTraverser(editor(side).getComponent()).filter(c -> c instanceof AbstractButton b && label.equals(b.getText())).traverse().first()).doClick());
             Thread.sleep(400);
+        }
+
+        List<Component> inlays(int side) {
+            return List.of(((Container) UIUtil.uiTraverser(editor(side).getComponent()).filter(c -> c.getClass().getSimpleName().equals("ComponentInlaysContainer")).traverse().first()).getComponents());
         }
 
         void shots(String name) throws Exception {

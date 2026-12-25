@@ -7,6 +7,7 @@ import com.intellij.diff.editor.ChainDiffVirtualFile
 import com.intellij.diff.requests.DiffRequest
 import com.intellij.diff.requests.MessageDiffRequest
 import com.intellij.diff.requests.SimpleDiffRequest
+import com.intellij.diff.util.DiffUserDataKeysEx
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
 import dev.myair.remarks.RemarkedFile
@@ -17,6 +18,7 @@ import dev.myair.sessionview.FileContent
 import dev.myair.sessionview.FileVersions
 import dev.myair.sessionview.shownPath
 import java.nio.file.Path
+import java.util.function.IntUnaryOperator
 
 /** What stands above the diff of one file of a turn and above its two sides; [before] and [after] are null for a file there was not. */
 data class TurnDiff(val title: String, val beforeTitle: String, val afterTitle: String, val before: String?, val after: String?)
@@ -44,7 +46,7 @@ internal fun turnDiffFile(project: Project, turn: String, versions: List<FileVer
     val requests = versions.map { file ->
         turnDiff(file, dir)?.let { diff ->
             val whole = file.before != null && file.after != null
-            request(project, file.file, diff).also { takeRemarks(it, project, session, RemarkedFile(turn, file.file.path, shownPath(file.file.path, dir), diff.before, diff.after, whole)) }
+            request(project, file.file, diff, whole).also { takeRemarks(it, project, session, RemarkedFile(turn, file.file.path, shownPath(file.file.path, dir), diff.before, diff.after, whole)) }
         }
             ?: MessageDiffRequest(shownPath(file.file.path, dir), "Claude recorded that this file was ${file.file.state.wire}, but not its lines.")
     }
@@ -52,9 +54,12 @@ internal fun turnDiffFile(project: Project, turn: String, versions: List<FileVer
     return ChainDiffVirtualFile(SimpleDiffRequestChain(requests, first), title)
 }
 
-private fun request(project: Project, file: ChangedFile, diff: TurnDiff): DiffRequest {
+private fun request(project: Project, file: ChangedFile, diff: TurnDiff, whole: Boolean): DiffRequest {
     val type = FileTypeManager.getInstance().getFileTypeByFileName(file.path.replace('\\', '/').substringAfterLast('/'))
     val contents = DiffContentFactory.getInstance()
-    fun side(text: String?): DiffContent = if (text == null) contents.createEmpty() else contents.create(project, text, type)
+    fun side(text: String?): DiffContent = (if (text == null) contents.createEmpty() else contents.create(project, text, type)).also {
+        // The parts of a file would be numbered from 1.
+        if (!whole) it.putUserData(DiffUserDataKeysEx.LINE_NUMBER_CONVERTOR, IntUnaryOperator { -1 })
+    }
     return SimpleDiffRequest(diff.title, side(diff.before), side(diff.after), diff.beforeTitle, diff.afterTitle)
 }
