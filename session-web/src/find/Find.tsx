@@ -87,6 +87,12 @@ export function Find({ thread, view }: { thread: Thread; view: FindView }) {
   };
 
   const goTo = (match: Match | null) => {
+    bringUp(match);
+    // The IDE's browser may leave the place before on the screen.
+    post({ type: "jumped" });
+  };
+
+  const bringUp = (match: Match | null) => {
     if (!match) {
       view.hold(() => flushSync(() => { view.folds.lend([]); view.draw(null); }), null);
       return mark();
@@ -158,6 +164,7 @@ export function Find({ thread, view }: { thread: Thread; view: FindView }) {
       setOpen(false);
     }), at);
     view.pause(false);
+    post({ type: "jumped" });
     // The browser would go to what is out of sight.
     const [back, scroller] = [before.current, view.scroller()];
     const box = back?.isConnected && back !== scroller ? back.getBoundingClientRect() : null;

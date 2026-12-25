@@ -197,7 +197,7 @@ The manager of a plan, review, canvas or bot has the same two looks in its folde
 
 ### The page
 
-After a change of size JCEF copies into its new image only what the browser painted anew, so a page whose last paragraph grows can stay blank around it; `SessionPage` therefore asks for a whole repaint (`invalidate`) once size and theme hold still.
+After a change of size JCEF copies into its new image only what the browser painted anew, so a page whose last paragraph grows can stay blank around it; `SessionPage` therefore asks for a whole repaint (`invalidate`) once size and theme hold still. After a jump of the search the same happens now and then: the place before stays on the screen, all but a few lines. The page says `jumped`, and the same repaint follows.
 
 `SessionPage` holds `session/index.html` in JCEF. After the page's `ready` it gets the whole thread, taken under the host's lock (`SessionHost.withTurns`), so no change is lost or doubled; later changes are gathered for 30 ms (`PageQueue`). The page reaches nothing by itself: navigation and popups are refused, links go through the plugin, `openUrl` takes http(s) only and `openFile` only an existing file of this machine. A reader above the end stays there while an answer grows; a new prompt brings the end back. `openDiff` takes the edit back in the current file, or shows the edited parts alone when the file has changed there since.
 

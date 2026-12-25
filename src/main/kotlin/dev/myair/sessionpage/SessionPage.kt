@@ -49,9 +49,10 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
     /**
      * After a change of size JCEF starts an empty image and copies into it only what the browser painted anew
      * (`JBCefOsrHandler.onPaint`): while an answer grows that may be its last paragraph, with the rest of the page blank until
-     * something repaints it. So the whole page is asked for once the size holds still.
+     * something repaints it. After a jump to a far place of the thread the old place can stay there in the same way, all of it but
+     * some lines. So the whole page is asked for once the size, or the place, holds still.
      */
-    private val repaint = Timer(REPAINT_MS) { if (!browser.isDisposed) browser.cefBrowser.invalidate() }.apply { isRepeats = false }
+    private val repainting = Timer(REPAINT_MS) { if (!browser.isDisposed) browser.cefBrowser.invalidate() }.apply { isRepeats = false }
 
     val component: JComponent get() = browser.component
 
@@ -59,9 +60,9 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
         Disposer.register(parent, browser)
         Disposer.register(browser, query)
         Disposer.register(browser) { writer.shutdownNow() }
-        Disposer.register(browser) { repaint.stop() }
+        Disposer.register(browser) { repainting.stop() }
         browser.component.addComponentListener(object : ComponentAdapter() {
-            override fun componentResized(e: ComponentEvent) = repaint.restart()
+            override fun componentResized(e: ComponentEvent) = repaint()
         })
         browser.setProperty(JBCefBrowserBase.Properties.NO_CONTEXT_MENU, true)
         background()
@@ -128,6 +129,9 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
     /** The page's `--bg`, there before the page is; the browser puts it over the page's own, so it follows the theme too. */
     private fun background() = browser.setPageBackgroundColor(if (dark()) "#1e1f22" else "#ffffff")
 
+    /** Has the whole page drawn anew once it holds still. */
+    fun repaint() = repainting.restart()
+
     /** Closes the diagram that covers the page. */
     fun closeEnlarged() = send(listOf(closeEnlargedMessage()))
 
@@ -137,7 +141,7 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
     /** Gives the page the theme and the look as they are now; what is being read stays where it is. */
     fun restyle() {
         background()
-        repaint.restart()
+        repaint()
         if (synchronized(queue) { begun } && !writer.isShutdown) writer.execute { dark().let { send(listOf(themeMessage(it, look(it)))) } }
     }
 

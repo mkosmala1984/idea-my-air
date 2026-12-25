@@ -34,6 +34,9 @@ sealed interface PageRequest {
     /** The search over the thread opened, and takes the keyboard, or closed. */
     data class Finding(val open: Boolean) : PageRequest
 
+    /** The search went to another place of the thread. */
+    data object Jumped : PageRequest
+
     /** Escape was pressed in the page and nothing there took it. */
     data object Interrupt : PageRequest
 
@@ -83,6 +86,7 @@ sealed interface PageRequest {
                 "copy" -> fields("text").let { Copy(string("text")) }
                 "enlarged" -> Enlarged(open())
                 "finding" -> Finding(open())
+                "jumped" -> Jumped
                 "interrupt" -> Interrupt.also { fields() }
                 "rewind" -> fields("turn").let { Rewind(string("turn")) }
                 "newSession" -> fields("turn", "x", "y").let { NewSession(string("turn"), number("x"), number("y")) }

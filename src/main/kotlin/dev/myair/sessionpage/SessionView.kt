@@ -361,6 +361,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
                 if (request.open) page?.component?.requestFocusInWindow()
             }
             is PageRequest.Finding -> find.told(request.open)
+            PageRequest.Jumped -> page?.repaint()
             PageRequest.Interrupt -> interrupt()
             is PageRequest.Rewind -> points.rewind(request.turn)
             is PageRequest.NewSession -> points.newSession(request.turn, request.x, request.y)

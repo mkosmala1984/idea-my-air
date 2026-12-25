@@ -68,6 +68,7 @@ export type PageMessage =
   | { type: "enlarged"; open: boolean }
   /** The search opened, and takes the keyboard, or closed. */
   | { type: "finding"; open: boolean }
+  | { type: "jumped" }
   /** Escape was pressed in the page and nothing there took it. */
   | { type: "interrupt" }
   | { type: "rewind"; turn: string }

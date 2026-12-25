@@ -19,6 +19,7 @@
     "copy": ["text"],
     "enlarged": ["open"],
     "finding": ["open"],
+    "jumped": [],
     "interrupt": [],
     "rewind": ["turn"],
     "newSession": ["turn", "x", "y"],
