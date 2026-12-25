@@ -1,6 +1,7 @@
 package dev.myair.sessionpage
 
 import com.intellij.openapi.fileEditor.impl.EditorHistoryManager
+import com.intellij.openapi.fileEditor.impl.IdeDocumentHistoryImpl
 import com.intellij.openapi.project.Project
 import com.intellij.testFramework.BinaryLightVirtualFile
 import dev.myair.sessionview.OpenedImage
@@ -14,11 +15,13 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * An image of a message or of a tool's result, for the IDE's image viewer. It is in memory only: nothing is written, and closing its tab lets go
- * of it. Two of the same [image] are equal, so opening it again shows the tab it has.
+ * An image of a message or of a tool's result, for the IDE's image viewer. It is in memory only: nothing is written, and after its tab
+ * is closed only the IDE's Reopen Closed Tab has it, up to the limit of tabs. Two of the same [image] are equal, so opening it again
+ * shows the tab it has.
  */
 class SessionImageFile(name: String, private val image: SessionImage, opened: OpenedImage) :
-    BinaryLightVirtualFile(name, opened.bytes), EditorHistoryManager.OptionallyIncluded {
+    // Back and Forward keep the files of the places they go to, pixels too, long after their tabs are closed.
+    BinaryLightVirtualFile(name, opened.bytes), EditorHistoryManager.OptionallyIncluded, IdeDocumentHistoryImpl.SkipFromDocumentHistory {
     init {
         isWritable = false
     }

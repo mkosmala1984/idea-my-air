@@ -168,8 +168,9 @@ button:hover { border-color: var(--acc); }
 .work { margin: 0.9rem 0; color: var(--mut); }
 .elapsed { font-variant-numeric: tabular-nums; }
 .steps { border-left: 2px solid var(--line); margin: 0.4rem 0 0 0.25rem; padding-left: 0.9rem; }
-/* A step is one line: its summary gives way first, and only a name longer than half the line is cut as well. */
+/* A step is one line: its summary gives way first, and only a name longer than half the line is cut as well. Without a summary the name has the whole line. */
 .step b { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--ink); }
+.step b:has(+ .summary:empty) { flex: 0 1 auto; max-width: none; }
 .step .summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .mark { flex: none; white-space: nowrap; font-size: 0.82rem; }
 /* The count of a result's images, behind the step's line and no part of what folds it. */
