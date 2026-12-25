@@ -270,7 +270,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         category = HelpCategory.LAUNCHING,
         title = "Starting New Sessions",
         summary = "All launch flows: plain session, worktree, prompt composer, and branch finder.",
-        keywords = listOf("new session", "prompt", "composer", "worktree", "paste", "image", "find branch", "effort"),
+        keywords = listOf("new session", "prompt", "composer", "worktree", "paste", "image", "find branch", "effort", "find", "search", "ctrl+f"),
         bodyHtml = """
             <p>New sessions can be started from the main toolbar, the <strong>Claude Sessions</strong> toolbar, the <code>Tools</code> menu, or the empty editor state.</p>
             <ul>
@@ -281,6 +281,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li><strong>Find Claude Session Branch and Worktree...</strong> — extracts branch names and worktrees from clipboard text, offering <code>Start Here</code>, <code>New Worktree</code>, and <code>Recreate Worktree</code>.</li>
               <li><strong>New Session Here</strong> — opens a new session in the target session's directory and folder with a quick effort choice (<code>low</code>, <code>medium</code>, <code>high</code>).</li>
               <li><strong>Rewind to here / New session from here</strong> — in the session view, beside the time of each of your messages and in its context menu. The first takes the conversation back to before the message and puts it into the message field; the second opens a new session with the conversation up to there, with a model and effort of its own, and leaves this one as it is.</li>
+              <li><strong>Find in the conversation</strong> — <code>Ctrl+F</code> in the session view, from the thread or the message field, searches the whole conversation: your messages, Claude's answers, and the commands and outputs in folded or hidden work. <code>Enter</code> or <code>F3</code> goes to the next match, <code>Shift+Enter</code> or <code>Shift+F3</code> to the previous one, and <code>Escape</code> closes the search and folds again what it opened.</li>
             </ul>
         """.trimIndent(),
     ),

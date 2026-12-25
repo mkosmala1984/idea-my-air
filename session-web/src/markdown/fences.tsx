@@ -14,6 +14,8 @@ export interface Fence {
   code: string;
   /** Whether the closing fence is there: false while the block is written, and for good when the answer was cut off. */
   closed: boolean;
+  /** Where the block starts in the whole text: what shows [code], or the words of it, has it as `data-at` for the search. */
+  at: number;
 }
 
 /** Renderers by language, such as `mermaid` and `chart`; every other block is a [CodeBlock]. */
@@ -28,7 +30,7 @@ const lowlight = createLowlight({ ...common, dockerfile, groovy, powershell, pro
 /** Longer code stays plain: colouring it would hold up the page. */
 const HIGHLIGHT_LIMIT = 40_000;
 
-export const CodeBlock = memo(function CodeBlock({ lang, code }: Fence) {
+export const CodeBlock = memo(function CodeBlock({ lang, code, at }: Fence) {
   const content = useMemo(
     () => (lowlight.registered(lang) && code.length <= HIGHLIGHT_LIMIT ? tokens(lowlight.highlight(lang, code).children as (Element | Text)[]) : code),
     [lang, code],
@@ -36,7 +38,7 @@ export const CodeBlock = memo(function CodeBlock({ lang, code }: Fence) {
   return (
     <figure className="fig" aria-label={lang ? `Code, ${lang}` : "Code"}>
       <figcaption className="fig-head"><span>{lang || "text"}</span><span className="gap" /><CopyButton text={code} /></figcaption>
-      <pre className="code"><code>{content}</code></pre>
+      <pre className="code" data-at={at}><code>{content}</code></pre>
     </figure>
   );
 });

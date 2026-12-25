@@ -44,6 +44,31 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.6 var(-
 /* Words of the page itself, which no selection takes along; what claude wrote in a figure's head stays selectable. */
 button, .sr-only, .prompt-meta, .given, .label, .now, .ending, .hunk, .fig-head, .sign { user-select: none; }
 .fig-head b { user-select: text; }
+/* The search over the thread (find/): above it, so it moves nothing. The marks are the browser's own highlights, which
+   change no element; a highlight takes no variables, so the themes are written out. */
+.find { position: absolute; z-index: 2; top: 0.6rem; right: 1.4rem; display: flex; align-items: center; gap: 0.15rem; max-width: calc(100% - 2rem); padding: 0.2rem 0.3rem 0.2rem 0.7rem; border: 1px solid var(--line); border-radius: 8px; background: var(--side); box-shadow: 0 2px 10px #0002; font-size: 0.9rem; user-select: none; }
+.find input { flex: 1 1 13rem; width: 13rem; min-width: 4rem; padding: 0.1rem 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; }
+.find input::placeholder { color: var(--mut); opacity: 1; }
+.find:has(input:focus) { border-color: var(--acc); }
+.find-count { flex: none; min-width: 4.6rem; padding: 0 0.4rem; color: var(--mut); font-size: 0.82rem; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.find-count.none { color: var(--bad); }
+.find button { flex: none; display: flex; padding: 0.2rem; border: 0; border-radius: 5px; color: var(--mut); }
+.find button:hover:enabled { background: var(--line); color: var(--ink); }
+.find button:disabled { opacity: 0.45; cursor: default; }
+.find svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+:root:has(.find) .sign { top: 3.4rem; }
+::highlight(find) { background-color: #ffe79a; }
+::highlight(find-current) { background-color: #f0912a; color: #000; }
+[data-theme="dark"] ::highlight(find) { background-color: #5c4a14; }
+[data-theme="dark"] ::highlight(find-current) { background-color: #f2a33a; color: #000; }
+@media (forced-colors: active) {
+  ::highlight(find) { background-color: Mark; color: MarkText; }
+  ::highlight(find-current) { background-color: Highlight; color: HighlightText; }
+}
+/* One piece of claude's hidden work, there while a match in it is gone to. */
+.revealed { margin: 0.9rem 0; padding-left: 0.9rem; border-left: 2px dashed var(--line); color: var(--mut); }
+.revealed > .label { margin: 0 0 0.2rem; }
+
 /* Says for a moment that the selection was copied. */
 .sign { inset: 0.6rem 1.4rem auto auto; margin: 0; padding: 0.1rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--side); color: var(--mut); font-size: 0.82rem; pointer-events: none; animation: sign 0.15s ease-out; }
 @keyframes sign { from { opacity: 0; } }

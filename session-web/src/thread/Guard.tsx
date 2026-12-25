@@ -3,9 +3,9 @@ import { ActionsContext } from "../actions";
 
 /**
  * Keeps one part of an answer that cannot be drawn from taking the page with it: the plugin hears of the error and the
- * reader sees [source] as it was written. A source that failed is not tried again as it grows.
+ * reader sees [source] as it was written, which the search knows as [find]. A source that failed is not tried again as it grows.
  */
-export class Guard extends Component<{ source: string; children: ReactNode }, { failed: string | null }> {
+export class Guard extends Component<{ source: string; find?: string; children: ReactNode }, { failed: string | null }> {
   static contextType = ActionsContext;
   declare context: React.ContextType<typeof ActionsContext>;
   state = { failed: null as string | null };
@@ -20,6 +20,6 @@ export class Guard extends Component<{ source: string; children: ReactNode }, { 
   }
 
   render() {
-    return this.state.failed === null ? this.props.children : <pre className="undrawn" title="This part could not be drawn">{this.props.source}</pre>;
+    return this.state.failed === null ? this.props.children : <pre className="undrawn" data-find={this.props.find} title="This part could not be drawn">{this.props.source}</pre>;
   }
 }

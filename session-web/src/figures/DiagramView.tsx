@@ -10,7 +10,7 @@ import { Undrawable } from "./Undrawable";
 export const DarkContext = createContext(false);
 
 export function DiagramView(fence: Fence) {
-  const { code, closed } = fence;
+  const { code, closed, at } = fence;
   const dark = useContext(DarkContext);
   const [, arrived] = useReducer((n: number) => n + 1, 0);
   const drawing = closed ? diagrams.drawn(code, dark) : undefined;
@@ -22,14 +22,17 @@ export function DiagramView(fence: Fence) {
 
   const latest = drawing ?? (closed && shown.current?.code === code ? shown.current.drawing : null);
   if (!latest) return <CodeBlock {...fence} />;
-  if ("error" in latest) return <Undrawable kind="diagram" code={code} error={latest.error} />;
-  return <Diagram code={code} drawing={latest} />;
+  if ("error" in latest) return <Undrawable kind="diagram" code={code} at={at} error={latest.error} />;
+  return <Diagram code={code} at={at} drawing={latest} />;
 }
 
 type Drawn = Extract<Drawing, { svg: unknown }>;
 
-function Diagram({ code, drawing }: { code: string; drawing: Drawn }) {
-  const [source, toggle] = useFold(`source of ${code}`);
+/** The fold that shows the source of the diagram [code] in place of its drawing. */
+export const sourceFold = (code: string) => `source of ${code}`;
+
+function Diagram({ code, at, drawing }: { code: string; at: number; drawing: Drawn }) {
+  const [source, toggle] = useFold(sourceFold(code));
   const [enlarged, setEnlarged] = useState(false);
   return (
     <figure className="fig" aria-label="Diagram">
@@ -40,7 +43,7 @@ function Diagram({ code, drawing }: { code: string; drawing: Drawn }) {
         <CopyButton text={code} />
         <button type="button" aria-haspopup="dialog" onClick={() => setEnlarged(true)}>Enlarge</button>
       </figcaption>
-      {source ? <pre className="code"><code>{code}</code></pre> : <Picture drawing={drawing} />}
+      {source ? <pre className="code" data-at={at}><code>{code}</code></pre> : <Picture drawing={drawing} />}
       {enlarged && <Enlarged drawing={drawing} onClose={() => setEnlarged(false)} />}
     </figure>
   );

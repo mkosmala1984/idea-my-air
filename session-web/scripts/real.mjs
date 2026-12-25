@@ -1,5 +1,5 @@
 // Puts messages of real sessions (TranscriptMessages.kt writes them) into the built page in a headless Chrome: opens each,
-// scrolls through all of it both ways, changes the width and the size of the text and streams an answer at its end. Prints
+// scrolls through all of it both ways, changes the width and the size of the text, searches it (FIND=words,to,look,for) and streams an answer at its end. Prints
 // counts and kinds of errors only, never text of a session. Usage: npm run drive:real -- <directory of the messages>;
 // HIDE_WORK=1 does it with claude's work hidden.
 import { readdirSync, readFileSync } from "node:fs";
@@ -64,6 +64,34 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!only.
     await step("jumps", async () => { for (let i = 0; i < 25; i++) { S().scrollTop = S().scrollHeight * ((i * 0.37) % 1); await frame(); } return empty(); });
     for (const w of [width - 150, width + 200, width]) { if (at.dead) break; await page.setViewportSize({ width: w, height }); await step("width", async () => { await frame(); await frame(); return empty(); }); }
     await step("size", async (look) => { for (const fontSize of [12, 22, look.fontSize]) { mySession.apply(JSON.stringify({ type: "theme", dark: true, look: { ...look, fontSize } })); await frame(); await frame(); } return empty(); }, look);
+    // Goes to matches all over the thread; "lost" counts those the page does not show although the thread has them.
+    for (const query of (process.env.FIND ?? "the,error,a").split(",")) await step(`find ${query}`, async (query) => {
+      const typed = (value) => { const field = document.querySelector(".find input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, value); field.dispatchEvent(new Event("input", { bubbles: true })); };
+      const count = () => document.querySelector(".find-count").textContent;
+      const ask = (step) => mySession.apply(JSON.stringify({ type: "find", step }));
+      ask(0);
+      typed("");
+      const t = performance.now();
+      typed(query);
+      const first = Math.round(performance.now() - t);
+      while (count() === "…") await frame();
+      const counted = Math.round(performance.now() - t);
+      let lost = 0, out = 0, slowest = 0, steps = 0;
+      const until = performance.now() + 4000;
+      for (; steps < 150 && performance.now() < until && / of /.test(count()); steps++) {
+        const t = performance.now();
+        ask(steps % 50 === 49 ? -1 : 1);
+        slowest = Math.max(slowest, performance.now() - t);
+        const [range] = CSS.highlights.get("find-current");
+        if (!range) lost++;
+        else { const b = range.getBoundingClientRect(); if (b.bottom < 0 || b.top > innerHeight) out++; }
+        if (steps % 5 === 4) await frame();
+      }
+      const total = count();
+      document.querySelector(".find input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await frame();
+      return { first, counted, total, steps, slowest: Math.round(slowest), lost, out };
+    }, query);
     await step("stream", async () => {
       const time = new Date().toISOString();
       const turn = (streaming, markdown) => ({ id: "live", prompt: { text: "Go on", images: [], time, pastes: [] }, state: streaming ? "working" : "done", started: time, ended: streaming ? null : time, items: [{ kind: "text", id: "a", markdown, streaming }] });

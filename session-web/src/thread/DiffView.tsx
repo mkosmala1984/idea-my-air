@@ -3,7 +3,8 @@ import { useActions } from "../actions";
 import { useFold } from "./folds";
 
 /** A diff longer than this shows its beginning until asked for the rest. */
-const SHORT_LINES = 18;
+export const SHORT_LINES = 18;
+export const isLongDiff = (rows: number) => rows > SHORT_LINES + 4;
 
 interface Row { sign: string; text: string; number: number | null }
 
@@ -23,10 +24,11 @@ export function rowsOf(patch: Patch): (Row | null)[] {
   });
 }
 
-export function DiffView({ turn, item, patch }: { turn: string; item: string; patch: Patch }) {
+/** [find] is the place the search knows it by; the same diff in a step is not searched again. */
+export function DiffView({ turn, item, patch, find }: { turn: string; item: string; patch: Patch; find?: string }) {
   const { post } = useActions();
   const rows = rowsOf(patch);
-  const long = rows.length > SHORT_LINES + 4;
+  const long = isLongDiff(rows.length);
   const [all, toggle] = useFold(`${turn}/${item}/diff`);
   const count = (sign: string) => rows.filter((row) => row?.sign === sign).length;
   const name = patch.file.split(/[\\/]/).at(-1)!;
@@ -39,7 +41,7 @@ export function DiffView({ turn, item, patch }: { turn: string; item: string; pa
         <span className="gap" />
         <button type="button" onClick={() => post({ type: "openDiff", turn, item })}>Open diff</button>
       </figcaption>
-      <div className="diff mono">
+      <div className="diff mono" data-find={find}>
         <div>
           {(long && !all ? rows.slice(0, SHORT_LINES) : rows).map((row, i) =>
             row === null

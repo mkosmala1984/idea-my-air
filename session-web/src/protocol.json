@@ -7,7 +7,8 @@
     "delta": ["turn", "item", "text"],
     "theme": ["dark", "look"],
     "points": ["rewind", "newSession", "compacted"],
-    "closeEnlarged": []
+    "closeEnlarged": [],
+    "find": ["step"]
   },
   "toPlugin": {
     "ready": [],
@@ -17,6 +18,7 @@
     "openImage": ["turn", "index"],
     "copy": ["text"],
     "enlarged": ["open"],
+    "finding": ["open"],
     "interrupt": [],
     "rewind": ["turn"],
     "newSession": ["turn", "x", "y"],

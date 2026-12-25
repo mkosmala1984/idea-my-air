@@ -23,6 +23,9 @@ function selected(): Selected {
 
 const same = (a: Selected, b: Selected) => a.text === b.text && a.nodes.every((node, i) => node === b.nodes[i]) && a.offsets.every((offset, i) => offset === b.offsets[i]);
 
+/** The search's field: what is selected there is to be typed over. */
+const inSearch = (event: Event) => event.target instanceof Element && event.target.closest(".find") !== null;
+
 /** Whether a gap that stands for turns left out of the page lies in the selection. */
 function hasHole(): boolean {
   const selection = getSelection()!;
@@ -63,7 +66,7 @@ export function watchSelection(target: SelectionTarget): () => void {
   };
 
   const onDown = (event: PointerEvent) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || inSearch(event)) return;
     // The click before this one may have selected a word that is not copied yet: this one goes on from there.
     begin();
     held = true;
@@ -77,7 +80,7 @@ export function watchSelection(target: SelectionTarget): () => void {
   const onMove = (event: PointerEvent) => { if ((event.buttons & 1) === 0) release(); };
   const onKey = (event: KeyboardEvent) => {
     const all = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a";
-    if (held || !all && !(event.shiftKey && SELECTING_KEYS.has(event.key))) return;
+    if (held || inSearch(event) || !all && !(event.shiftKey && SELECTING_KEYS.has(event.key))) return;
     begin();
     finish(SETTLED);
   };

@@ -125,6 +125,8 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** A diagram covers the page, and Escape closes it. */
     private var enlarged = false
 
+    private val find = ThreadFind(this, { page }, this)
+
     /** The warning on top is the one about [MyAirSettings.appearanceProblem]. */
     private var lookWarned = false
 
@@ -235,6 +237,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
         val shown = page ?: return
         page = null
         enlarged = false
+        find.told(false)
         middle.removeAll()
         shown.close()
     }
@@ -357,6 +360,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
                 enlarged = request.open
                 if (request.open) page?.component?.requestFocusInWindow()
             }
+            is PageRequest.Finding -> find.told(request.open)
             PageRequest.Interrupt -> interrupt()
             is PageRequest.Rewind -> points.rewind(request.turn)
             is PageRequest.NewSession -> points.newSession(request.turn, request.x, request.y)

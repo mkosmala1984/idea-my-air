@@ -210,6 +210,18 @@ An error that no part of the page catches (`Guard` keeps one in a text or diagra
 
 `ui.sh say session=<id> text='...'` sends a message to a session shown this way too.
 
+### The search
+
+Ctrl+F, F3 and Shift+F3 (whatever the keymap has for Find, Find Next and Find Previous) anywhere in the view open the page's search and walk through its matches: `ThreadFind` registers them on `SessionView`, so they come before the editor's own. The page holds the whole thread, so the search is all in it (`session-web/src/find`):
+
+- **What is searched** (`segments.ts`): messages with their pastes, answers, notices, edits, and of the tool work the inputs and results. Not the names of tools and inputs, nor the page's own words. A summary that repeats its input counts once, and so does an edit, in its diff in the thread. Case is ignored, any white space is a space, and no match runs from one block, row or cell into the next.
+- **The model and the page read alike.** A match is found in the model, as the *n*th in an element named by `data-find` (`data-at` for a block of code or a chart in an answer), and `page.ts` looks up the *n*th in that element. So whatever Markdown.tsx, Step.tsx or a figure draws as text of the thread, `segments.ts` must have in the same order; `find.test.tsx` compares them, and `drive:real` counts matches the page does not show (`lost`).
+- **Speed** (`search.ts`): counting and looking for the next match go on in slices of 8 ms, and the text of an item is read from its Markdown once. Marks are the browser's highlights (`CSS.highlights`): they change no element, so nothing is rendered or measured for them, and only what is drawn has them.
+- **Going to a match** (`Find.tsx`): its turn is drawn wherever it is, the folds around it are opened (`Folds.lend`), then the page scrolls and measures until the match holds still. One already in sight does not move. The match before it gets its folds closed again, except those the reader touched meanwhile. A match in a diagram shows the diagram's source, one in a chart its table.
+- **Claude's hidden work** (`showWork` false) is searched too. Only the step or notice with the match shows, where it stood, under "From Claude's hidden work, shown while you search" (`Revealed.tsx`), until the search goes on or closes.
+- **The page stands still** while the search is open: it follows neither an answer nor a new message. The count goes on, at most five times a second. The end is followed again after closing if neither the search nor the reader went anywhere.
+- **Closing** (Escape in the page, not in the message field, where it goes on interrupting) puts the folds back and keeps the match where it is, or the line that hides it (`KeepPlace.through`). The focus returns to what had it: the page tells `finding`, and `FindFocus` knows whether that was the message field.
+
 ### The look
 
 One `SessionAppearance` (`sessioninput/Appearance.kt`) for all session views: font family, size and text colour, the code font and the colour of code within the text, the user's messages (block, bubble or plain, background, bold, Markdown), the width, whether claude's work shows, and whether selected text is copied. Colours are set per theme. The defaults follow the IDE: its label font one pixel larger, the theme's colours, 58 font sizes of width.

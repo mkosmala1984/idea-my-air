@@ -14,6 +14,13 @@ globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {
 // Nor is there anything at a point.
 document.caretPositionFromPoint ??= () => null;
 
+// Nor highlights, which the tests read here.
+globalThis.CSS ??= {} as typeof CSS;
+CSS.escape ??= (value) => value.replace(/["\\]/g, "\\$&");
+Object.assign(CSS, { highlights: new Map() });
+globalThis.Highlight ??= class extends Set { priority = 0; } as unknown as typeof Highlight;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+
 // Nor has it popovers.
 HTMLElement.prototype.showPopover ??= () => {};
 

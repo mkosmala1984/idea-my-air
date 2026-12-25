@@ -1617,7 +1617,118 @@ async function pointing() {
   }
 }
 
-const parts = { pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+/** The match gone to: its text, how far it is from the top, and whether the bar or anything else covers it. */
+const matchNow = (page) => page.evaluate(() => {
+  const [range] = CSS.highlights.get("find-current") ?? [];
+  if (!range) return null;
+  const box = range.getBoundingClientRect();
+  const on = document.elementFromPoint(box.left + 2, box.top + box.height / 2);
+  return { text: range.toString().toLowerCase(), top: Math.round(box.top), turn: range.startContainer.parentElement.closest("[data-turn]").dataset.turn, seen: !!on && (on.contains(range.startContainer) || range.startContainer.parentElement.contains(on)) };
+});
+const countNow = (page) => page.locator(".find-count").innerText();
+
+async function finding() {
+  for (const [theme, width] of [["light", 1200], ["dark", 1200], ["light", 420]]) {
+    const { page, errors, close } = await open(`t=${theme}&stream=0`, { width, height: 800 });
+    await page.evaluate(() => send({ type: "find", step: 0 }));
+    await page.keyboard.type("scan");
+    await page.waitForFunction(() => / of /.test(document.querySelector(".find-count").textContent));
+    const first = await matchNow(page);
+    await shot(page, `${theme}-${width}-find`);
+    const fits = await page.evaluate(() => { const box = document.querySelector(".find").getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && scroller().scrollWidth === scroller().clientWidth; });
+    const total = Number((await countNow(page)).split(" of ")[1]);
+    const seen = [];
+    for (let i = 0; i < total; i++) {
+      await page.keyboard.press("Enter");
+      const match = await matchNow(page);
+      seen.push(match?.text === "scan" && match.seen);
+      if (i === 3) await shot(page, `${theme}-${width}-find-step`);
+    }
+    const again = await matchNow(page);
+    check(`${theme} ${width}: every match gone to is in sight and under nothing, and after the last comes the first`, total > 20 && seen.every(Boolean) && again.turn === first.turn && fits && errors.length === 0, { total, missed: seen.flatMap((ok, i) => (ok ? [] : [i])), fits, errors });
+    await close();
+  }
+
+  const { page, errors, close } = await open("t=light&turns=500&stream=0", { width: 1000, height: 800 });
+  // One word only turn 40 has, in the output of a folded step.
+  await page.evaluate(async () => {
+    const time = new Date().toISOString();
+    send({ type: "turn", turn: { id: "n40", prompt: { text: "Turn forty", images: [], time, pastes: [] }, state: "done", started: time, ended: time, items: [
+      { kind: "tool", id: "s1", name: "Bash", summary: "ls", state: "done", input: { command: "ls" }, result: `${"line\n".repeat(200)}zanzibar\nend`, truncated: false, patch: null },
+      { kind: "text", id: "a", markdown: "Done here.", streaming: false }] } });
+    await frame(); await frame();
+  });
+  const start = await page.evaluate(() => ({ drawn: !!document.querySelector('[data-turn="n40"]'), left: left() }));
+  await page.evaluate(() => {
+    window.worst = 0;
+    window.long = new PerformanceObserver((list) => { for (const e of list.getEntries()) worst = Math.max(worst, e.duration); });
+    long.observe({ type: "longtask" });
+  });
+  await page.keyboard.press("Control+f");
+  await page.keyboard.type("zanzibar", { delay: 30 });
+  await page.waitForFunction(() => / of /.test(document.querySelector(".find-count").textContent));
+  const there = await matchNow(page);
+  await shot(page, "find-unloaded-folded");
+  check("a match in a folded step of a turn left out of the page is drawn, opened and shown", !start.drawn && there?.turn === "n40" && there.seen && (await countNow(page)) === "1 of 1", { start, there });
+  const typing = await page.evaluate(() => worst);
+  check("typing does not hold the page up in a thread of 500 turns", typing < 200, { worstTaskMs: typing });
+
+  const steady = await page.evaluate(async () => {
+    const [range] = CSS.highlights.get("find-current");
+    const top = () => range.getBoundingClientRect().top;
+    const before = top();
+    send({ type: "turn", turn: live("A zanzibar") });
+    for (let i = 0; i < 40; i++) { send({ type: "delta", turn: "x", item: "a", text: i % 4 ? " more" : "\n\nzanzibar" }); await frame(); }
+    await new Promise((done) => setTimeout(done, 400));
+    return { moved: Math.abs(top() - before), count: document.querySelector(".find-count").textContent };
+  });
+  check("an answer being written counts on and moves neither the page nor the match", steady.moved < 1 && steady.count === "1 of 12", steady);
+
+  const line = () => page.evaluate(() => { const box = document.querySelector('[data-turn="n40"] .md p')?.getBoundingClientRect(); return box && { top: Math.round(box.top), folds: document.querySelectorAll('[data-turn="n40"] [aria-expanded="true"]').length }; });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  const closed = await line();
+  check("closing puts the folds back and stays at the place", closed?.folds === 0 && closed.top > 0 && closed.top < 800 && (await page.evaluate(() => !document.querySelector(".find") && CSS.highlights.size === 0 && document.activeElement.className === "scroller")), closed);
+
+  await page.evaluate(async () => { scroller().scrollTo(0, 1e9); await frame(); await frame(); });
+  await page.keyboard.press("Control+f");
+  await page.keyboard.press("Control+a");
+  await page.locator(".find input").fill("no such words");
+  await page.evaluate(async () => { for (let i = 0; i < 20; i++) { send({ type: "delta", turn: "x", item: "a", text: "\n\nmore" }); await frame(); } });
+  const waiting = await page.evaluate(() => left());
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(100);
+  check("the end is not followed while the search is open, and is again when it moved nowhere", waiting > 300 && (await page.evaluate(() => left())) <= 2, { waiting });
+
+  await page.evaluate(async () => { scroller().scrollTo(0, 0); await frame(); await frame(); worst = 0; });
+  await page.keyboard.press("Control+f");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("e");
+  await page.waitForFunction(() => / of /.test(document.querySelector(".find-count").textContent));
+  const many = await countNow(page);
+  for (let i = 0; i < 30; i++) await page.keyboard.press("F3");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+F3");
+  await page.waitForTimeout(100);
+  const letters = await page.evaluate(() => ({ worstTaskMs: worst, marked: CSS.highlights.get("find").size, posted: posted.filter((m) => m.type === "copy" || m.type === "scriptError").length }));
+  check("one letter with matches everywhere stays fast, and nothing is copied", letters.worstTaskMs < 250 && letters.posted === 0 && (await countNow(page)).startsWith("28 of "), { many, after: await countNow(page), ...letters });
+  check("finding: no errors", errors.length === 0, errors);
+  await close();
+
+  const hidden = await open("t=dark&stream=0", { width: 1000, height: 800 });
+  await hidden.page.evaluate(async () => { send({ type: "theme", dark: true, look: look({ showWork: false }) }); await frame(); });
+  await hidden.page.evaluate(() => send({ type: "find", step: 0 }));
+  await hidden.page.keyboard.type("up-to-date");
+  await hidden.page.waitForFunction(() => / of /.test(document.querySelector(".find-count").textContent));
+  await shot(hidden.page, "find-hidden-work");
+  const revealed = await hidden.page.evaluate(() => [document.querySelectorAll(".revealed .step").length, document.querySelectorAll(".work").length]);
+  const match = await matchNow(hidden.page);
+  await hidden.page.keyboard.press("Escape");
+  const gone = await hidden.page.evaluate(() => document.querySelectorAll(".revealed").length);
+  check("of hidden work only the step with the match shows, and goes with the search", revealed.join() === "1,0" && match.seen && gone === 0 && hidden.errors.length === 0, { revealed, match, gone });
+  await hidden.close();
+}
+
+const parts = { finding, pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

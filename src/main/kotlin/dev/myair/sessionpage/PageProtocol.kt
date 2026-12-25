@@ -31,6 +31,9 @@ sealed interface PageRequest {
     /** An enlarged diagram covers the page, or no longer does. */
     data class Enlarged(val open: Boolean) : PageRequest
 
+    /** The search over the thread opened, and takes the keyboard, or closed. */
+    data class Finding(val open: Boolean) : PageRequest
+
     /** Escape was pressed in the page and nothing there took it. */
     data object Interrupt : PageRequest
 
@@ -56,6 +59,12 @@ sealed interface PageRequest {
             fun fields(vararg names: String) = require(o.keySet() == names.toSet() + "type") { "session page message with other fields than ${names.toList()}: $json" }
             fun number(name: String): Int = o[name]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble?.toInt()
                 ?: throw IllegalArgumentException("session page message without the number $name: $json")
+            fun open(): Boolean {
+                fields("open")
+                val open = o["open"]
+                require(open.isJsonPrimitive && open.asJsonPrimitive.isBoolean) { "session page message with a bad open: $json" }
+                return open.asBoolean
+            }
             return when (val type = string("type")) {
                 "ready" -> Ready.also { fields() }
                 "openUrl" -> fields("url").let { OpenUrl(string("url")) }
@@ -72,12 +81,8 @@ sealed interface PageRequest {
                     OpenImage(string("turn"), requireNotNull(index) { "session page message with a bad index: $json" })
                 }
                 "copy" -> fields("text").let { Copy(string("text")) }
-                "enlarged" -> {
-                    fields("open")
-                    val open = o["open"]
-                    require(open.isJsonPrimitive && open.asJsonPrimitive.isBoolean) { "session page message with a bad open: $json" }
-                    Enlarged(open.asBoolean)
-                }
+                "enlarged" -> Enlarged(open())
+                "finding" -> Finding(open())
                 "interrupt" -> Interrupt.also { fields() }
                 "rewind" -> fields("turn").let { Rewind(string("turn")) }
                 "newSession" -> fields("turn", "x", "y").let { NewSession(string("turn"), number("x"), number("y")) }

@@ -131,6 +131,9 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
     /** Closes the diagram that covers the page. */
     fun closeEnlarged() = send(listOf(closeEnlargedMessage()))
 
+    /** Opens the search over the thread, or goes to its next or previous match. */
+    fun find(step: FindStep) = send(listOf(findMessage(step)))
+
     /** Gives the page the theme and the look as they are now; what is being read stays where it is. */
     fun restyle() {
         background()

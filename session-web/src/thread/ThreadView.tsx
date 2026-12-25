@@ -5,6 +5,9 @@ import type { Turn } from "../protocol";
 import { LookContext, resizes as resizesTurns } from "../look";
 import { Folds, FoldsContext } from "./folds";
 import { KeepPlace } from "./KeepPlace";
+import { Find, type FindView } from "../find/Find";
+import type { Match } from "../find/search";
+import { RevealedContext } from "./Revealed";
 import { watchScrollbars } from "./scrollbars";
 import { TurnView } from "./TurnView";
 import { showsTurn } from "./work";
@@ -38,6 +41,11 @@ export function ThreadView({ thread }: { thread: Thread }) {
   const [range, setRange] = useState<Range>({ first: Math.max(0, turns.length - 3), last: turns.length - 1 });
   const [pins, setPins] = useState<{ selection: [string, string] | null; focus: string | null }>({ selection: null, focus: null });
   const [away, setAway] = useState(false);
+  /** The match the search went to. */
+  const [found, setFound] = useState<Match | null>(null);
+  /** The search is open: only the reader goes to the end, and [resume] says whether it is followed again afterwards. */
+  const paused = useRef(false);
+  const resume = useRef(false);
   /** What is drawn now, and whether that is what [settle] asked for last: then it goes on measuring instead of starting anew. */
   const shown = useRef({ range, away });
   shown.current = { range, away };
@@ -48,7 +56,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
   measured.current = look;
   const width = scroller.current?.clientWidth ?? innerWidth;
   /** Those not shown stay in their place in the list, without height or element. */
-  const shows = turns.map((turn) => showsTurn(turn, look.showWork));
+  const shows = turns.map((turn) => showsTurn(turn, look.showWork) || turn.id === found?.turn);
   const heightOf = (turn: Turn, i: number) => !shows[i] ? 0 : heights.current.get(turn.id) ?? estimate(turn, Math.min(width, look.width ?? width), look.fontSize, look.showWork);
   const all = turns.map(heightOf);
   /** The heights as measured now, not as they were when last drawn: a smaller text would leave a gap in sight. */
@@ -65,7 +73,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
   const lastPrompt = useRef(last?.id);
   if (last?.prompt && last.id !== lastPrompt.current) {
     lastPrompt.current = last.id;
-    atEnd.current = true;
+    if (!paused.current) atEnd.current = true;
   }
 
   /**
@@ -78,7 +86,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
     lastSize.current = { width: el.clientWidth, height: el.clientHeight, thread: el.scrollHeight };
     for (const [id, element] of elements.current) heights.current.set(id, element.getBoundingClientRect().height);
     if (atEnd.current && !held.current) el.scrollTop = el.scrollHeight;
-    else if (distance() <= 2) atEnd.current = true;
+    else if (distance() <= 2 && !paused.current) atEnd.current = true;
     lastTop.current = el.scrollTop;
     const next = rangeAt(latest.current(), el.scrollTop - OVERSCAN, el.scrollTop + el.clientHeight + OVERSCAN);
     const was = shown.current;
@@ -107,6 +115,9 @@ export function ThreadView({ thread }: { thread: Thread }) {
     const { scrollTop, clientWidth, clientHeight, scrollHeight } = scroller.current!;
     // Not the reader but another size moved it, as of a font that has just loaded; [settle] follows the end again.
     if (clientWidth !== lastSize.current.width || clientHeight !== lastSize.current.height || scrollHeight !== lastSize.current.thread) return;
+    // The search went there, and [settle] has seen it.
+    if (paused.current && scrollTop === lastTop.current) return;
+    resume.current = false;
     const left = distance();
     if (scrollTop < lastTop.current && left > 2) atEnd.current = false;
     else if (left <= (scrollTop > lastTop.current ? NEAR_END : 2)) atEnd.current = true;
@@ -154,6 +165,24 @@ export function ThreadView({ thread }: { thread: Thread }) {
     scroller.current!.focus({ preventScroll: true });
   };
 
+  const [findView] = useState((): FindView => ({
+    folds,
+    scroller: currentScroller,
+    draw: setFound,
+    settle: () => flushSync(settle),
+    pause: (on) => {
+      paused.current = on;
+      if (on) resume.current = atEnd.current;
+      atEnd.current = !on && resume.current;
+      if (!on) flushSync(settle);
+    },
+    leave: () => {
+      atEnd.current = false;
+      resume.current = false;
+    },
+    hold: (change, at) => keep.current!.through(change, at),
+  }));
+
   const attach = useCallback((id: string, element: HTMLElement) => {
     elements.current.set(id, element);
     resizes.observe(element);
@@ -169,6 +198,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
   return (
     <FoldsContext.Provider value={folds}>
       <LookContext.Provider value={look}>
+      <RevealedContext.Provider value={found?.hidden ? `${found.turn}/${found.hidden}` : null}>
       <KeepPlace ref={keep} dark={thread.dark} look={look} scroller={currentScroller}>
       <div
         ref={scroller}
@@ -189,7 +219,7 @@ export function ThreadView({ thread }: { thread: Thread }) {
         }}
       >
         <div className="thread" role="feed" aria-busy={working}>
-          {parts(all, drawn(turns, shows.lastIndexOf(true), range, pins)).map((part) => {
+          {parts(all, drawn(turns, shows.lastIndexOf(true), range, pins, found?.turn ?? null)).map((part) => {
             if ("gap" in part) return <div key={`gap after ${part.after}`} role="presentation" data-gap style={{ height: part.gap }} />;
             const turn = turns[part.turn];
             if (!shows[part.turn]) return null;
@@ -202,8 +232,10 @@ export function ThreadView({ thread }: { thread: Thread }) {
         </div>
       </div>
       </KeepPlace>
+      </RevealedContext.Provider>
       </LookContext.Provider>
       {away && <button type="button" className="jump" onClick={jump}>Jump to latest <span aria-hidden="true">↓</span></button>}
+      <Find thread={thread} view={findView} />
     </FoldsContext.Provider>
   );
 }
@@ -216,8 +248,8 @@ function Slot({ id, position, count, label, prompted, attach, children }: {
   return <article ref={ref} className={prompted ? "turn prompted" : "turn"} data-turn={id} aria-posinset={position} aria-setsize={count} aria-label={label}>{children}</article>;
 }
 
-/** [end], the last turn that shows, is always drawn, and so is what the reader selected or has the keyboard in. */
-function drawn(turns: readonly Turn[], end: number, range: Range, pins: { selection: [string, string] | null; focus: string | null }): Range[] {
+/** [end], the last turn that shows, is always drawn, and so is what the reader selected or has the keyboard in, and what the search [found]. */
+function drawn(turns: readonly Turn[], end: number, range: Range, pins: { selection: [string, string] | null; focus: string | null }, found: string | null): Range[] {
   const ranges = [range, { first: end, last: end }];
   const at = (id: string) => turns.findIndex((turn) => turn.id === id);
   if (pins.selection) {
@@ -225,6 +257,7 @@ function drawn(turns: readonly Turn[], end: number, range: Range, pins: { select
     ranges.push({ first: Math.min(a, b), last: Math.max(a, b) });
   }
   if (pins.focus !== null) ranges.push({ first: at(pins.focus), last: at(pins.focus) });
+  if (found !== null) ranges.push({ first: at(found), last: at(found) });
   return ranges;
 }
 

@@ -1,6 +1,6 @@
 // Markdown text to its top-level blocks. While a text is being written only its end is parsed again, and once it is
 // whole all of it is, so an answer watched as it was written ends up as the one read from the transcript.
-import type { Definition, Nodes, RootContent } from "mdast";
+import type { Code, Definition, Nodes, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
@@ -36,6 +36,15 @@ function parse(text: string, at: number, whole: boolean): Block[] {
 function collect(node: Nodes, found: Map<string, Definition>) {
   if (node.type === "definition" && !found.has(node.identifier)) found.set(node.identifier, node);
   if ("children" in node) node.children.forEach((child) => collect(child, found));
+}
+
+/** The block of code [node] within [block]. [at] is where it starts in the whole text. */
+export function fenceOf(node: Code, block: Block) {
+  const [from, to] = [node.position!.start.offset! - block.origin, node.position!.end.offset! - block.origin];
+  const source = block.source.slice(from, to);
+  const fenced = /^(`{3,}|~{3,})/.exec(source);
+  const closed = !fenced || new RegExp(`\\n[ \\t>]*${fenced[1]}[\`~]*[ \\t]*$`).test(source);
+  return { lang: (node.lang ?? "").toLowerCase(), code: node.value, closed, at: block.start + from };
 }
 
 /** The blocks of one text as it grows. */

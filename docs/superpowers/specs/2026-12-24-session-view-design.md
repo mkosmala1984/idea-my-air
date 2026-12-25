@@ -80,6 +80,7 @@ Plugin to page, `window.mySession.apply(json)`:
 - `{ type: "delta", turn, item, text }` appends to a streaming text item.
 - `{ type: "theme", dark, look }` changes the theme or the look; the line being read stays where it is.
 - `{ type: "points", rewind: string | null, newSession: string | null, compacted: string | null }` says what can be done at the user's messages: why going back or a new session cannot be had at any of them, null when it can, and the last turn a compaction covers, up to which there is no going back.
+- `{ type: "find", step: -1 | 0 | 1 }` opens the search over the thread and takes the keyboard to its field (0), or goes to the next (1) or previous (-1) match, opening it first when it is closed.
 
 How the thread looks, set by the user and resolved by the plugin for the one theme:
 
@@ -98,7 +99,7 @@ Look   { fontFamily: string | null, fontSize, textColor: "#rrggbb" | null,
 
 Page to plugin, `window.mySessionPost(json)`:
 
-- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `openImage { turn, index }` (from 0, of the images of the turn's prompt), `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), `rewind { turn }`, `newSession { turn, x, y }` and `promptMenu { turn, x, y }` (at that place of the page, in CSS pixels), each with its `type`.
+- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `openImage { turn, index }` (from 0, of the images of the turn's prompt), `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), `finding { open }` (the search opened, and takes the keyboard, or closed), `rewind { turn }`, `newSession { turn, x, y }` and `promptMenu { turn, x, y }` (at that place of the page, in CSS pixels), each with its `type`.
 
 ## Order of work
 

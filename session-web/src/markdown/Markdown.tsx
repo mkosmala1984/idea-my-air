@@ -4,20 +4,20 @@ import type { Nodes, Parents, Table } from "mdast";
 import { useActions } from "../actions";
 import { Guard } from "../thread/Guard";
 import { hasMark, MarkedText } from "../thread/PromptImages";
-import { BlockParser, type Block } from "./blocks";
+import { BlockParser, fenceOf, type Block } from "./blocks";
 import { FenceView } from "./fences";
 import { FileIcon } from "./FileIcon";
 import { linkMessage } from "./links";
 
-/** [tail] goes into the last line of the text, or below what has none, as a table. */
-export function Markdown({ text, streaming, tail = null }: { text: string; streaming: boolean; tail?: ReactNode }) {
+/** [tail] goes into the last line of the text, or below what has none, as a table; [find] is the place the search knows it by. */
+export function Markdown({ text, streaming, tail = null, find }: { text: string; streaming: boolean; tail?: ReactNode; find?: string }) {
   const [parser] = useState(() => new BlockParser());
   const blocks = parser.parse(text, streaming);
   const last = blocks.at(-1);
   const inside = last && (last.node.type === "paragraph" || last.node.type === "list") ? last : null;
   return (
     <KeepSelection>
-      <div className="md">
+      <div className="md" data-find={find}>
         {blocks.map((block) => (
           <Guard key={block.start} source={block.source}><BlockView block={block} tail={block === inside && tail} /></Guard>
         ))}
@@ -100,12 +100,7 @@ function render(node: Nodes, block: Block, key: number, tail: ReactNode = null):
         : <li key={key}>{content}</li>;
     }
     case "table": return <TableView key={key} node={node} block={block} />;
-    case "code": {
-      const source = block.source.slice(node.position!.start.offset! - block.origin, node.position!.end.offset! - block.origin);
-      const fenced = /^(`{3,}|~{3,})/.exec(source);
-      const closed = !fenced || new RegExp(`\\n[ \\t>]*${fenced[1]}[\`~]*[ \\t]*$`).test(source);
-      return <FenceView key={key} lang={(node.lang ?? "").toLowerCase()} code={node.value} closed={closed} />;
-    }
+    case "code": return <FenceView key={key} {...fenceOf(node, block)} />;
     case "html":
       // Never markup, except the line break that a table cell has no other way to write.
       return /^<br\s*\/?>$/i.test(node.value) ? <br key={key} /> : <span key={key} className="raw">{node.value}</span>;

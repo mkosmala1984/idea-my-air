@@ -52,7 +52,9 @@ export type PluginMessage =
   | { type: "theme"; dark: boolean; look: Look }
   | { type: "points" } & Points
   /** Escape was pressed beside the page while it shows an enlarged diagram. */
-  | { type: "closeEnlarged" };
+  | { type: "closeEnlarged" }
+  /** 0 opens the search, 1 goes to the next match and -1 to the one before, opening it first when it is closed. */
+  | { type: "find"; step: -1 | 0 | 1 };
 
 export type PageMessage =
   | { type: "ready" }
@@ -64,6 +66,8 @@ export type PageMessage =
   | { type: "copy"; text: string }
   /** An enlarged diagram covers the page, or no longer does: Escape is its key meanwhile. */
   | { type: "enlarged"; open: boolean }
+  /** The search opened, and takes the keyboard, or closed. */
+  | { type: "finding"; open: boolean }
   /** Escape was pressed in the page and nothing there took it. */
   | { type: "interrupt" }
   | { type: "rewind"; turn: string }
@@ -205,6 +209,7 @@ export function checkMessage(value: unknown): PluginMessage {
   if (message.type === "turn") checkTurn(message.turn, "turn.turn");
   if (message.type === "delta") for (const name of contract.toPage.delta) is("string", message[name], `delta.${name}`);
   if (message.type === "points") for (const name of contract.toPage.points) if (message[name] !== null) is("string", message[name], `points.${name}`);
+  if (message.type === "find" && ![-1, 0, 1].includes(message.step as number)) fail("find.step", `is unknown: ${JSON.stringify(message.step)}`);
   if ("dark" in message) {
     is("boolean", message.dark, "dark");
     checkLook(message.look);
