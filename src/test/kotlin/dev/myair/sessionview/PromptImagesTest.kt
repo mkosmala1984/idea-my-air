@@ -82,8 +82,8 @@ class PromptImagesTest {
         val live = SessionThread({ text, e -> throw AssertionError(text, e) }).also { recording.play(it) }.turns
         assertEquals(2, images(live).size)
         for (image in images(live)) assertEquals("png", readImage(listOf(recording.transcript), image).extension)
-        val written = turnJson(live.first())
+        val written = turnJson(live.first(), Path.of("C:/work"))
         assertEquals(JsonParser.parseString("[null]"), written.getAsJsonObject("prompt")["images"])
-        assertTrue(live.none { "base64" in turnJson(it).toString() })
+        assertTrue(live.none { "base64" in turnJson(it, Path.of("C:/work")).toString() })
     }
 }

@@ -32,6 +32,12 @@ bash tools/sandbox-ui/ui.sh tree w=0; bash tools/sandbox-ui/ui.sh click w=0 text
 
 `ui.sh action id=<action id>` runs an action, `folder kind=Plan id=<folder id>` opens a folder's tab (the tree's menus close at once while the window is not active), `js code=<expression>` asks the page of the shown session view, `wheel` turns the mouse wheel, `tip` reads a tooltip, `drop` gives a file to a text field (`as=text`: its text, as a paste would, without the clipboard), `theme` and `size` change the looks. What a check needs and users must not get goes into the plugin only under the system property `myair.sandbox`, which `runIde` alone sets, as Tools › Try Session Input does (`sessioninput/SandboxSessionInput.kt`: the session view's bottom part on a real session of haiku in the project's directory).
 
+With the screen off `runIde` does not start. `tools/headless-ide/run.sh` then runs a scenario (a Java class beside it) in a headless IDE with the built plugin and a home of its own, checks editors, diffs and Swing parts and writes screenshots; no JCEF pages, focus or key presses there:
+
+```bash
+./gradlew prepareSandbox && bash tools/headless-ide/run.sh RemarksScenario C:/tmp/remarks
+```
+
 The two JCEF pages are npm projects built into the plugin's resources, and the built file is committed: `canvas-web/` (canvas frames) and `session-web/` (a session's thread, `src/main/resources/session/index.html`; its contract with the plugin is `session-web/src/protocol.json`). After a change in one:
 
 ```bash
@@ -39,7 +45,7 @@ cd session-web && npm ci && npm test && npm run build
 npm run drive -- C:/tmp/shots                                # session-web only: checks the built page in a headless Chrome of its own, with screenshots
 ```
 
-Real, long transcripts find what samples do not. `TranscriptMessages` writes what the page gets for each of them (kept outside the repository, it is private text), and `drive:real` opens, scrolls, resizes and streams into them and prints counts only:
+Real, long transcripts find what samples do not. `TranscriptMessages` writes what the page gets for each of them (kept outside the repository, it is private text) and counts how much is known of the files their turns changed, and `drive:real` opens, scrolls, resizes and streams into them and prints counts only:
 
 ```bash
 MY_AIR_TRANSCRIPTS=C:/tmp/list.txt MY_AIR_MESSAGES=C:/tmp/messages ./gradlew test --tests '*TranscriptMessages' -i   # list.txt: a path per line
@@ -68,7 +74,7 @@ All state is read from files `claude` writes; the plugin talks to a `claude` pro
 
 ## How the pieces fit
 
-Packages under `dev.myair`, by feature: `claude` (reading `claude`'s files: `ClaudeSession`, scanner, registry, watcher), `store` (files in `~/.my-air` and `writeAtomically`), `folders` (folder model, `structure.json` store and history, MCP change lists), `mcp` (the toolset and its queries and JSON), `service` (`ClaudeSessionsService`, the taskbar board, tab re-targeting), `editor` (session tabs and `ClaudeSessionOpener`), `tabs` (finding tabs and windows, cross-IDE sync), `actions` (menu actions, worktrees, `Git`), `toolwindow` (the Claude Sessions panel), `prompt` (the new-session panel of the empty editor area), `planview` (the plan tab), `projects` (Claude projects: a plan's coordinator and its threads), `review` and `reviewview` (review folders and their tab), `canvas` and `canvasview` (canvas folders and their webview), `projects` (Claude projects: a plan whose manager runs its tasks as threads), `bots` and `botview` (autonomous bot folders, `SOUL.md`/`MEMORY.md`, triggers, `BotEditor`), `schedule` (scheduled tasks), `sessionview` (a session run over stream-json: its process and its thread), `sessionpage` (that thread in a tab: the JCEF page and its bridge), `sessioninput` (the bottom of its view: the message field and the requests claude waits on), `dashboard`, `search`, `branchdiff`. Each package has a `README.md` with its own notes. Tests sit in the package of what they test. Classes named in `plugin.xml` and `my-air-mcp.xml` are found at runtime only, so a move must update them.
+Packages under `dev.myair`, by feature: `claude` (reading `claude`'s files: `ClaudeSession`, scanner, registry, watcher), `store` (files in `~/.my-air` and `writeAtomically`), `folders` (folder model, `structure.json` store and history, MCP change lists), `mcp` (the toolset and its queries and JSON), `service` (`ClaudeSessionsService`, the taskbar board, tab re-targeting), `editor` (session tabs and `ClaudeSessionOpener`), `tabs` (finding tabs and windows, cross-IDE sync), `actions` (menu actions, worktrees, `Git`), `toolwindow` (the Claude Sessions panel), `prompt` (the new-session panel of the empty editor area), `planview` (the plan tab), `projects` (Claude projects: a plan's coordinator and its threads), `review` and `reviewview` (review folders and their tab), `canvas` and `canvasview` (canvas folders and their webview), `projects` (Claude projects: a plan whose manager runs its tasks as threads), `bots` and `botview` (autonomous bot folders, `SOUL.md`/`MEMORY.md`, triggers, `BotEditor`), `schedule` (scheduled tasks), `sessionview` (a session run over stream-json: its process and its thread), `sessionpage` (that thread in a tab: the JCEF page and its bridge), `sessioninput` (the bottom of its view: the message field and the requests claude waits on), `remarks` (remarks on lines of a turn's diff, brought to the session as one message), `dashboard`, `search`, `branchdiff`. Each package has a `README.md` with its own notes. Tests sit in the package of what they test. Classes named in `plugin.xml` and `my-air-mcp.xml` are found at runtime only, so a move must update them.
 
 `ClaudeHomeWatcher` feeds `ClaudeSessionsService` (application service), which refreshes on file events plus every 60 s, holds the session list and live statuses, re-targets open tabs by pid (`retarget`) and notifies the tool-window panels.
 

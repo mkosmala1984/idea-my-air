@@ -16,6 +16,7 @@
     "openUrl": ["url"],
     "openFile": ["path", "line"],
     "openDiff": ["turn", "item"],
+    "openTurnDiff": ["turn", "path"],
     "openImage": ["turn", "index"],
     "copy": ["text"],
     "enlarged": ["open"],
@@ -30,7 +31,7 @@
   },
   "look": ["fontFamily", "fontSize", "textColor", "codeFamily", "codeColor", "promptStyle", "promptColor", "promptBold", "promptMarkdown", "width", "copySelection", "showWork"],
   "promptStyles": ["block", "bubble", "plain"],
-  "turn": ["id", "prompt", "state", "started", "ended", "items"],
+  "turn": ["id", "prompt", "state", "started", "ended", "items", "changes"],
   "prompt": ["text", "images", "time", "pastes"],
   "paste": ["from", "to"],
   "items": {
@@ -38,6 +39,9 @@
     "tool": ["id", "name", "summary", "state", "input", "result", "truncated", "patch"],
     "notice": ["id", "level", "text", "short"]
   },
+  "changes": ["files", "partial"],
+  "changedFile": ["path", "shown", "state", "added", "removed"],
+  "fileStates": ["changed", "created", "deleted"],
   "patch": ["file", "hunks"],
   "hunk": ["oldStart", "newStart", "lines"],
   "turnStates": ["working", "done", "interrupted", "failed"],

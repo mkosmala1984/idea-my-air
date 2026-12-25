@@ -475,11 +475,11 @@ class SessionThreadTest {
             {"kind":"tool","id":"c","name":"Edit","summary":"f","state":"done","input":{"k":1},"result":"$long","truncated":true,
              "patch":{"file":"f","hunks":[{"oldStart":3,"newStart":4,"lines":[" a","+b"]}]}},
             {"kind":"tool","id":"d","name":"Bash","summary":"","state":"running","input":{},"result":null,"truncated":false,"patch":null},
-            {"kind":"notice","id":"e","level":"info","text":"n","short":null}]}}"""
-        val sent = pageMessage(ThreadChange.TurnChanged(turn), dark = true, look = json("fontSize" to 13)).toString()
+            {"kind":"notice","id":"e","level":"info","text":"n","short":null}],"changes":null}}"""
+        val sent = pageMessage(ThreadChange.TurnChanged(turn), dark = true, look = json("fontSize" to 13), dir).toString()
         assertEquals(JsonParser.parseString(expected), JsonParser.parseString(sent))
-        assertEquals("""{"type":"reset","turns":[],"dark":true,"look":{"fontSize":13}}""", pageMessage(ThreadChange.Reset(emptyList()), true, json("fontSize" to 13)).toString())
-        assertEquals("""{"type":"delta","turn":"t","item":"a","text":"<b>"}""", pageMessage(ThreadChange.Delta("t", "a", "<b>"), true, json()).toString())
+        assertEquals("""{"type":"reset","turns":[],"dark":true,"look":{"fontSize":13}}""", pageMessage(ThreadChange.Reset(emptyList()), true, json("fontSize" to 13), dir).toString())
+        assertEquals("""{"type":"delta","turn":"t","item":"a","text":"<b>"}""", pageMessage(ThreadChange.Delta("t", "a", "<b>"), true, json(), dir).toString())
     }
 
     @Test fun `a message that begins like words of claude's own is shown, live and after reopening`() {

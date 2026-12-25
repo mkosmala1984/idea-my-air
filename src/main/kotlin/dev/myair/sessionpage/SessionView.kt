@@ -29,6 +29,8 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.EditorNotificationPanel
 import com.intellij.util.ui.JBUI
 import dev.myair.MyAirSettings
+import dev.myair.remarks.RemarkedSession
+import dev.myair.remarks.RemarksBar
 import dev.myair.sessioninput.JobCard
 import dev.myair.sessioninput.JobState
 import dev.myair.sessioninput.SessionAppearance
@@ -51,6 +53,7 @@ import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.ToolItem
 import dev.myair.sessionview.UserMessage
 import dev.myair.sessionview.UnknownNews
+import dev.myair.sessionview.turnVersions
 import dev.myair.store.Homes
 import dev.myair.store.Profile
 import dev.myair.store.SessionSettingsStore
@@ -123,6 +126,8 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** Holds [input], or in its place the question whether to trust the folder or what the background job does. */
     private val bottom = JPanel(BorderLayout())
 
+    private val remarked = RemarkedSession(tab.dir, session)
+
     /** The folder the session waits to be trusted. */
     @Volatile
     private var untrusted: Path? = null
@@ -144,7 +149,10 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     init {
         add(top, BorderLayout.NORTH)
         add(middle, BorderLayout.CENTER)
-        add(bottom, BorderLayout.SOUTH)
+        add(JPanel(BorderLayout()).apply {
+            add(RemarksBar({ tab.project }, remarked, this@SessionView) { openTurnDiff(it.turn, null, it.path) }, BorderLayout.NORTH)
+            add(bottom, BorderLayout.CENTER)
+        }, BorderLayout.SOUTH)
         bottom.add(input)
         ApplicationManager.getApplication().messageBus.connect(this).subscribe(SessionAppearanceListener.TOPIC, SessionAppearanceListener(::restyle))
         resizeText()
@@ -200,6 +208,9 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** Puts [text] into the message field, for the user to finish and send. */
     fun insert(text: String) = input.insert(text)
 
+    /** Puts [text] below what is in the message field, for the user to finish and send. */
+    fun append(text: String) = input.append(text)
+
     /** Puts [messages], which were not sent, back in front of what is being written. */
     fun putBack(messages: List<String>) = input.putBack(messages.map { UserMessage(it, emptyList()) })
 
@@ -223,6 +234,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
         points.attach(next, begun)
         top.removeAll()
         input.attach(next, session)
+        remarked.moveTo(session)
         untrusted = null
         job = null
         putBelow(input)
@@ -274,7 +286,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** Shows the thread, once a tab has this view. */
     fun open() {
         if (page != null) return
-        page = SessionPage(this, ::requested, ::crashed).also { middle.add(it.component) }
+        page = SessionPage(this, tab.dir, ::requested, ::crashed).also { middle.add(it.component) }
         revalidate()
     }
 
@@ -344,6 +356,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     override fun info(info: SessionInfo) {
         input.info(info)
+        remarked.moveTo(info.sessionId)
         points.begun()
         tab.sessionChanged(info.sessionId)
     }
@@ -404,6 +417,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
             is PageRequest.OpenUrl -> if (isWebUrl(request.url)) BrowserUtil.browse(request.url) else notify("Only http and https links open from a session, not ${request.url}")
             is PageRequest.OpenFile -> openFile(request)
             is PageRequest.OpenDiff -> openDiff(request)
+            is PageRequest.OpenTurnDiff -> openTurnDiff(request.turn, request.path)
             is PageRequest.OpenImage -> openImage(request)
             is PageRequest.Copy -> copyOut(request.text)
             is PageRequest.Enlarged -> {
@@ -451,6 +465,24 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
                 val diff = SimpleDiffRequest(title, contents.create(project, texts.before, type), contents.create(project, texts.after, type), "Before the edit", "After the edit")
                 FileEditorManagerEx.getInstanceEx(project)
                     .openFile(ChainDiffVirtualFile(SimpleDiffRequestChain(diff), title), null, FileEditorOpenOptions(requestFocus = true, reuseOpen = true, usePreviewTab = true))
+            }
+        }
+    }
+
+    /** The diff of [path], or of all files the turn changed, beginning with [first]. */
+    private fun openTurnDiff(turn: String, path: String?, first: String? = null) {
+        val project = tab.project
+        val host = checkNotNull(host) { "no session to take changes from" }
+        val turns = host.turns
+        if (turns.none { it.id == turn }) return notify("The turn is not in this conversation any more.")
+        val messages = host.messagesOf(turn)
+        inBackground {
+            val all = turnVersions(turns, turn, messages, tab.transcripts(), tab.profile.dir.resolve("file-history"))
+            val asked = all.filter { path == null || it.file.path == path }
+            check(asked.isNotEmpty()) { "turn $turn did not change $path" }
+            edt {
+                if (!project.isDisposed) FileEditorManagerEx.getInstanceEx(project)
+                    .openFile(turnDiffFile(project, turn, asked, remarked, asked.indexOfFirst { it.file.path == first }.coerceAtLeast(0)), null, FileEditorOpenOptions(requestFocus = true, reuseOpen = true, usePreviewTab = true))
             }
         }
     }

@@ -1,0 +1,24 @@
+/* The files a turn changed (ChangedFiles.tsx): one quiet line below the answer, and the list it opens to. */
+.changes { margin-top: 0.8rem; color: var(--mut); user-select: none; }
+.changes > .line > .fold { flex: 0 1 auto; }
+.changes .counts { flex: none; white-space: nowrap; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.changes .quiet { flex: none; margin-left: 0.6rem; padding: 0 0.4rem; border-color: transparent; color: var(--mut); font-size: 0.82rem; }
+.changes .quiet:is(:hover, :focus-visible) { color: var(--ink); border-color: var(--line); }
+.changed { margin: 0.3rem 0 0 0.25rem; padding-left: 0.9rem; border-left: 2px solid var(--line); }
+.changed ul { margin: 0; padding: 0; list-style: none; }
+.changed li { display: flex; align-items: baseline; gap: 0.7rem; }
+.changed p { margin: 0.3rem 0 0; font-size: 0.86rem; }
+/* As a link to a file in an answer. In a narrow page the directory gives way, the name never does. */
+.changed-file { position: relative; display: flex; flex: 0 1 auto; min-width: 0; padding: 0 0 0 1.3em; border: 0; border-radius: 3px; color: var(--link); font-size: 1rem; text-align: left; }
+.changed-file:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 2px; }
+.changed-file .file-icon { top: 0.3em; }
+.changed-file .dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
+.changed-file .name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.changed .state { flex: none; font-size: 0.82rem; }
+/* Always laid out, so nothing moves when it shows. */
+.changed li .quiet { margin-left: 0; opacity: 0; }
+.changed li:is(:hover, :focus-within) .quiet { opacity: 1; }
+@media (hover: none) { .changed li .quiet { opacity: 1; } }
+/* A narrow page has no room for it: there it covers the count of lines. */
+@media (max-width: 480px) and (hover: hover) { .changed li { position: relative; } .changed li .quiet { position: absolute; right: 0; background: var(--bg); } }
+.changed .more { margin-top: 0.3rem; }

@@ -210,6 +210,9 @@ internal class SessionComposer(
         popup.hide()
     }
 
+    /** Writes [text] below what is being written. */
+    fun append(text: String) = set(listOf(field.text.trimEnd(), text).filter { it.isNotEmpty() }.joinToString("\n\n"))
+
     private fun set(text: String) {
         setting = true
         try {

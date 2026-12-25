@@ -120,7 +120,7 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!only.
     }, message.turns.filter((turn) => turn.prompt).map((turn) => turn.id));
     await step("stream", async () => {
       const time = new Date().toISOString();
-      const turn = (streaming, markdown) => ({ id: "live", prompt: { text: "Go on", images: [], time, pastes: [] }, state: streaming ? "working" : "done", started: time, ended: streaming ? null : time, items: [{ kind: "text", id: "a", markdown, streaming }] });
+      const turn = (streaming, markdown) => ({ id: "live", prompt: { text: "Go on", images: [], time, pastes: [] }, state: streaming ? "working" : "done", started: time, ended: streaming ? null : time, items: [{ kind: "text", id: "a", markdown, streaming }], changes: null });
       mySession.apply(JSON.stringify({ type: "turn", turn: turn(true, "First") }));
       for (let i = 0; i < 60; i++) { mySession.apply(JSON.stringify({ type: "delta", turn: "live", item: "a", text: i % 9 ? " more words" : "\n\n- a point" })); await frame(); }
       mySession.apply(JSON.stringify({ type: "turn", turn: turn(false, "Whole") }));

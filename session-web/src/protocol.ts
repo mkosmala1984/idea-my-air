@@ -21,7 +21,13 @@ export type Item = TextItem | ToolItem | NoticeItem;
 export interface Turn {
   id: string; prompt: Prompt | null; state: "working" | "done" | "interrupted" | "failed";
   started: string; ended: string | null; items: Item[];
+  /** What the turn changed, null while claude works and when no file is known to have changed. */
+  changes: Changes | null;
 }
+/** [partial] when something ran whose changes claude does not record. */
+export interface Changes { files: ChangedFile[]; partial: boolean }
+/** [shown] is [path] as the user reads it. The lines are those of the whole turn, both null when they are not known. */
+export interface ChangedFile { path: string; shown: string; state: "changed" | "created" | "deleted"; added: number | null; removed: number | null }
 
 /** How the thread looks, in one theme; null is the page's own font, its theme's colour and the whole width. */
 export interface Look {
@@ -63,6 +69,8 @@ export type PageMessage =
   | { type: "openUrl"; url: string }
   | { type: "openFile"; path: string; line: number | null }
   | { type: "openDiff"; turn: string; item: string }
+  /** What the turn changed in the file at [path] of its list, or in all of them. */
+  | { type: "openTurnDiff"; turn: string; path: string | null }
   /** Image [index], from 0, of the prompt of [turn]. */
   | { type: "openImage"; turn: string; index: number }
   | { type: "copy"; text: string }
@@ -156,6 +164,23 @@ function checkItem(value: unknown, where: string): string {
   return item.id as string;
 }
 
+function checkChanges(value: unknown, where: string) {
+  const changes = record(value, where, contract.changes);
+  is("boolean", changes.partial, `${where}.partial`);
+  const files = list(changes.files, `${where}.files`);
+  if (files.length === 0) fail(`${where}.files`, "is empty");
+  unique(files.map((f, i) => {
+    const at = `${where}.files[${i}]`;
+    const file = record(f, at, contract.changedFile);
+    is("string", file.path, `${at}.path`);
+    is("string", file.shown, `${at}.shown`);
+    oneOf(contract.fileStates, file.state, `${at}.state`);
+    if ((file.added === null) !== (file.removed === null)) fail(at, "has only one count of lines");
+    if (file.added !== null) for (const side of ["added", "removed"]) is("number", file[side], `${at}.${side}`);
+    return file.path as string;
+  }), `${where}.files`);
+}
+
 function unique(ids: string[], where: string) {
   if (new Set(ids).size !== ids.length) fail(where, "has an id twice");
 }
@@ -181,6 +206,7 @@ function checkTurn(value: unknown, where: string): string {
     });
   }
   unique(list(turn.items, `${where}.items`).map((item, i) => checkItem(item, `${where}.items[${i}]`)), `${where}.items`);
+  if (turn.changes !== null) checkChanges(turn.changes, `${where}.changes`);
   return turn.id as string;
 }
 

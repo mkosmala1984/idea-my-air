@@ -36,7 +36,7 @@ class Recording(private val name: String) {
         val NAMES = listOf(
             "permissions", "mid-turn", "queued", "clear", "image", "background", "api-error", "subagent", "skill",
             "peer-idle", "peer-mid-turn", "task-mid-turn", "task-while-writing", "task-and-prompt", "agent-reports", "hook-wake",
-            "settings-idle", "settings-working", "commands", "commit", "compact",
+            "settings-idle", "settings-working", "commands", "commit", "compact", "changes",
         )
     }
 }

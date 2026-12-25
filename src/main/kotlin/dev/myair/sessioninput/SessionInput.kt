@@ -188,6 +188,12 @@ class SessionInput(
         focusTarget.requestFocusInWindow()
     }
 
+    /** Writes [text] below the message, whatever is selected there, for the user to finish and send. */
+    fun append(text: String) {
+        composer.append(text)
+        focusTarget.requestFocusInWindow()
+    }
+
     /** What the session runs with, as far as claude has said. */
     val runningSettings: RunningSettings get() = chips.running
 
