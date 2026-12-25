@@ -1245,6 +1245,8 @@ async function resultImages() {
     await shot(page, `result-images-${theme}-${width}`);
     const sideways = await page.evaluate(() => scroller().scrollWidth - scroller().clientWidth);
     check(`result images, ${theme}, ${width} wide: nothing runs out of the page`, sideways === 0, sideways);
+    const name = await page.evaluate(() => { const b = steps()[2].querySelector("b"); return b.scrollWidth - b.clientWidth; });
+    check(`result images, ${theme}, ${width} wide: a name without a summary is whole while the line has room`, name === 0, name);
   }
   check("result images: no errors, and nothing is loaded", errors.length === 0 && requests.length === 1, { errors, requests: requests.length });
   await close();

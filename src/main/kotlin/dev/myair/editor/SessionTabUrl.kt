@@ -58,5 +58,12 @@ internal fun transcripts(sessionId: String, claudeHome: Path): List<Path> {
     return if (projects.isDirectory()) projects.listDirectoryEntries().map { it.resolve("$sessionId.jsonl") }.filter { it.exists() } else emptyList()
 }
 
+/**
+ * The transcripts with the conversation the view shows for [sessionId]. One begun from another session, its [sourceOf], shows that
+ * one's, and has no transcript before its first message.
+ */
+internal fun shownTranscripts(sessionId: String, claudeHome: Path, sourceOf: (String) -> String?): List<Path> =
+    transcripts(sessionId, claudeHome).ifEmpty { sourceOf(sessionId)?.let { transcripts(it, claudeHome) }.orEmpty() }
+
 private fun encode(value: String) = URLEncoder.encode(value, Charsets.UTF_8)
 private fun decode(value: String) = URLDecoder.decode(value, Charsets.UTF_8)

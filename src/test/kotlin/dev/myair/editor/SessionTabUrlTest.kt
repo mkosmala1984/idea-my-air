@@ -29,6 +29,18 @@ class SessionTabUrlTest {
     }
 
     @Test
+    fun `a session begun from another shows that one's transcript until it has its own`(@TempDir home: Path) {
+        val fork = "3f2a9c1e-0000-4000-8000-000000000002"
+        val projects = home.resolve("projects/E--a").createDirectories()
+        val source = projects.resolve("$id.jsonl").createFile()
+        val sourceOf = { session: String -> id.takeIf { session == fork } }
+        assertEquals(listOf(source), shownTranscripts(fork, home, sourceOf))
+        assertEquals(emptyList(), shownTranscripts("3f2a9c1e-0000-4000-8000-000000000003", home, sourceOf))
+        val own = projects.resolve("$fork.jsonl").createFile()
+        assertEquals(listOf(own), shownTranscripts(fork, home, sourceOf))
+    }
+
+    @Test
     fun `a default session's path has no profile key`() {
         assertFalse("profile=" in sessionTabPath(id, Path.of("E:/a"), Path.of("E:/a"), "default"))
     }

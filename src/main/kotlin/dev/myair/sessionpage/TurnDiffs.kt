@@ -8,6 +8,7 @@ import com.intellij.diff.requests.DiffRequest
 import com.intellij.diff.requests.MessageDiffRequest
 import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.diff.util.DiffUserDataKeysEx
+import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
 import dev.myair.remarks.RemarkedFile
@@ -51,7 +52,10 @@ internal fun turnDiffFile(project: Project, turn: String, versions: List<FileVer
             ?: MessageDiffRequest(shownPath(file.file.path, dir), "Claude recorded that this file was ${file.file.state.wire}, but not its lines.")
     }
     val title = if (versions.size == 1) shownPath(versions[0].file.path, dir).substringAfterLast('/') else "${versions.size} files of a turn"
-    return ChainDiffVirtualFile(SimpleDiffRequestChain(requests, first), title)
+    return object : ChainDiffVirtualFile(SimpleDiffRequestChain(requests, first), title) {
+        // The IDE would take the path above the diff and cut it at its end, where the name of the file is.
+        override fun getEditorTabName(project: Project, editors: List<FileEditor>) = title
+    }
 }
 
 private fun request(project: Project, file: ChangedFile, diff: TurnDiff, whole: Boolean): DiffRequest {
