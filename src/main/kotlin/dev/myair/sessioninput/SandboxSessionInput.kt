@@ -1,5 +1,6 @@
 package dev.myair.sessioninput
 
+import com.google.gson.JsonObject
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
@@ -18,11 +19,14 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.JBUI
 import dev.myair.editor.claudeExecutable
 import dev.myair.editor.projectBase
+import dev.myair.sessionview.LimitWindow
+import dev.myair.sessionview.ModelLimit
 import dev.myair.sessionview.SessionHost
 import dev.myair.sessionview.SessionStart
 import dev.myair.sessionview.TextItem
 import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.ToolItem
+import dev.myair.sessionview.UsageLimits
 import dev.myair.sessionview.streamArgs
 import dev.myair.sessionview.streamEnv
 import dev.myair.store.DEFAULT_PROFILE
@@ -30,6 +34,7 @@ import dev.myair.store.Homes
 import dev.myair.store.MODE_FLAG
 import dev.myair.store.SessionSettingsStore
 import dev.myair.store.Profile
+import dev.myair.store.ProfileStore
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.FlowLayout
@@ -37,6 +42,8 @@ import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
 import java.awt.image.BufferedImage
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
@@ -45,8 +52,9 @@ import javax.swing.JPanel
 private const val ACTION = "dev.myair.TrySessionInput"
 private const val STAND_IN = "dev.myair.PasteStandInImage"
 private const val STAND_IN_COPY = "dev.myair.CopyToStandIn"
+private const val STAND_IN_LIMITS = "dev.myair.StandInLimits"
 
-/** Adds Tools › Try Session Input, Paste Stand-in Image and Copy to Stand-in, and only in the sandbox `runIde` starts, whose task sets `myair.sandbox`. */
+/** Adds Tools › Try Session Input, Paste Stand-in Image, Copy to Stand-in and Stand-in Limits, and only in the sandbox `runIde` starts, whose task sets `myair.sandbox`. */
 internal class SandboxStartup : ProjectActivity {
     override suspend fun execute(project: Project) {
         if (!System.getProperty("myair.sandbox").toBoolean()) return
@@ -59,7 +67,9 @@ internal class SandboxStartup : ProjectActivity {
             actions.registerAction(STAND_IN, paste)
             val copy = StandInCopyAction()
             actions.registerAction(STAND_IN_COPY, copy)
-            (actions.getAction("ToolsMenu") as DefaultActionGroup).apply { add(action); add(paste); add(copy) }
+            val limits = StandInLimitsAction()
+            actions.registerAction(STAND_IN_LIMITS, limits)
+            (actions.getAction("ToolsMenu") as DefaultActionGroup).apply { add(action); add(paste); add(copy); add(limits) }
         }
     }
 }
@@ -70,6 +80,22 @@ private class StandInCopyAction : DumbAwareAction("Copy to Stand-in") {
         val log = thisLogger()
         copyOut = { log.info("Copied to the stand-in: \"$it\"") }
         log.info("Copies go to the stand-in from now on")
+    }
+}
+
+/** Shows the next of some drawn-up limits of the default profile's account, until claude tells the real ones; the last is an account without limits. */
+private class StandInLimitsAction : DumbAwareAction("Stand-in Limits") {
+    private var next = 0
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val now = Instant.now()
+        fun limits(fiveHour: Int, week: Int, left: Duration = Duration.ofHours(2)) = UsageLimits(
+            LimitWindow(fiveHour, now + left), LimitWindow(week, now + Duration.ofDays(3)), listOf(ModelLimit("Fable", LimitWindow(week / 2, now + Duration.ofDays(3)))), now,
+        )
+        val stages = listOf(limits(85, 12), limits(97, 85), limits(41, 97), limits(100, 30), limits(85, 12, Duration.ofSeconds(15)), null)
+        val shown = stages[next++ % stages.size]
+        accountLimits(ProfileStore.getInstance().default).tell(shown)
+        thisLogger().info("Stand-in limits: $shown")
     }
 }
 
@@ -105,7 +131,7 @@ private class TrySessionInputAction : DumbAwareAction("Try Session Input") {
 private class Trial(private val dir: Path, parent: Disposable) {
     private val session = UUID.randomUUID().toString()
     private val thread = JBTextArea().apply { isEditable = false; lineWrap = true; border = JBUI.Borders.empty(12) }
-    val input = SessionInput(dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), SessionSettingsStore.getInstance(), parent)
+    val input = SessionInput(dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), SessionSettingsStore.getInstance(), accountLimits(ProfileStore.getInstance().default), parent)
     private var host: SessionHost? = null
     val panel = JPanel(BorderLayout()).apply {
         preferredSize = JBUI.size(1000, 760)
@@ -142,6 +168,7 @@ private class Trial(private val dir: Path, parent: Disposable) {
 
             // Delegation leaves out what the interface has a body for.
             override fun modeChanged(mode: String) = input.modeChanged(mode)
+            override fun limitsTold(line: JsonObject) = input.limitsTold(line)
         }
         started = SessionHost(listener) { problem, cause -> logger<SessionInput>().warn(problem, cause) }
         host = started

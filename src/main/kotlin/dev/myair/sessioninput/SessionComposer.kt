@@ -64,11 +64,11 @@ internal var copyOut: (String) -> Unit = { CopyPasteManager.getInstance().setCon
 internal data class ComposerState(val ready: Boolean, val working: Boolean, val queued: List<String>, val status: String?)
 
 /**
- * The message field with its images, the messages that wait, [settings] and the Send and Stop buttons. The text and images
+ * The message field with its images, the messages that wait, [settings], the account's [limits] and the Send and Stop buttons. The text and images
  * go away only when [send] took them; whatever else happens keeps them.
  */
 internal class SessionComposer(
-    private val dir: Path, private val history: PromptHistory, settings: JComponent, private val send: (UserMessage) -> Unit, private val stop: () -> Unit,
+    private val dir: Path, private val history: PromptHistory, settings: JComponent, limits: LimitsLabel, private val send: (UserMessage) -> Unit, private val stop: () -> Unit,
     /** Escape belongs to something else, which took it. */
     private val escaped: () -> Boolean,
     private val edited: () -> Unit, parent: Disposable,
@@ -139,9 +139,10 @@ internal class SessionComposer(
         card.border = JBUI.Borders.empty(10, 12, 8, 10)
         card.add(thumbnails, BorderLayout.NORTH)
         card.add(FieldScroll(), BorderLayout.CENTER)
-        card.add(clear(BorderLayout()).apply {
+        val ending = clear(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply { add(limits); add(stopButton); add(sendButton) }
+        card.add(clear(LimitsRow(settings, limits, ending)).apply {
             add(settings, BorderLayout.CENTER)
-            add(clear(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply { add(stopButton); add(sendButton) }, BorderLayout.EAST)
+            add(ending, BorderLayout.EAST)
         }, BorderLayout.SOUTH)
         // A click on them leaves the focus in the field, to go on typing.
         listOf(stopButton, sendButton).forEach { it.isRequestFocusEnabled = false }

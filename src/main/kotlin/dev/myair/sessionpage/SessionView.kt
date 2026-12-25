@@ -1,5 +1,6 @@
 package dev.myair.sessionpage
 
+import com.google.gson.JsonObject
 import com.intellij.diff.DiffContentFactory
 import com.intellij.diff.chains.SimpleDiffRequestChain
 import com.intellij.diff.editor.ChainDiffVirtualFile
@@ -34,6 +35,7 @@ import dev.myair.sessioninput.SessionDrafts
 import dev.myair.sessioninput.SessionInput
 import dev.myair.sessioninput.SessionLooks
 import dev.myair.sessioninput.TrustCard
+import dev.myair.sessioninput.accountLimits
 import dev.myair.sessioninput.copyOut
 import dev.myair.sessioninput.showAppearancePopup
 import dev.myair.sessioninput.trustQuestion
@@ -48,6 +50,7 @@ import dev.myair.sessionview.ToolItem
 import dev.myair.sessionview.UserMessage
 import dev.myair.sessionview.UnknownNews
 import dev.myair.store.Homes
+import dev.myair.store.Profile
 import dev.myair.store.SessionSettingsStore
 import java.awt.BorderLayout
 import java.awt.event.MouseWheelEvent
@@ -69,6 +72,9 @@ interface SessionViewTab {
 
     /** The files holding the session's transcript. Looks for them on the disk, so never on the EDT. */
     fun transcripts(): List<Path>
+
+    /** Whose limits the message field shows. */
+    val profile: Profile
     fun startAgain()
 
     /** The user trusts the folder [SessionView.askTrust] named. */
@@ -99,7 +105,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     // Some lines of the thread stay in sight beside a request, in a folder's tab where the divider goes down to the smallest size.
     private val middle = JPanel(BorderLayout()).apply { minimumSize = JBUI.size(0, 80) }
 
-    private val input = SessionInput(tab.dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), SessionSettingsStore.getInstance(), this, ::closeEnlarged, tab::modelChanged)
+    private val input = SessionInput(tab.dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), SessionSettingsStore.getInstance(), accountLimits(tab.profile), this, ::closeEnlarged, tab::modelChanged)
 
     /** Holds [input], or in its place the question whether to trust the folder. */
     private val bottom = JPanel(BorderLayout())
@@ -273,6 +279,8 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     }
 
     override fun modeChanged(mode: String) = input.modeChanged(mode)
+
+    override fun limitsTold(line: JsonObject) = input.limitsTold(line)
 
     override fun ended(end: ProcessEnd) {
         input.ended(end)

@@ -16,7 +16,7 @@
 
 ```
 {"type":"user","message":{"role":"user","content":"text" | [text and image blocks]},"parent_tool_use_id":null,"uuid":"<ours>"}
-{"type":"control_request","request_id":"<ours>","request":{"subtype":"initialize" | "interrupt" | "set_model" | "set_permission_mode" | "apply_flag_settings" | "get_settings", ...}}
+{"type":"control_request","request_id":"<ours>","request":{"subtype":"initialize" | "interrupt" | "set_model" | "set_permission_mode" | "apply_flag_settings" | "get_settings" | "get_usage", ...}}
 {"type":"control_response","response":{"subtype":"success","request_id":"<claude's>","response":{"behavior":"allow","updatedInput":{...},"updatedPermissions":[...]}}}
 {"type":"control_response","response":{"subtype":"success","request_id":"<claude's>","response":{"behavior":"deny","message":"..."}}}
 {"type":"control_response","response":{"subtype":"error","request_id":"<claude's>","error":"..."}}
@@ -35,6 +35,7 @@
 - `system/status` with a `permissionMode` tells a mode changed within a turn, such as by a permission allowed with its suggestion.
 - `set_model` also prints a `user` line with `isReplay` and `local_command_run` (`Set model to ...`), but not before the first message. When claude is idle no `result` follows it, so it starts no turn: see "Changed settings" below.
 - A message with a command claude runs without the model (`/context`, `/effort low`) is a turn like any other: `started`, a `<synthetic>` answer, the echo, a `result`. The echo names the command an alias stands for (`/cost` is `/usage`), and so does the transcript.
+- `rate_limit_event` tells how much of the account's limits is used; see [The account's limits](#the-accounts-limits).
 - `command_lifecycle` says of a sent message that it is `queued`, `started`, then `completed` or `cancelled`. `started` is what begins a turn.
 - `stream_event` holds the API's partial events. The whole block follows as an `assistant` line, one per block, before its `content_block_stop`; its uuid is that of the transcript line.
 - `result` ends a turn. Interrupted: subtype `error_during_execution`, `terminal_reason` `aborted_streaming` or `aborted_tools`, after a user line `[Request interrupted by user...]`. An API error is a `result` with subtype `success` and `is_error`, after a `<synthetic>` assistant line with `is_api_error_message`.
@@ -52,6 +53,21 @@ The kinds come from the types of `@anthropic-ai/claude-agent-sdk` 0.3.358 (`sdk.
 - **Control requests:** `can_use_tool` is answered by the user. `elicitation` (an MCP server asks for input), `request_user_dialog`, `hook_callback`, `mcp_message` and any other are refused with an error and a notice. The last three come only to a host that offered them at `initialize`, which ours does not.
 
 **What the user is told.** An unknown `system` message or line goes to the IDE's log as an error, for us, and nowhere else (`UnknownNews`): claude tells of itself there, new ones come with every release, and the SDK's own rule is to ignore them. An unknown type of message, an unknown content block, an unknown line of the transcript's tree with a `message`, and a line that cannot be read also bring up the bar "could not read a part of this session", since each may be something said in the conversation that the thread now lacks.
+
+## The account's limits
+
+`get_usage` with `skip_behaviors` (else claude scans the transcripts of seven days) and `detached` (later messages do not wait for the answer) gives them. Measured with claude 2.1.358:
+
+- **It is free.** claude sends a `GET /api/oauth/usage`, no request to a model: before the first message the answer has an empty `model_usage`, no API time and no cost. It works before the first message and while a turn runs. A session waiting for the trust question has no process to ask.
+- **Not to be asked often.** After ten requests in two and a half minutes the service answered 429, and claude asked it no more for 300 s, giving `five_hour` and `seven_day` from the headers of its last response instead. Hence one question a minute at most (`AccountLimits.EVERY`).
+- **How old an answer is, it does not say.** claude answers from a snapshot shared by its processes (`cachedUsageUtilization` in `.claude.json`) while that is younger than about a minute; when the service cannot be reached, from an older one too (seen at two minutes, the bound is not known). So "Read" in the tooltip is when claude told, and the numbers may be a minute older, or more without a network.
+- **Units.** `five_hour`, `seven_day` and `model_scoped[]` (`display_name`, such as Fable) have `utilization` in percent, rounded up, `utilization_precise` to one decimal, and `resets_at` as an ISO time. 1.2% is 2 in the first and 1 in the event, so the precise one is rounded; only `utilization` 100 means reached. `seven_day_opus` and `seven_day_sonnet` were null here.
+- **No limits:** `rate_limits_available` false and `rate_limits` null, seen with an API key and without a login.
+- **`rate_limit_event`** comes just before a `result`, but only when something changed: not after every turn. The two windows are in `rate_limit_info.unifiedWindows` as fractions with `resetsAt` in Unix seconds; the SDK's types leave that field out. `status` `rejected` with a `rateLimitType` names the limit that is reached (from the types, never seen).
+
+`AccountLimits` holds what was told last, one per profile for all views of the IDE (`accountLimits`). It is asked when a view comes into sight, when its claude has started and after a turn, and takes events as they come. A turn that ends within the minute is made up for by the next look of a visible view, once a minute, which asks only then or when a window is over. An error, no answer within 30 s or an account without limits takes the numbers away; an answer that cannot be read is an IDE error once.
+
+`LimitsLabel` shows them left of Send: `5h 6% · 7d 1%`, from 80% amber with a sign, from 95% red and bold, a reached one with the time it starts anew where there is room. `LimitsRow` gives it only what the chips leave on one line: both windows, else the one nearer to its end, else nothing. A window whose reset has passed is left out. No amounts of money are shown, though the answer has fields for them.
 
 ## What happens to a message sent while claude works
 
@@ -124,7 +140,7 @@ A rewind followed by nothing, whose claude was then killed, leaves no trace in t
 - **Width:** `SessionLooks.columnWidth` is the `width` the page gets, and `MARGIN_EM` the margin of `.thread` in its `session.css`; see [The look](#the-look).
 - Text of claude's never reaches a Swing label or tooltip as HTML (`plainText()`, `wrapped()`).
 
-To try it: `runIde`, then Tools › Try Session Input, which only the sandbox has. So is Tools › Paste Stand-in Image: from then on Ctrl+V in a message field pastes a drawn image and leaves the clipboard of the machine alone. That holds only in an active window: in an inactive one Swing pastes by itself, so `ui.sh key` refuses Ctrl+V there; `ui.sh drop` gives an image without a clipboard.
+To try it: `runIde`, then Tools › Try Session Input, which only the sandbox has. Tools › Stand-in Limits, there too, shows drawn-up limits, the next ones at each call (85%, 97%, the week at 97%, a reached one, one that is over after 15 s, none), until claude tells the real ones. So is Tools › Paste Stand-in Image: from then on Ctrl+V in a message field pastes a drawn image and leaves the clipboard of the machine alone. That holds only in an active window: in an inactive one Swing pastes by itself, so `ui.sh key` refuses Ctrl+V there; `ui.sh drop` gives an image without a clipboard.
 
 ## The tab
 

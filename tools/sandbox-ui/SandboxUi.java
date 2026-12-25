@@ -74,6 +74,7 @@ public class SandboxUi {
         serve(server, "/tree", args -> onEdt(() -> tree(window(args))));
         serve(server, "/shot", args -> onEdt(() -> shot(window(args), args.get("file"))));
         serve(server, "/click", SandboxUi::click);
+        serve(server, "/tip", args -> onEdt(() -> tip(find(window(args), args))));
         serve(server, "/key", args -> onEdt(() -> key(window(args), args.get("key"), args.getOrDefault("mods", ""))));
         serve(server, "/wheel", args -> onEdt(() -> wheel(window(args), args)));
         serve(server, "/type", args -> onEdt(() -> type(window(args), args.get("text"))));
@@ -233,6 +234,12 @@ public class SandboxUi {
     }
 
     /** text=<exact, else contained> [nth=0] or x=,y= in the window; button=right, count=2, drag=<pixels to the right between press and release>, dragDown=<pixels down>. The click is posted: a dialog it opens does not block the answer. */
+    /** The tooltip of a component, a line per line of it. */
+    private static String tip(Target target) {
+        var text = target.component() instanceof javax.swing.JComponent c ? c.getToolTipText() : null;
+        return text == null ? "no tooltip" : text.replace("<br>", "\n").replaceAll("<[^>]+>", "");
+    }
+
     private static String click(Map<String, String> args) throws Exception {
         var first = onEdt(() -> listening(find(window(args), args)));
         var window = SwingUtilities.getWindowAncestor(first.component);

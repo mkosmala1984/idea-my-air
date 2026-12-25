@@ -39,6 +39,7 @@ Not checked: resuming such a session in the terminal UI, image input, background
 - **History.** Opening reads the transcript, then live events continue it. Both feed one turn model, joined by message uuid. The present `TranscriptFeed` keeps tool summaries only, so it needs the tool inputs, results and patches.
 - **Thread.** A page of its own, built as `canvas-web` is, talking to the plugin as `CanvasBridge` does. Only turns near the viewport are in the DOM. Model output is untrusted: no raw HTML, no network, links and files open through the plugin.
 - **Composer.** Swing, reusing `prompt/Composer.kt` and `PastedImages`, so IDE shortcuts, focus and IME work. Enter sends, Shift+Enter breaks the line, Escape interrupts. `/` lists commands, `@` lists files, Ctrl+V pastes an image. While claude works the button queues the message.
+- **Limits.** Left of Send, in the row of model, effort and mode, how much of the account's 5-hour and weekly limits is used, in percent and never in money: `5h 6% · 7d 1%`, amber with a sign from 80%, red and bold from 95%, the resets and the time of reading in the tooltip. claude is asked, at most once a minute for all views of a profile; the plugin sends no request of its own. Unknown shows nothing. In a narrow tab only the limit nearer to its end stays, then none, before the chips wrap.
 - **Requests.** A permission or question docks above the composer, always in the same place, and stays until answered. The draft in the composer is kept.
 
 ## Thread style

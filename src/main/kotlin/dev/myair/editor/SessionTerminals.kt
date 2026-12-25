@@ -757,6 +757,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         override val project get() = runtime.project
         override val dir get() = file.cwd
         override fun transcripts() = transcripts(runtime.sessionId ?: file.sessionId, file.profile.dir)
+        override val profile get() = file.profile
         override fun startAgain() = startAgain(file)
         override fun trust() = trust(file, runtime)
         override fun openInTerminal() = switch(file, SessionLook.TERMINAL)

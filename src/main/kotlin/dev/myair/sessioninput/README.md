@@ -8,9 +8,10 @@ in `docs/internals/session-view.md`.
 
 ## Interface
 
-- `SessionInput.kt`: `SessionInput(dir, session, drafts, settings, parent, escaped, modelChanged)`, a panel and a `SessionHost.Listener`: `attach(host, session)` before the host
+- `SessionInput.kt`: `SessionInput(dir, session, drafts, settings, limits, parent, escaped, modelChanged)`, a panel and a `SessionHost.Listener`: `attach(host, session)` before the host
   starts, `started(capabilities, flags)` or `failed(problem)` after, `insert(text)`, `refreshLooks()`, `settingsKept`, `model`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
   content, so it goes to the south of a `BorderLayout`.
+- `LimitsLabel.kt`: `accountLimits(profile)`, the `AccountLimits` all views of a profile share. Internal: `limitTexts` and `limitLines`, what the row and the tooltip say (pure), `LimitsLabel` and the `LimitsRow` that gives it the room the chips leave.
 - `TrustCard.kt`: `TrustCard`, the question whether to trust a folder, and `trustQuestion(folder, dir)`.
 - `Appearance.kt`: `SessionAppearance` (`stored()`, `parse(stored)`, `columnWidth(fontSize)`, `resized(...)`) with `ThemeColor`, `Rgb`, `PromptStyle`,
   `SessionWidth`: how every session view looks; `contrast(a, b)`, `contrastWarnings(looks)`. Pure; kept by `MyAirSettings`.
@@ -30,7 +31,7 @@ in `docs/internals/session-view.md`.
   - `Attachments.kt`: `attachFile`, `attachPixels`, `attached`, `imageType`. `RunningSettings` and
     `changedFlags(first, now)` in `SettingChips.kt`. `SessionDrafts.kt`: `Draft`, `DraftImage`, `SessionDrafts(dir)` (`read`, `write`, `putBack`), `returned(messages, draft)`.
 - Swing, internal: `SessionComposer`, `CompletionPopup`, `SettingChips`, `RequestCard` with `PermissionCard` and `QuestionCard`.
-- `SandboxSessionInput.kt`: `SandboxStartup` (in `plugin.xml`) registers Tools › Try Session Input, Paste Stand-in Image and Copy to Stand-in (what a session view copies goes to the log, not to the clipboard) when `myair.sandbox` is
+- `SandboxSessionInput.kt`: `SandboxStartup` (in `plugin.xml`) registers Tools › Try Session Input, Paste Stand-in Image, Copy to Stand-in (what a session view copies goes to the log, not to the clipboard) and Stand-in Limits when `myair.sandbox` is
   set, which only `runIde` does.
 
 ## Invariants
