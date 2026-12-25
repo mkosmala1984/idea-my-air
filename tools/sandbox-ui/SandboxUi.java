@@ -88,8 +88,9 @@ public class SandboxUi {
         }));
         serve(server, "/theme", args -> onEdt(() -> theme(args.get("name"))));
         serve(server, "/say", SandboxUi::say);
-        serve(server, "/js", args -> onEdt(() -> js(window(args), args.get("code"))));
+        serve(server, "/js", args -> onEdt(() -> js(window(args), Integer.parseInt(args.getOrDefault("nth", "0")), args.get("code"))));
         serve(server, "/folder", args -> onEdt(() -> folder(args.get("kind"), args.get("id"))));
+        serve(server, "/cost", args -> cost(Double.parseDouble(args.getOrDefault("seconds", "5"))));
         serve(server, "/set", args -> onEdt(() -> set(window(args), args)));
         server.start();
         System.getProperties().put("sandbox-ui", server);
@@ -124,6 +125,25 @@ public class SandboxUi {
             result.put(parts[0], URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
         }
         return result;
+    }
+
+    /** What the IDE costs for some seconds: the processor time of the event thread and of the process, in shares of one core, and how long the event thread kept an event waiting. */
+    private static String cost(double seconds) throws Exception {
+        var threads = java.lang.management.ManagementFactory.getThreadMXBean();
+        var process = (com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+        long edt = onEdt(() -> Thread.currentThread().threadId());
+        long begin = System.nanoTime(), edtBefore = threads.getThreadCpuTime(edt), processBefore = process.getProcessCpuTime();
+        var waits = java.util.Collections.synchronizedList(new ArrayList<Long>());
+        while (System.nanoTime() - begin < seconds * 1e9) {
+            long posted = System.nanoTime();
+            SwingUtilities.invokeLater(() -> waits.add(System.nanoTime() - posted));
+            Thread.sleep(5);
+        }
+        double wall = System.nanoTime() - begin, edtShare = (threads.getThreadCpuTime(edt) - edtBefore) / wall, share = (process.getProcessCpuTime() - processBefore) / wall;
+        onEdt(() -> null);
+        var sorted = waits.stream().sorted().toList();
+        return String.format(java.util.Locale.ROOT, "event thread %.1f%%, process %.1f%% of a core; an event waited %.1f ms (median), %.1f ms (99 of 100), %.1f ms (longest)",
+            edtShare * 100, share * 100, sorted.get(sorted.size() / 2) / 1e6, sorted.get(sorted.size() * 99 / 100) / 1e6, sorted.getLast() / 1e6);
     }
 
     private static <T> T onEdt(Callable<T> work) throws Exception {
@@ -520,9 +540,11 @@ public class SandboxUi {
     }
 
     /** Runs code in the shown thread's page; the text it gives comes as a script error in the IDE's log, the page's only way to say something to it. */
-    private static String js(Window window, String code) throws Exception {
-        var view = view(window);
-        if (view == null) throw new IllegalStateException("no session view is shown");
+    private static String js(Window window, int nth, String code) throws Exception {
+        var views = new ArrayList<Component>();
+        views(window, views);
+        if (nth >= views.size()) throw new IllegalStateException("session views shown: " + views.size());
+        var view = views.get(nth);
         var page = field(view, "page");
         var browser = field(page, "browser");
         var cef = browser.getClass().getMethod("getCefBrowser").invoke(browser);
@@ -532,14 +554,10 @@ public class SandboxUi {
         return "ran, see idea.log";
     }
 
-    private static Component view(Component c) {
-        if (!c.isShowing()) return null;
-        if (c.getClass().getName().equals("dev.myair.sessionpage.SessionView")) return c;
-        if (c instanceof Container box) for (var child : box.getComponents()) {
-            var found = view(child);
-            if (found != null) return found;
-        }
-        return null;
+    private static void views(Component c, List<Component> into) {
+        if (!c.isShowing()) return;
+        if (c.getClass().getName().equals("dev.myair.sessionpage.SessionView")) into.add(c);
+        else if (c instanceof Container box) for (var child : box.getComponents()) views(child, into);
     }
 
     private static Object field(Object owner, String name) throws Exception {

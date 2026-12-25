@@ -8,7 +8,8 @@
 #   ui.sh set nth=0 value='My project'     a text field, combo box or spinner, counted from 0
 #   ui.sh say session=<id> text='Fix it'   a prompt to a session open in a tab; without text it presses Enter there, or keys=down+enter
 #   ui.sh folder kind=Plan id=<folder id>    opens the tab of a plan, Review, Canvas or Bot folder
-#   ui.sh js code='document.title'   an expression in the shown thread's page, its value written into idea.log
+#   ui.sh js code='document.title'   an expression in the shown thread's page, its value written into idea.log; nth=1 for the second view shown
+#   ui.sh cost seconds=5                   processor time of the event thread and the IDE, and how long events waited
 #   ui.sh type text='hello'                into what has the focus
 #   ui.sh key key=ESCAPE                   also mods=alt (ctrl, shift, joined by +)
 #   ui.sh wheel x=600 y=400 turns=-1 mods=ctrl    the mouse wheel over a place of the window, up below 0
