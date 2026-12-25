@@ -280,6 +280,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li><strong>Pasting images &amp; files</strong> — pasted screenshots or copied files are saved under <code>~/.my-air/images/</code> and inserted as <code>@path</code> mentions.</li>
               <li><strong>Find Claude Session Branch and Worktree...</strong> — extracts branch names and worktrees from clipboard text, offering <code>Start Here</code>, <code>New Worktree</code>, and <code>Recreate Worktree</code>.</li>
               <li><strong>New Session Here</strong> — opens a new session in the target session's directory and folder with a quick effort choice (<code>low</code>, <code>medium</code>, <code>high</code>).</li>
+              <li><strong>Rewind to here / New session from here</strong> — in the session view, beside the time of each of your messages and in its context menu. The first takes the conversation back to before the message and puts it into the message field; the second opens a new session with the conversation up to there, with a model and effort of its own, and leaves this one as it is.</li>
             </ul>
         """.trimIndent(),
     ),

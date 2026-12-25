@@ -836,7 +836,7 @@ async function messages() {
     window.turnOf = (id) => document.querySelector(`[data-turn="${id}"]`);
     window.shown = (id) => ({
       typed: [...turnOf(id).querySelectorAll(".prompt-text")].map((e) => e.innerText.trim()), pasted: [...turnOf(id).querySelectorAll(".pasted-text")].map((e) => e.textContent),
-      buttons: [...turnOf(id).querySelectorAll(".prompt button")].map((e) => e.textContent), markup: turnOf(id).querySelectorAll(".pasted b, .pasted strong").length,
+      buttons: [...turnOf(id).querySelectorAll(".prompt button:not(.prompt-action)")].map((e) => e.textContent), markup: turnOf(id).querySelectorAll(".pasted b, .pasted strong").length,
     });
   });
   for (const promptStyle of ["block", "bubble", "plain"]) for (const promptMarkdown of [false, true]) {
@@ -847,16 +847,16 @@ async function messages() {
       scroller().scrollTop = 0;
       await settled();
       const folded = shown("a");
-      turnOf("a").querySelector(".prompt button").click();
+      turnOf("a").querySelector(".prompt .more").click();
       await settled();
       const opened = shown("a");
-      turnOf("a").querySelector(".prompt button").click();
+      turnOf("a").querySelector(".prompt .more").click();
       await settled();
       const again = shown("a");
-      turnOf("b").querySelector(".prompt button").click();
+      turnOf("b").querySelector(".prompt .more").click();
       await settled();
       const huge = shown("b").pasted[0] === log(5000), wide = turnOf("b").querySelector(".pasted").scrollWidth <= turnOf("b").clientWidth;
-      turnOf("b").querySelector(".prompt button").click();
+      turnOf("b").querySelector(".prompt .more").click();
       await settled();
       return { folded, opened: opened.pasted[1] === log(200) && opened.buttons.join() === "Show less", again: JSON.stringify(again) === JSON.stringify(folded), huge, wide, line: shown("c").buttons.join() };
     }, [promptStyle, promptMarkdown]);
@@ -1274,6 +1274,11 @@ async function keyboard() {
   await page.keyboard.press("Tab");
   const first = await page.evaluate(() => document.activeElement.className);
   await page.keyboard.press("Tab");
+  const actions = [];
+  for (; await page.evaluate(() => document.activeElement.matches(".prompt-action")); await page.keyboard.press("Tab")) {
+    await page.waitForTimeout(200);
+    actions.push(await page.evaluate(() => `${document.activeElement.getAttribute("aria-label")} ${getComputedStyle(document.activeElement.parentElement).opacity}`));
+  }
   await page.keyboard.press("Enter");
   const opened = await page.evaluate(() => document.activeElement.getAttribute("aria-expanded"));
   await shot(page, "dark-keyboard-focus");
@@ -1286,8 +1291,8 @@ async function keyboard() {
       return { name: (e.textContent || e.getAttribute("aria-label") || "").trim().slice(0, 30), seen: e === document.body || (r.bottom > 0 && r.top < innerHeight) };
     }));
   }
-  check("Tab reaches the thread, then its folds and buttons, each on screen", first === "scroller" && opened === "true" && names.every((n) => n.seen && n.name),
-    names.every((n) => n.seen && n.name) ? names.length : names);
+  check("Tab reaches the thread, then its folds and buttons, each on screen", first === "scroller" && actions.join() === "Rewind to here 1,New session from here 1" && opened === "true" && names.every((n) => n.seen && n.name),
+    names.every((n) => n.seen && n.name) ? { stops: names.length, actions } : names);
   await page.evaluate(() => scroller().focus());
   await page.keyboard.press("End");
   await page.waitForTimeout(600);

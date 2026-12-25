@@ -12,10 +12,12 @@ shows it. How it fits together is in `docs/internals/session-view.md`, "The tab"
   session is in the terminal, the page goes), `started(capabilities, flags)`, `failed(problem)`, `problem(text, cause)`, `send(text)`,
   `insert(text)` (into the message field), `askTrust(folder)`, `interrupt()`, `screenLines(max)`, `working`, `asks`,
   `noPrompt`, `focusTarget`, `settingsKept`, `model`; `SessionViewTab`, what it asks of its tab
-  (`project`, `dir`, `startAgain`, `openInTerminal`, `trust`, `sessionChanged`). Below the page is its `sessioninput.SessionInput`.
-- `SessionPage.kt`: the page: `begin(turns)`, `post(changes)`, `restyle()`, `closeEnlarged()`, `close()`, `component`.
+  (`project`, `dir`, `startAgain`, `openInTerminal`, `trust`, `sessionChanged`, `transcript`, `startFrom(point)`). Below the page is its `sessioninput.SessionInput`.
+- `SessionPage.kt`: the page: `begin(turns)`, `post(changes)`, `show(points)`, `restyle()`, `closeEnlarged()`, `close()`, `component`.
 - `PageProtocol.kt`: `PageRequest` and its `parse`, `applyScript`, `connectScript`, `pageLook(looks, dark, fontSize)`, `themeMessage`, `closeEnlargedMessage`, `isWebUrl(url)`,
   `sessionFile(path, dir)`; the plugin's side of `session-web/src/protocol.json`.
+- `PointActions.kt`: going back to a message and a new session from it; `NewSessionPoint`, what the tab starts. `PointDialogs.kt`: its question and popup. `Points.kt`: `Points`, `pointsOf`,
+  `pointsMessage`, `rewindConsequences`, `newSessionSettings`, `keptEffort`: when they are offered and what is said (`Points.COMPACTED` stands in `session-web/src/thread/points.ts` too).
 - `PageQueue.kt`: `PageQueue`, which joins the changes that wait for the page.
 - `EditDiff.kt`: `editTexts(patch, current)`, the two sides of an edit's diff.
 - `ScreenText.kt`: `screenText(...)`, `requestText(request)`: the thread's end as plain lines, for the remote control.

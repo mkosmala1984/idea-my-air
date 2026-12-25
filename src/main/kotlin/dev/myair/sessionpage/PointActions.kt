@@ -7,6 +7,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -130,12 +131,13 @@ internal class PointActions(
     /** Runs [work] off the EDT and [then] with what it gave on it; [failed] when either could not. */
     private fun <T : Any> find(work: () -> T?, failed: () -> Unit = {}, then: (T) -> Unit) = ApplicationManager.getApplication().executeOnPooledThread {
         val found = runCatching(work).onFailure { thisLogger().error("Cannot find a message in the transcript", it) }
-        edt {
+        // Not [edt]: a dialog or popup opened from there would be no place for the platform to refresh files in.
+        ApplicationManager.getApplication().invokeLater({
             val value = found.getOrNull()
-            if (value != null) return@edt then(value)
+            if (value != null) return@invokeLater then(value)
             failed()
             notify(found.exceptionOrNull()?.let { "This message cannot be found in Claude's transcript: ${it.message}" } ?: "Claude has not written this message to its transcript yet. Try again in a moment.")
-        }
+        }, ModalityState.nonModal(), tab.project.disposed)
     }
 
     private class Asked(val found: Found, val files: List<String>)

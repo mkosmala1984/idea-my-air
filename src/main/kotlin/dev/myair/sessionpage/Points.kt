@@ -44,7 +44,7 @@ private fun count(n: Int, one: String, many: String = one + "s") = if (n == 1) "
 fun rewindConsequences(messages: Int, working: Boolean, queued: Int, tasks: Int, files: Boolean): List<String> = listOfNotNull(
     if (messages == 1) "This message and its answer leave the conversation. They stay in Claude's transcript file, but Claude no longer knows them."
     else "$messages messages, this one and those after it, leave the conversation with their answers. They stay in Claude's transcript file, but Claude no longer knows them.",
-    "The text of this message comes back into the message field.",
+    "This message comes back into the message field.",
     if (working) "Claude is working now and will be interrupted." else null,
     if (queued > 0) "${count(queued, "message")} Claude has not read yet ${if (queued == 1) "comes" else "come"} back into the message field too." else null,
     if (tasks > 0) "${count(tasks, "background task")} of this session will be stopped." else null,

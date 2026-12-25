@@ -78,6 +78,7 @@ Plugin to page, `window.mySession.apply(json)`:
 - `{ type: "turn", turn }` adds the turn or replaces the one of that id.
 - `{ type: "delta", turn, item, text }` appends to a streaming text item.
 - `{ type: "theme", dark, look }` changes the theme or the look; the line being read stays where it is.
+- `{ type: "points", rewind: string | null, newSession: string | null, compacted: string | null }` says what can be done at the user's messages: why going back or a new session cannot be had at any of them, null when it can, and the last turn a compaction covers, up to which there is no going back.
 
 How the thread looks, set by the user and resolved by the plugin for the one theme:
 
@@ -94,7 +95,7 @@ Look   { fontFamily: string | null, fontSize, textColor: "#rrggbb" | null,
 
 Page to plugin, `window.mySessionPost(json)`:
 
-- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), each with its `type`.
+- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), `rewind { turn }`, `newSession { turn, x, y }` and `promptMenu { turn, x, y }` (at that place of the page, in CSS pixels), each with its `type`.
 
 ## Order of work
 

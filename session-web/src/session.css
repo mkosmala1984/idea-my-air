@@ -105,6 +105,12 @@ button:hover { border-color: var(--acc); }
   content: attr(data-tip); position: absolute; z-index: 1; top: calc(100% + 0.3rem); right: 0; width: max-content; max-width: min(20rem, 80vw); padding: 0.2rem 0.6rem;
   border: 1px solid var(--line); border-radius: 6px; background: var(--bg); box-shadow: 0 2px 10px #0003; color: var(--ink); font-size: 0.82rem; line-height: 1.4; text-align: left; white-space: normal; pointer-events: none;
 }
+/* In a narrow page they take the place of the image count while they show, as all three would not fit. */
+@media (max-width: 480px) {
+  .prompt-meta { display: grid; grid-auto-flow: column; justify-items: end; }
+  .prompt-meta > :not(time) { grid-area: 1 / 1; }
+  .prompt:is(:hover, :focus-within) .prompt-meta > :not(time, .prompt-actions) { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) { .prompt-actions { transition: none; } }
 /* Without a pointer that can rest on the message they always show. */
 @media (hover: none) { .prompt-actions { opacity: 1; } }

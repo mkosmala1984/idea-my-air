@@ -8,18 +8,20 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 
 ## Interface
 
-- `SessionHost.kt`: `SessionHost(listener, onProblem)`, the entry point (used by `editor.SessionTerminals`): `load(transcript)`, `start(command, dir, env)`,
+- `SessionHost.kt`: `SessionHost(listener, onProblem)`, the entry point (used by `editor.SessionTerminals`): `load(transcript, upTo)`, `start(command, dir, env)`,
   `send(text, images)`, `close(grace)`, `withTurns(action)` (the turns under the lock, for a listener that starts late), `turns`, `working`, `queued`, `unread` (what claude had not taken up when it
-  ended), `requests` (what claude waits for), `process`; `SessionHost.Listener` (`changed`, `requested`, `requestWithdrawn`, `info`, `modeChanged`, `ended`),
+  ended), `requests` (what claude waits for), `process`,
+  `rewind(turn, target)` with its result `SessionHost.Rewind`, `messagesOf(turn)`, `compacted`, `runningTasks`; `SessionHost.Listener` (`changed`, `requested`, `requestWithdrawn`, `info`, `modeChanged`, `ended`),
   called under the host's lock.
-- `SessionProcess.kt`: `SessionProcess(command, dir, env, listener, onProblem)`: `start`, `send`, `interrupt`,
+- `SessionProcess.kt`: `SessionProcess(command, dir, env, listener, onProblem)`: `start`, `send`, `interrupt`, `interruptAll`, `rewind`, `rewindFiles`,
   `setModel`, `setPermissionMode`, `setEffort`, `settings`, `allow`, `answer`, `deny`, `close`, `ended`, `pid`; `SessionProcess.Listener`,
-  `ProcessEnd`, `ControlRequestFailed` (`ClaudeEnded` when the process is gone), `streamEnv(profile)`.
-- `ControlProtocol.kt`: `SessionStart` (`New`, `Resume`), `streamArgs(start, extra)`, `ImageAttachment`, `UserMessage`,
+  `ProcessEnd`, `ControlRequestFailed` (`ClaudeEnded` when the process is gone), `RewindRefused`, `streamEnv(profile)`.
+- `ControlProtocol.kt`: `SessionStart` (`New`, `Resume`, `Fork`) with `args`, `streamArgs(start, extra)`, `FilesBack`, `ImageAttachment`, `UserMessage`,
   `SessionCapabilities`, `SlashCommand`, `ModelChoice`, `AppliedSettings`, `SessionInfo`, `PermissionRequest`, `Question`,
   `QuestionOption`; the protocol's JSON (`ControlProtocol`, internal).
-- `SessionThread.kt`: `SessionThread(onProblem, now)`: `load(file)`, `sent`, `event(line)`, `notice`, `processEnded`,
-  `turns`, `working`, `queued`.
+- `SessionThread.kt`: `SessionThread(onProblem, now)`: `load(file, upTo)`, `sent`, `event(line)`, `notice`, `processEnded`,
+  `rewound(id)`, `messagesOf(id)`, `compacted`, `runningTasks`, `turns`, `working`, `queued`.
+- `TranscriptPoint.kt`: `transcriptPoint(file, messages, next, onProblem)`: where a message stands in the transcript, for going back and for forks.
 - `Prompt.kt`: `Prompt` (`Prompt.of` reads one with claude's marks around pasted text) and `Paste`.
 - `Turn.kt`: `Turn`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,
   `pageMessage(change, dark, look)`, `turnJson(turn)`, `MAX_RESULT_CHARS`.
