@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { moment } from "../thread/work";
 import { dayName, hourOf, rowsOf, type Entry, type Message, type Row } from "./entries";
 
@@ -8,10 +8,8 @@ const PAGE = 8;
  * The open list: a field that narrows it and keeps the keyboard, and below it the messages. [reading] is the one at the
  * place being read. An answer being written changes none of what it is given, so it is not drawn for that.
  */
-export const MessageList = memo(function MessageList({ ref, entries, reading, choose, left }: {
+export const MessageList = memo(function MessageList({ ref, entries, reading, choose }: {
   ref: Ref<HTMLDivElement>; entries: readonly Entry[]; reading: string | null; choose: (turn: string) => void;
-  /** Something else in the page, [to], took the focus. */
-  left: (to: Element) => void;
 }) {
   const [query, setQuery] = useState("");
   /** The message the arrows went to; null for the one that offers itself. */
@@ -43,12 +41,8 @@ export const MessageList = memo(function MessageList({ ref, entries, reading, ch
     else if (event.key === "Enter") choose(active);
   };
 
-  const onBlur = ({ relatedTarget: to, currentTarget: panel }: FocusEvent) => {
-    if (to !== null && !panel.contains(to)) left(to as Element);
-  };
-
   return (
-    <div ref={ref} className="outline" role="dialog" aria-label="Your messages" onBlur={onBlur} onMouseDown={(event) => event.target !== input.current && event.preventDefault()}>
+    <div ref={ref} className="outline" role="dialog" aria-label="Your messages" onMouseDown={(event) => event.target !== input.current && event.preventDefault()}>
       <input
         ref={input} type="text" role="combobox" value={query} placeholder="Find in your messages" aria-label="Find in your messages" aria-expanded="true" aria-controls="outline-list"
         aria-activedescendant={active === null ? undefined : idOf(active)} spellCheck={false} autoComplete="off" onKeyDown={onKeyDown}

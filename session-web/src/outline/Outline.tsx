@@ -14,8 +14,8 @@ import "./outline.css";
 /** What the list needs of the thread that shows it. */
 export type OutlineView = Pick<FindView, "scroller" | "draw" | "settle" | "pause" | "leave">;
 
-/** How the list closes: the keyboard goes "back" to where it was, or the user went "elsewhere". */
-type Closing = "back" | "elsewhere";
+/** How the list closes: the keyboard goes "back" to where it was, the search takes its place ("replaced"), or the user went "elsewhere". */
+type Closing = "back" | "replaced" | "elsewhere";
 
 const NONE: readonly Entry[] = [];
 /** The room above a message gone to, in the text's size: its time stands there. */
@@ -23,7 +23,7 @@ const ROOM_ABOVE = 1.8;
 /** How far below the top the line being read is, in px, in a page high enough. */
 const READING = 120;
 const MARK_MS = 1600;
-/** The plugin may move the keyboard away from the page and back as the search closes for the list, in ms. */
+/** In the IDE's browser the page loses the keyboard and gets it back at once whenever the plugin gives it to the page, in ms. */
 const BACK_AGAIN = 250;
 
 /** The button at the thread's edge and the list of the user's messages it opens, with the way to each of them. */
@@ -56,6 +56,8 @@ export function Outline({ thread: { turns }, view }: { thread: Thread; view: Out
   };
 
   const show = () => {
+    // Before what it takes the place of closes, so the plugin leaves the keyboard here.
+    post({ type: "outlining", open: true, back: false });
     closeFind();
     before.current = view.scroller().contains(document.activeElement) ? document.activeElement : null;
     const here = readingNow();
@@ -64,13 +66,12 @@ export function Outline({ thread: { turns }, view }: { thread: Thread; view: Out
       setReading(here);
       setOpen(true);
     });
-    post({ type: "outlining", open: true, back: false });
   };
 
   const close = (how: Closing) => {
     flushSync(() => setOpen(false));
     view.pause(false);
-    if (how === "back") {
+    if (how !== "elsewhere") {
       // The browser would go to what is out of sight.
       const scroller = view.scroller();
       const box = before.current?.isConnected && before.current !== scroller ? before.current.getBoundingClientRect() : null;
@@ -89,6 +90,8 @@ export function Outline({ thread: { turns }, view }: { thread: Thread; view: Out
     bring(scroller, () => prompt.getBoundingClientRect().top - scroller.getBoundingClientRect().top, room, view.settle);
     // It is in sight now and stays drawn for that.
     flushSync(() => view.draw(null));
+    // The IDE's browser may leave the place before on the screen.
+    post({ type: "jumped" });
     before.current = null;
     close("back");
     chosen.current = { turn, top: scroller.scrollTop };
@@ -109,11 +112,8 @@ export function Outline({ thread: { turns }, view }: { thread: Thread; view: Out
   const calls = useRef({ toggle, leave, goTo, readingNow, open });
   calls.current = { toggle, leave, goTo, readingNow, open };
   const choose = useCallback((turn: string) => calls.current.goTo(turn), []);
-  const left = useCallback((to: Element) => {
-    if (to !== button.current) calls.current.leave("elsewhere");
-  }, []);
 
-  useEffect(() => onOutline(() => calls.current.toggle()), []);
+  useEffect(() => onOutline(() => calls.current.toggle(), () => calls.current.leave("replaced")), []);
 
   useEffect(() => {
     if (!open) return;
@@ -168,7 +168,7 @@ export function Outline({ thread: { turns }, view }: { thread: Thread; view: Out
       <button ref={button} type="button" className="outline-button" aria-label="Your messages" title="Your messages in this session" aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01M5.5 4h8M5.5 8h8M5.5 12h5" /></svg>
       </button>
-      {open && <MessageList ref={list} entries={entries.current} reading={reading} choose={choose} left={left} />}
+      {open && <MessageList ref={list} entries={entries.current} reading={reading} choose={choose} />}
     </>
   );
 }

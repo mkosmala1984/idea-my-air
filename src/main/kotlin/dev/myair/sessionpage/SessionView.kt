@@ -61,6 +61,7 @@ import dev.myair.store.Homes
 import dev.myair.store.Profile
 import dev.myair.store.SessionSettingsStore
 import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.event.MouseWheelEvent
 import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
@@ -142,9 +143,11 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** A diagram covers the page, and Escape closes it. */
     private var enlarged = false
 
-    private val find = ThreadFind(this, { page }, this)
+    private val pageFocus = PageFocus<Component>()
 
-    private val outline = ThreadOutline(this) { page }
+    private val find = ThreadFind(this, pageFocus, { page }, this)
+
+    private val outline = ThreadOutline(this, pageFocus) { page }
 
     /** The warning on top is the one about [MyAirSettings.appearanceProblem]. */
     private var lookWarned = false

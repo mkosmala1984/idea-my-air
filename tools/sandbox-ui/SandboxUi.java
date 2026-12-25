@@ -348,7 +348,8 @@ public class SandboxUi {
 
     /** A page in JCEF knows a key by the codes Windows gave it, which only events of the keyboard carry. */
     private static KeyEvent scanned(KeyEvent event) {
-        int[] codes = Map.of(KeyEvent.VK_ESCAPE, new int[]{27, 1}, KeyEvent.VK_TAB, new int[]{9, 15}, KeyEvent.VK_ENTER, new int[]{13, 28}).get(event.getKeyCode());
+        int[] codes = Map.of(KeyEvent.VK_ESCAPE, new int[]{27, 1}, KeyEvent.VK_TAB, new int[]{9, 15}, KeyEvent.VK_ENTER, new int[]{13, 28},
+            KeyEvent.VK_UP, new int[]{38, 72}, KeyEvent.VK_DOWN, new int[]{40, 80}, KeyEvent.VK_PAGE_UP, new int[]{33, 73}, KeyEvent.VK_PAGE_DOWN, new int[]{34, 81}).get(event.getKeyCode());
         if (codes == null) return event;
         set(event, "rawCode", codes[0]);
         set(event, "scancode", codes[1]);

@@ -40,7 +40,7 @@ sealed interface PageRequest {
     /** The list of the user's messages opened, and takes the keyboard, or closed; with [back] the keyboard goes back to where it was. */
     data class Outlining(val open: Boolean, val back: Boolean) : PageRequest
 
-    /** The search went to another place of the thread. */
+    /** The search or the list of messages went to another place of the thread. */
     data object Jumped : PageRequest
 
     /** Escape was pressed in the page and nothing there took it. */
