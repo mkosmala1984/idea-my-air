@@ -8,6 +8,7 @@ import dev.myair.service.ClaudeSessionsService
 import dev.myair.service.NEW_SESSION_TITLE
 import dev.myair.store.Profile
 import dev.myair.store.ProfileStore
+import dev.myair.store.SessionForkStore
 import java.nio.file.Path
 
 /**
@@ -27,7 +28,7 @@ class ClaudeSessionFileSystem : DeprecatedVirtualFileSystem(), NonPhysicalFileSy
         val profile = ProfileStore.getInstance().find(ref.profile)
             // Removed since the tab was saved: its directory is unknown, and the pane says so instead of starting ([SessionPane]).
             ?: return ClaudeSessionVirtualFile(ref.sessionId, ref.cwd, ref.project, Profile(ref.profile, Path.of("")), NEW_SESSION_TITLE, emptyList(), restored = true, look = ref.look)
-        return ClaudeSessionVirtualFile(ref.sessionId, ref.cwd, ref.project, profile, NEW_SESSION_TITLE, restartArgs(ref.sessionId, profile.dir), restored = true, look = ref.look)
+        return ClaudeSessionVirtualFile(ref.sessionId, ref.cwd, ref.project, profile, NEW_SESSION_TITLE, restartArgs(ref.sessionId, profile.dir, SessionForkStore.getInstance().read(ref.sessionId)), restored = true, look = ref.look)
     }
 
     override fun refresh(asynchronous: Boolean) {}

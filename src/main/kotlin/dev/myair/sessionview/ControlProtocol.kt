@@ -11,16 +11,26 @@ sealed interface SessionStart {
 
     data class New(override val sessionId: String) : SessionStart
     data class Resume(override val sessionId: String) : SessionStart
+
+    /**
+     * A new session that begins with the conversation of [source] up to its transcript's line [upTo]. Only a stream-json
+     * process heeds that line, and it writes the new transcript, with [title], only with the first message.
+     */
+    data class Fork(override val sessionId: String, val source: String, val upTo: String, val title: String) : SessionStart
+
+    /** How claude's command line names the session. */
+    val args: List<String> get() = when (this) {
+        is New -> listOf("--session-id", sessionId)
+        is Resume -> listOf("--resume", sessionId)
+        is Fork -> listOf("--session-id", sessionId, "--resume", source, "--fork-session", "--resume-session-at", upTo, "--name", title)
+    }
 }
 
 /** The arguments of a stream-json session; [extra] are those of the session's configuration (`--model`, `--append-system-prompt` ...). */
 fun streamArgs(start: SessionStart, extra: List<String> = emptyList()): List<String> = listOf(
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--permission-prompt-tool", "stdio", "--replay-user-messages",
-) + when (start) {
-    is SessionStart.New -> listOf("--session-id", start.sessionId)
-    is SessionStart.Resume -> listOf("--resume", start.sessionId)
-} + extra
+) + start.args + extra
 
 class ImageAttachment(val mediaType: String, val bytes: ByteArray)
 
@@ -39,6 +49,9 @@ data class AppliedSettings(val model: String, val effort: String?)
 
 /** What `system/init` says at the start of every turn. [terminalCommands] work only in claude's terminal UI. */
 data class SessionInfo(val sessionId: String, val model: String, val permissionMode: String, val terminalCommands: List<String>)
+
+/** What claude says of bringing files back: [files] it changed since, or the [problem] that keeps it from doing so. */
+data class FilesBack(val files: List<String>, val problem: String?)
 
 data class QuestionOption(val label: String, val description: String)
 
@@ -69,6 +82,35 @@ internal object ControlProtocol {
     }
 
     fun request(id: String, request: JsonObject) = json("type" to "control_request", "request_id" to id, "request" to request)
+
+    fun rewind(target: String, last: String) = json(
+        "subtype" to "rewind_conversation", "target_message_uuid" to target, "last_seen_user_message_uuid" to last,
+        "interrupt_if_running" to true, "replaces_restart" to true,
+    )
+
+    /** A refusal comes as a success that rewound nothing. */
+    fun rewound(response: JsonObject) {
+        if (response.flag("rewound")) return
+        val reason = response.string("reason")
+        throw RewindRefused(REFUSALS[reason] ?: "Claude refused: ${response.string("error") ?: reason ?: response}")
+    }
+
+    private val REFUSALS = mapOf(
+        "stale_target" to "Claude has read another message meanwhile. Try again.",
+        "target_not_found" to "Claude does not have this message any more.",
+        "turn_running" to "Claude still works on an answer. Try again when it has stopped.",
+        "commands_queued" to "Claude still has messages waiting. Try again when it has read them.",
+        "open_elsewhere" to "Another program has this session open.",
+        "persist_failed" to "Claude could not write to the session's transcript.",
+        "state_changed" to "The conversation has changed meanwhile. Try again.",
+    )
+
+    fun cancelled(response: JsonObject): List<String> = response["cancelled"]?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty()
+
+    fun filesBack(response: JsonObject) = FilesBack(
+        response["filesChanged"]?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty(),
+        if (response.flag("canRewind")) null else response.string("error") ?: "Claude does not say why",
+    )
 
     fun answer(id: String, response: JsonObject) =
         json("type" to "control_response", "response" to json("subtype" to "success", "request_id" to id, "response" to response))

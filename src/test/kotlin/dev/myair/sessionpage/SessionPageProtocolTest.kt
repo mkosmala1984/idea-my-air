@@ -42,6 +42,9 @@ class SessionPageProtocolTest {
         "enlarged" to """{"type":"enlarged","open":true}""" to PageRequest.Enlarged(true),
         "interrupt" to """{"type":"interrupt"}""" to PageRequest.Interrupt,
         "scriptError" to """{"type":"scriptError","message":"m"}""" to PageRequest.ScriptError("m"),
+        "rewind" to """{"type":"rewind","turn":"t"}""" to PageRequest.Rewind("t"),
+        "newSession" to """{"type":"newSession","turn":"t","x":3,"y":4.5}""" to PageRequest.NewSession("t", 3, 4),
+        "promptMenu" to """{"type":"promptMenu","turn":"t","x":3,"y":4}""" to PageRequest.PromptMenu("t", 3, 4),
         "ended" to """{"type":"ended","message":"m"}""" to PageRequest.Ended("m"),
     )
 
@@ -75,7 +78,7 @@ class SessionPageProtocolTest {
         val look = pageLook(SessionAppearance(), true, 14)
         val sent = listOf(
             pageMessage(ThreadChange.Reset(listOf(turn)), true, look), pageMessage(ThreadChange.TurnChanged(turn), true, look),
-            pageMessage(ThreadChange.Delta("t", "a", "x"), true, look), themeMessage(true, look), closeEnlargedMessage(),
+            pageMessage(ThreadChange.Delta("t", "a", "x"), true, look), themeMessage(true, look), closeEnlargedMessage(), pointsMessage(Points(null, "x", "t")),
         ).associateBy { it["type"].asString }
         val expected = table("toPage")
         assertEquals(expected.keySet(), sent.keys)

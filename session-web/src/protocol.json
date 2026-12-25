@@ -6,6 +6,7 @@
     "turn": ["turn"],
     "delta": ["turn", "item", "text"],
     "theme": ["dark", "look"],
+    "points": ["rewind", "newSession", "compacted"],
     "closeEnlarged": []
   },
   "toPlugin": {
@@ -16,6 +17,9 @@
     "copy": ["text"],
     "enlarged": ["open"],
     "interrupt": [],
+    "rewind": ["turn"],
+    "newSession": ["turn", "x", "y"],
+    "promptMenu": ["turn", "x", "y"],
     "scriptError": ["message"],
     "ended": ["message"]
   },

@@ -2,16 +2,17 @@ import { describe, expect, it } from "vitest";
 import { installBridge } from "./bridge";
 import { checkMessage, type PageMessage, type PluginMessage } from "./protocol";
 import { sampleTurns, streamTurn } from "./sample";
-import { PLAIN_LOOK, reduce, type Thread, type ThreadMessage } from "./store";
+import { NO_POINTS, PLAIN_LOOK, reduce, type Thread, type ThreadMessage } from "./store";
 import { text, TIME, tool, turn } from "./testing";
 
-const EMPTY: Thread = { epoch: 0, turns: [], dark: false, look: PLAIN_LOOK };
+const EMPTY: Thread = { epoch: 0, turns: [], dark: false, look: PLAIN_LOOK, points: NO_POINTS };
 const parse = (value: unknown) => checkMessage(JSON.parse(JSON.stringify(value)));
 
 describe("what the plugin sends", () => {
   it("is taken when it is as the contract says", () => {
     expect(() => parse({ type: "reset", turns: sampleTurns(), dark: true, look: PLAIN_LOOK })).not.toThrow();
     expect(() => parse({ type: "theme", dark: true, look: PLAIN_LOOK })).not.toThrow();
+    expect(() => parse({ type: "points", rewind: "why", newSession: null, compacted: null })).not.toThrow();
   });
 
   const whole = turn([tool("a", "Read")]);
@@ -31,6 +32,8 @@ describe("what the plugin sends", () => {
     ["a paste that ends behind the text", { type: "turn", turn: { ...turn([]), prompt: { text: "ab", images: 0, time: TIME, pastes: [{ from: 1, to: 3 }] } } }, /pastes\[0\]\.to is not a number from 1 to 2/],
     ["a width of nothing", { type: "theme", dark: true, look: { ...PLAIN_LOOK, width: 0 } }, /width is not a number/],
     ["an unknown style of messages", { type: "theme", dark: true, look: { ...PLAIN_LOOK, promptStyle: "card" } }, /promptStyle is unknown/],
+    ["points without the last compacted turn", { type: "points", rewind: null, newSession: null }, /no field compacted/],
+    ["a reason that is none", { type: "points", rewind: false, newSession: null, compacted: null }, /points\.rewind is not a string/],
     ["an unknown field of a turn", { type: "turn", turn: { ...whole, model: "opus" } }, /unknown field model/],
     ["an unknown item kind", { type: "turn", turn: { ...whole, items: [{ kind: "image", id: "x" }] } }, /unknown kind "image"/],
     ["an unknown tool state", { type: "turn", turn: turn([{ ...tool("a", "Read"), state: "queued" as never }]) }, /state is unknown/],

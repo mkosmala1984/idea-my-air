@@ -240,5 +240,6 @@ export function showSample(win: Window) {
   const fontSize = Number(options.get("size") ?? 14);
   const look: Look = { ...PLAIN_LOOK, fontSize, width: fontSize * 58, promptStyle: (options.get("prompt") ?? "block") as Look["promptStyle"], promptMarkdown: options.get("markdown") === "1" };
   apply({ type: "reset", turns: count > 0 ? longThread(count) : sampleTurns(), dark, look });
+  apply({ type: "points", rewind: null, newSession: null, compacted: null });
   if (options.get("stream") !== "0") void streamTurn(apply);
 }

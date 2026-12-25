@@ -3,6 +3,7 @@ package dev.myair.editor
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import dev.myair.store.ForkOrigin
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
@@ -60,8 +61,11 @@ class SessionTabUrlTest {
 
     @Test
     fun `a session with a transcript resumes, one closed before its first message starts again under its id`(@TempDir home: Path) {
+        val fork = ForkOrigin("s1", "line", "Fork: a", ownPrompt = false)
+        assertEquals(listOf("--session-id", id, "--resume", "s1", "--fork-session", "--resume-session-at", "line", "--name", "Fork: a"), restartArgs(id, home, fork))
         assertEquals(listOf("--session-id", id), restartArgs(id, home))
         home.resolve("projects/E--dev-a").createDirectories().resolve("$id.jsonl").createFile()
         assertEquals(listOf("--resume", id), restartArgs(id, home))
+        assertEquals(listOf("--resume", id), restartArgs(id, home, fork))
     }
 }

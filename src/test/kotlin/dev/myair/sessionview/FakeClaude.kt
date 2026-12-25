@@ -32,6 +32,9 @@ object FakeClaude {
 
     private var effort = "medium"
 
+    /** Messages sent with the text "wait", never taken up. */
+    private val held = ArrayList<String>()
+
     @JvmStatic
     fun main(args: Array<String>) {
         while (true) {
@@ -48,10 +51,20 @@ object FakeClaude {
                             say(ControlProtocol.answer(id, json()))
                         }
                         "get_settings" -> say(ControlProtocol.answer(id, json("applied" to json("model" to "fake", "effort" to effort))))
+                        // Refuses a rewind to "gone", as claude does: a success that rewound nothing.
+                        "rewind_conversation" -> {
+                            val target = request.required("target_message_uuid")
+                            say(ControlProtocol.answer(id, if (target == "gone") json("rewound" to false, "error" to "no such message", "reason" to "target_not_found") else json("rewound" to true)))
+                        }
+                        "rewind_files" -> say(ControlProtocol.answer(id, JsonParser.parseString(
+                            if (request.required("user_message_id") == "gone") """{"canRewind":false,"error":"No file checkpoint found for this message."}""" else """{"canRewind":true,"filesChanged":["a.kt"],"insertions":1,"deletions":0}""",
+                        ).asJsonObject))
                         "set_model" -> say(ControlProtocol.refusal(id, "no such model"))
                         "interrupt" -> {
                             say(json("type" to "control_cancel_request", "request_id" to "r1"))
-                            say(ControlProtocol.answer(id, json()))
+                            val back = if (request.flag("cancel_queued")) held.toList().also { held.clear() } else emptyList()
+                            back.forEach { say(json("type" to "command_lifecycle", "command_uuid" to it, "state" to "cancelled")) }
+                            say(ControlProtocol.answer(id, json("cancelled" to com.google.gson.JsonArray().apply { back.forEach(::add) })))
                         }
                     }
                 }
@@ -64,6 +77,10 @@ object FakeClaude {
                     "crash" -> {
                         System.err.println("zażółć: out of luck")
                         System.exit(7)
+                    }
+                    "wait" -> say(json("type" to "command_lifecycle", "command_uuid" to line.required("uuid"), "state" to "queued")).also { held += line.required("uuid") }
+                    "start" -> say(json("type" to "command_lifecycle", "command_uuid" to line.required("uuid"), "state" to "started")).also {
+                        say(json("type" to "result", "subtype" to "success", "uuid" to "r-${line.required("uuid")}"))
                     }
                     "hang" -> Thread.sleep(60_000)
                     else -> say(json("type" to "heard", "text" to text, "env" to System.getenv().keys.filter { it.startsWith("CLAUDE") }.sorted().joinToString()))

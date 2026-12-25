@@ -31,7 +31,14 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private var echo: Pair<String, Prompt>? = null
 
     /** The turn of a message that joined another one's, by the uuid of the message. */
-    private val merged = HashMap<String, String>()
+    private val merged = LinkedHashMap<String, String>()
+
+    /** The last turn whose message claude knows only from the summary a compaction made of it, null when there is none. */
+    var compacted: String? = null
+        private set
+
+    /** A `/compact` of the transcript, whose own line comes after what it did. */
+    private var compactCommand = false
 
     private val backgroundTasks = HashSet<String>()
 
@@ -83,11 +90,11 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
 
     /**
      * Reads the whole transcript [file] of a session no process runs: a turn without an end counts as interrupted, and what
-     * was rewound is left out.
+     * was rewound is left out. With [upTo] the conversation ends at that line, whatever was said after it.
      */
-    fun load(file: Path): ThreadChange.Reset {
+    fun load(file: Path, upTo: String? = null): ThreadChange.Reset {
         check(byId.isEmpty()) { "the thread already has turns" }
-        val rewound = rewoundLines(file, onProblem)
+        val rewound = rewoundLines(file, onProblem, upTo)
         ClaudeSessionScanner.forEachCompleteLine(file, 0) { line ->
             if (HISTORY_TYPES.none { it in line }) return@forEachCompleteLine
             try {
@@ -269,7 +276,36 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         begin(id, prompt, time)
     }
 
+    /** The uuids of the messages the turn [id] began with, in the order claude read them. */
+    fun messagesOf(id: String): List<String> = listOf(id) + merged.filterValues { it == id }.keys
+
+    /** How many of the background tasks claude told of still run. */
+    val runningTasks: Int get() = backgroundTasks.size
+
+    /** claude forgot the turn [id] and all after it, and stopped what they left running. */
+    fun rewound(id: String): List<ThreadChange> = changes {
+        val gone = byId.keys.dropWhile { it != id }.toSet()
+        check(gone.isNotEmpty()) { "no turn $id to go back to" }
+        byId.keys -= gone
+        toolTurns.values.removeAll { it in gone }
+        merged.values.removeAll { it in gone }
+        if (current in gone) {
+            current = null
+            ending = null
+        }
+        stream = null
+        echo = null
+        finished.clear()
+        backgroundTasks.clear()
+        modelNotices.clear()
+        reset = true
+    }
+
     private fun begin(id: String, prompt: Prompt?, time: Instant) {
+        if (compactCommand && prompt != null) {
+            compactCommand = false
+            if (prompt.text.startsWith("/compact")) compacted = id
+        }
         lastTime = time
         ending = null
         current = id
@@ -542,6 +578,8 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         finished.clear()
         absorbed.clear()
         modelNotices.clear()
+        compacted = null
+        compactCommand = false
         if (kept != null) byId[kept.id] = kept.copy(items = emptyList())
         reset = true
     }
@@ -550,7 +588,10 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         if (line.string("subtype") == "compact_boundary") {
             // After /compact the command's own output says so.
             val metadata = line.obj("compactMetadata") ?: line.obj("compact_metadata")
-            if (metadata?.string("trigger") != "manual") addNotice(uuid, NoticeLevel.INFO, "Conversation compacted", time)
+            val manual = metadata?.string("trigger") == "manual"
+            if (!manual) addNotice(uuid, NoticeLevel.INFO, "Conversation compacted", time)
+            compacted = current ?: byId.keys.lastOrNull()
+            compactCommand = manual
         } else addNotice(uuid, NoticeLevel.INFO, line.required("content"), time)
     }
 

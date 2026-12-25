@@ -898,6 +898,22 @@ class ClaudeSessionScannerTest {
     }
 
     @Test
+    fun `a rewind brings the context back to what it was before the message, and its question waits for nobody`() {
+        fun prompt(uuid: String) = """{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"$uuid"},"uuid":"$uuid",$cwdLine,"timestamp":"2026-10-24T10:00:00Z"}"""
+        fun back(cut: String) = """{"type":"last-prompt","lastPrompt":"x","leafUuid":null,"explicit":true,"rewound":true,"cutUuid":"$cut","sessionId":"s1"}"""
+        fun context(vararg lines: String) = ClaudeSessionScanner(dir).also { write("s1", *lines) }.scan().single().let { it.usage!!.contextTokens to it.usage!!.cache }
+        val first = assistantUsage("m1", input = 1000, cacheCreate = 4000, cacheRead = 0, output = 10, cache1h = 1000)
+        val second = assistantUsage("m2", input = 10, cacheCreate = 0, cacheRead = 90_000, output = 10)
+        val talk = arrayOf(prompt("a"), first, prompt("b"), second)
+        val (whole, cache) = context(*talk)
+        assertEquals(90_010L, whole)
+        // Its lifetime runs from the last request, which read what is left as well.
+        assertEquals(5_000L to cache, context(*talk, back("b")))
+        assertEquals(0L, context(*talk, back("b"), back("a")).first)
+        assertEquals(90_010L, context(*talk, back("b"), prompt("c"), second).first)
+    }
+
+    @Test
     fun `usage aggregates main-conversation tokens, deduplicates streaming chunks by message id across incremental scans, and tracks compactions`() {
         val file = write(
             "s1",

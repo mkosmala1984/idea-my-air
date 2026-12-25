@@ -186,6 +186,9 @@ class SessionInput(
         focusTarget.requestFocusInWindow()
     }
 
+    /** What the session runs with, as far as claude has said. */
+    val runningSettings: RunningSettings get() = chips.running
+
     /** Puts [messages], which were not sent, back in front of what is being written. */
     fun putBack(messages: List<UserMessage>) = composer.putBack(returned(messages, null))
 

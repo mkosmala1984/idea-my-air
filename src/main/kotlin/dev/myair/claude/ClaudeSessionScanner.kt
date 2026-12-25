@@ -268,6 +268,8 @@ class ClaudeSessionScanner(
      */
     data class Messages(val last: Instant?, val model: String?, val effort: String?, val branch: String?, val asks: Boolean) {
         internal fun next(line: Line): Messages {
+            // A question taken back with the message before it waits for nobody.
+            if (rewind(line) != null) return copy(asks = false)
             if (MESSAGE_HINTS.none { it in line }) return this
             val message = message(line.text) ?: return this
             val asks = when {
@@ -322,10 +324,13 @@ class ClaudeSessionScanner(
     /** A request to the model, as `claude` notes it when it sends one; the reply names its [id]. */
     data class Request(val id: String, val time: Instant)
 
+    /** What the context held when a message came, [line] its uuid: a rewind to before it brings that back. */
+    data class Point(val line: String, val contextTokens: Long, val compacted: Boolean)
+
     /**
      * Incremental main-conversation usage state: cumulative token totals, latest context-window size, compaction count,
      * a bounded window of recent `message.id` snapshots for last-write-wins deduplication across streaming chunks, the
-     * prompt [cache], the last [request] and the model set since the last reply.
+     * prompt [cache], the last [request], the model set since the last reply and the [points] a rewind may go back to.
      */
     data class UsageState(
         val inputTokens: Long = 0L,
@@ -342,11 +347,19 @@ class ClaudeSessionScanner(
         val cache: PromptCache? = null,
         val request: Request? = null,
         val modelSet: String? = null,
+        val points: List<Point> = emptyList(),
     ) {
         /** [lastMessage]: the time of the message before [line]. */
         internal fun next(line: Line, lastMessage: Instant?): UsageState {
             if (line.text.startsWith(API_REQUEST)) return copy(request = request(line.text))
+            rewind(line)?.let { cut ->
+                val at = points.indexOfFirst { it.line == cut }
+                val point = line.check(points.getOrNull(at), "rewound to before an unknown message")
+                // The cache stays: every later request read what is left of the conversation again.
+                return copy(contextTokens = point.contextTokens, compactedSinceLastReply = point.compacted, points = points.take(at))
+            }
             if (MODEL_SET in line) modelSet(line)?.let { return copy(modelSet = it) }
+            point(line)?.let { return copy(points = points + Point(it, contextTokens, compactedSinceLastReply)) }
             if (ASSISTANT !in line && COMPACT_BOUNDARY !in line) return this
             return when (val event = parseUsageEvent(line.text)) {
                 null -> this
@@ -389,6 +402,7 @@ class ClaudeSessionScanner(
                 recent = nextRecent,
                 cache = nextCache(reply, known = existing != null, lastMessage),
                 request = request,
+                points = points,
             )
         }
 
@@ -460,6 +474,10 @@ class ClaudeSessionScanner(
         private const val ASSISTANT = "\"type\":\"assistant\""
         private const val COMPACT_BOUNDARY = "\"subtype\":\"compact_boundary\""
         private const val SYNTHETIC = "<synthetic>"
+        private const val USER = "\"type\":\"user\""
+        private const val QUEUED_COMMAND = "\"type\":\"queued_command\""
+        private const val LAST_PROMPT = "{\"type\":\"last-prompt\""
+        private const val REWOUND = "\"rewound\":true"
         private const val API_REQUEST = "{\"type\":\"api-request\","
 
         /** The output of `/model`, a `user` line or a `local_command` one. */
@@ -664,6 +682,23 @@ class ClaudeSessionScanner(
                 val time: Instant,
                 val requestId: String?,
             ) : UsageEvent
+        }
+
+        /** The first line a rewind took out of the conversation, when [line] tells of one. */
+        private fun rewind(line: Line): String? {
+            if (REWOUND !in line || !line.text.startsWith(LAST_PROMPT) || line.json["rewound"]?.asBoolean != true) return null
+            return line.check(line.json["cutUuid"]?.asString, "rewind without cutUuid")
+        }
+
+        /** The uuid of [line] when it is a message a rewind may go back to before. */
+        private fun point(line: Line): String? {
+            val user = USER in line && TOOL_RESULT !in line
+            if (!user && QUEUED_COMMAND !in line || !line.main) return null
+            return when (line.json["type"]?.asString) {
+                "user" -> line.json["uuid"]?.asString
+                "attachment" -> line.json["uuid"]?.asString?.takeIf { line.json.getAsJsonObject("attachment")["type"]?.asString == "queued_command" }
+                else -> null
+            }
         }
 
         /** Reads no further than the time: what was asked follows, and is long. */

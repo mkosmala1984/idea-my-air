@@ -30,6 +30,15 @@ sealed interface PageRequest {
 
     /** Escape was pressed in the page and nothing there took it. */
     data object Interrupt : PageRequest
+
+    /** Go back to before the message of [turn]. */
+    data class Rewind(val turn: String) : PageRequest
+
+    /** Begin a session from the message of [turn]; [x] and [y] are where it was asked, in the page. */
+    data class NewSession(val turn: String, val x: Int, val y: Int) : PageRequest
+
+    /** The menu of the message of [turn], at [x] and [y] in the page. */
+    data class PromptMenu(val turn: String, val x: Int, val y: Int) : PageRequest
     data class ScriptError(val message: String) : PageRequest
 
     /** An error left the page without the thread; only a new page shows it again. */
@@ -42,6 +51,8 @@ sealed interface PageRequest {
             fun string(name: String): String = o[name]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
                 ?: throw IllegalArgumentException("session page message without $name: $json")
             fun fields(vararg names: String) = require(o.keySet() == names.toSet() + "type") { "session page message with other fields than ${names.toList()}: $json" }
+            fun number(name: String): Int = o[name]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble?.toInt()
+                ?: throw IllegalArgumentException("session page message without the number $name: $json")
             return when (val type = string("type")) {
                 "ready" -> Ready.also { fields() }
                 "openUrl" -> fields("url").let { OpenUrl(string("url")) }
@@ -60,6 +71,9 @@ sealed interface PageRequest {
                     Enlarged(open.asBoolean)
                 }
                 "interrupt" -> Interrupt.also { fields() }
+                "rewind" -> fields("turn").let { Rewind(string("turn")) }
+                "newSession" -> fields("turn", "x", "y").let { NewSession(string("turn"), number("x"), number("y")) }
+                "promptMenu" -> fields("turn", "x", "y").let { PromptMenu(string("turn"), number("x"), number("y")) }
                 "scriptError" -> fields("message").let { ScriptError(string("message")) }
                 "ended" -> fields("message").let { Ended(string("message")) }
                 else -> throw IllegalArgumentException("unknown session page message type $type: $json")

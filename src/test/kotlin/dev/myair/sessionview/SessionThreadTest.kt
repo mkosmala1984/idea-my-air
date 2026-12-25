@@ -212,6 +212,57 @@ class SessionThreadTest {
         assertEquals(listOf("one", "two", "three"), prompts(line("a", null, "one"), line("b", "a", "two"), boundary("c", "d"), line("d", "c", "three")))
     }
 
+    private fun rewound(leaf: String?, cut: String) =
+        """{"type":"last-prompt","lastPrompt":"x","leafUuid":${leaf?.let { "\"$it\"" }},"explicit":true,"rewound":true,"cutUuid":"$cut","sessionId":"s"}"""
+
+    @Test fun `a rewind nobody has written after yet has taken the messages out, also the first one`() {
+        val before = arrayOf(line("a", null, "one"), line("b", "a", "two"), line("c", "b", "three"))
+        assertEquals(listOf("one"), prompts(*before, rewound("a", "b")))
+        assertEquals(emptyList(), prompts(*before, rewound(null, "a")))
+        assertEquals(listOf("one", "four"), prompts(*before, rewound("a", "b"), line("d", "a", "four")))
+        assertEquals(listOf("one", "two"), prompts(*before, """{"type":"last-prompt","lastPrompt":"x","leafUuid":"c","sessionId":"s"}""", line("d", "b", "/clear").replace("/clear", "<local-command-caveat>x</local-command-caveat>")))
+    }
+
+    @Test fun `a session begun from a point of another shows it up to there`() {
+        val file = dir.resolve("s.jsonl").apply { writeText(listOf(line("a", null, "one"), line("b", "a", "two"), line("c", "b", "three")).joinToString("\n", postfix = "\n")) }
+        assertEquals(listOf("one", "two"), thread().apply { load(file, upTo = "b") }.turns.map { it.prompt?.text })
+        org.junit.jupiter.api.assertThrows<IllegalStateException> { thread().load(file, upTo = "gone") }
+    }
+
+    @Test fun `going back takes the turn and all after it out, and the thread goes on`() {
+        val thread = thread()
+        Recording("queued").play(thread)
+        val turns = thread.turns
+        assertTrue(turns.size > 1 && turns.last().items.isNotEmpty(), "a recording with a second turn")
+        val change = assertIs<ThreadChange.Reset>(thread.rewound(turns[1].id).single())
+        assertEquals(turns.take(1), change.turns)
+        assertFalse(thread.working)
+        thread.sent("new", "Again", 0, Instant.EPOCH)
+        thread.event(JsonParser.parseString("""{"type":"command_lifecycle","command_uuid":"new","state":"started"}""").asJsonObject)
+        assertEquals(listOf(turns[0].prompt?.text, "Again"), thread.turns.map { it.prompt?.text })
+    }
+
+    @Test fun `going back while claude works on a tool forgets the tool with its turn`() {
+        val thread = thread()
+        fun event(json: String) = thread.event(JsonParser.parseString(json).asJsonObject)
+        thread.sent("u", "Do it", 0, Instant.EPOCH)
+        event("""{"type":"command_lifecycle","command_uuid":"u","state":"started"}""")
+        event("""{"type":"assistant","uuid":"l","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}""")
+        assertTrue(thread.working)
+        assertEquals(emptyList(), assertIs<ThreadChange.Reset>(thread.rewound("u").single()).turns)
+        assertFalse(thread.working)
+    }
+
+    @Test fun `the last turn a compaction covers is known, the command itself among them`() {
+        val thread = thread()
+        val command = line("e", "d", "<command-name>/compact</command-name>")
+        thread.load(dir.resolve("t.jsonl").apply { writeText(listOf(line("a", null, "one"), line("b", "a", "two"), boundary("c", "b"), line("d", "c", "sum", ""","isCompactSummary":true"""), command, line("f", "e", "three")).joinToString("\n", postfix = "\n")) })
+        assertEquals("e", thread.compacted)
+        val automatic = thread()
+        automatic.load(dir.resolve("u.jsonl").apply { writeText(listOf(line("a", null, "one"), line("b", "a", "two"), boundary("c", "b").replace("manual", "auto"), line("f", "c", "three")).joinToString("\n", postfix = "\n")) })
+        assertEquals("b", automatic.compacted)
+    }
+
     @Test fun `parallel tools stay whole though only one of them leads on`() {
         val tools = history("task-while-writing").first().items.filterIsInstance<ToolItem>()
         assertEquals(listOf(ToolState.DONE, ToolState.DONE), tools.map { it.state })

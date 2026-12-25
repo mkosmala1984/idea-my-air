@@ -17,25 +17,28 @@ enum class SessionLook(val title: String) {
 /** A start of `claude` on a session: [flags] of its configuration, and [prompt], its first message, if any. */
 data class SessionLaunch(val start: SessionStart, val flags: List<String>, val prompt: String?) {
     /** As claude's command line, where the message follows `--`. */
-    val args: List<String> get() = when (start) {
-        is SessionStart.New -> listOf("--session-id", start.sessionId)
-        is SessionStart.Resume -> listOf("--resume", start.sessionId)
-    } + flags + (if (prompt == null) emptyList() else listOf("--", prompt))
+    val args: List<String> get() = start.args + flags + (if (prompt == null) emptyList() else listOf("--", prompt))
 }
 
-/** Reads [ClaudeSessionVirtualFile.claudeArgs]: `--session-id` or `--resume` with the id, flags, and maybe `--` with one message. */
+/** Reads [ClaudeSessionVirtualFile.claudeArgs]: the [SessionStart.args], flags, and maybe `--` with one message. */
 fun sessionLaunch(claudeArgs: List<String>): SessionLaunch {
     require(claudeArgs.size >= 2) { "no session in $claudeArgs" }
     val start = when (claudeArgs[0]) {
-        "--session-id" -> SessionStart.New(claudeArgs[1])
+        "--session-id" -> fork(claudeArgs) ?: SessionStart.New(claudeArgs[1])
         "--resume" -> SessionStart.Resume(claudeArgs[1])
         else -> throw IllegalArgumentException("neither a new session nor a resumed one: $claudeArgs")
     }
-    val rest = claudeArgs.drop(2)
+    val rest = claudeArgs.drop(start.args.size)
     val end = rest.indexOf("--")
     if (end < 0) return SessionLaunch(start, rest, null)
     require(rest.size == end + 2) { "not one message after --: $claudeArgs" }
     return SessionLaunch(start, rest.take(end), rest.last())
+}
+
+private fun fork(args: List<String>): SessionStart.Fork? {
+    if (args.getOrNull(2) != "--resume") return null
+    require(args.size >= 9) { "not a whole fork: $args" }
+    return SessionStart.Fork(args[1], args[3], args[6], args[8]).also { require(it.args == args.take(9)) { "not a fork as My Air starts one: $args" } }
 }
 
 /**

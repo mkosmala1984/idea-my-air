@@ -1397,7 +1397,61 @@ async function measuring() {
   await close();
 }
 
-const parts = { looks, measuring, appearance, dragging, lines, prose, messages, continuing, times, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+/** The actions beside the time of a message. */
+async function pointing() {
+  for (const theme of ["light", "dark"]) for (const promptStyle of ["block", "bubble", "plain"]) {
+    const { page, errors, close } = await open(`t=${theme}&stream=0`, { width: 700, height: 600 });
+    await page.evaluate(async ([dark, promptStyle]) => {
+      const time = new Date().toISOString();
+      const turn = (id, text) => ({ id, prompt: { text, images: 2, time, pastes: [] }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", markdown: "Done.", streaming: false }] });
+      send({ type: "reset", dark, look: look({ promptStyle }), turns: [turn("one", "Go"), turn("two", "A message of the user's"), turn("three", "And another")] });
+      send({ type: "points", rewind: null, newSession: null, compacted: "one" });
+      await frame(); await frame();
+    }, [theme === "dark", promptStyle]);
+    const state = () => page.evaluate(() => {
+      const prompt = document.querySelectorAll(".prompt")[1];
+      const actions = prompt.querySelector(".prompt-actions");
+      const box = (e) => { const { left, right, top, bottom } = e.getBoundingClientRect(); return { left, right, top, bottom }; };
+      return {
+        shown: Number(getComputedStyle(actions).opacity), height: document.querySelector(".thread").scrollHeight, actions: box(actions), time: box(prompt.querySelector("time")), block: box(prompt),
+        above: Math.max(...[...document.querySelectorAll(".turn")[0].querySelectorAll("*")].filter((e) => !e.closest(".sr-only")).map((e) => e.getBoundingClientRect().bottom)),
+      };
+    });
+    const rest = await state();
+    // From the message to the button, over the gap between them.
+    await page.mouse.move((rest.block.left + rest.block.right) / 2, (rest.block.top + rest.block.bottom) / 2);
+    await page.waitForTimeout(200);
+    const over = await state();
+    const buttons = page.locator(".prompt").nth(1).locator(".prompt-action");
+    await buttons.first().hover();
+    await page.waitForTimeout(200);
+    const tip = await buttons.first().evaluate((b) => getComputedStyle(b, "::after").content);
+    await shot(page, `${theme}-${promptStyle}-actions`);
+    await buttons.first().click();
+    await page.mouse.click((rest.block.left + rest.block.right) / 2, (rest.block.top + rest.block.bottom) / 2, { button: "right" });
+    const asked = await page.evaluate(() => posted.filter((m) => m.type !== "ready").map((m) => `${m.type} ${m.turn}`));
+    await page.mouse.move(1, 1);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.waitForTimeout(200);
+    const gone = await state();
+    await buttons.nth(1).focus();
+    await page.waitForTimeout(200);
+    const focused = await state();
+    check(`${theme} ${promptStyle}: the actions show under the pointer and with the focus, beside the time, and move and cover nothing`,
+      rest.shown === 0 && over.shown === 1 && gone.shown === 0 && focused.shown === 1 && [over, focused].every((s) => s.height === rest.height) && over.actions.right <= over.time.left && over.actions.bottom <= over.block.top && over.actions.top >= over.above,
+      { rest, over: over.shown, gone: gone.shown, focused: focused.shown });
+    check(`${theme} ${promptStyle}: they name themselves and ask for their message, as the right button does`, tip === '"Rewind to here"' && asked.join() === "rewind two,promptMenu two", { tip, asked });
+    const covered = page.locator(".prompt").first().locator(".prompt-action").first();
+    await covered.hover();
+    await page.waitForTimeout(200);
+    const inside = await covered.evaluate((b) => { const box = b.getBoundingClientRect(); return { reason: b.dataset.tip, sideways: document.querySelector(".scroller").scrollWidth - document.querySelector(".scroller").clientWidth, top: box.top }; });
+    await shot(page, `${theme}-${promptStyle}-actions-off`);
+    check(`${theme} ${promptStyle}: one that is off says why, within the page; no errors`, /compacted/.test(inside.reason) && inside.sideways === 0 && inside.top >= 0 && errors.length === 0, { ...inside, errors });
+    await close();
+  }
+}
+
+const parts = { pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, times, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

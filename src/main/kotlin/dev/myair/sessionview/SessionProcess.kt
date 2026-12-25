@@ -32,6 +32,9 @@ data class ProcessEnd(val exitCode: Int, val requested: Boolean, val stderr: Str
 
 open class ControlRequestFailed(message: String) : RuntimeException(message)
 
+/** claude left the conversation as it was. */
+class RewindRefused(message: String) : ControlRequestFailed(message)
+
 /** The process ended before it answered, which [SessionProcess.Listener.ended] tells too. */
 class ClaudeEnded(message: String) : ControlRequestFailed(message)
 
@@ -98,6 +101,19 @@ class SessionProcess(command: List<String>, dir: Path, env: Map<String, String?>
 
     /** Ends the running turn; messages still queued are taken up after it. */
     fun interrupt(): CompletableFuture<Unit> = control(json("subtype" to "interrupt")).thenApply {}
+
+    /** Ends the running turn and takes back the messages still queued; completes with the uuids of those it took back. */
+    fun interruptAll(): CompletableFuture<List<String>> = control(json("subtype" to "interrupt", "cancel_queued" to true)).thenApply(ControlProtocol::cancelled)
+
+    /**
+     * Takes the conversation back to before the message [target], ending a running turn, and stops the background tasks.
+     * [last] is the last message of the conversation: claude refuses when it has read another one since. Fails with [RewindRefused].
+     */
+    fun rewind(target: String, last: String): CompletableFuture<Unit> = control(ControlProtocol.rewind(target, last)).thenApply(ControlProtocol::rewound)
+
+    /** Brings the files claude's tools changed since the message [target] back as they were; with [dryRun] only tells which. */
+    fun rewindFiles(target: String, dryRun: Boolean): CompletableFuture<FilesBack> =
+        control(json("subtype" to "rewind_files", "user_message_id" to target, "dry_run" to dryRun)).thenApply(ControlProtocol::filesBack)
 
     /** Completes with the model claude resolved [model] to. */
     fun setModel(model: String): CompletableFuture<String> = control(json("subtype" to "set_model", "model" to model)).thenApply { it.required("model") }

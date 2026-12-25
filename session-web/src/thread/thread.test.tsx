@@ -18,6 +18,46 @@ afterEach(() => {
 const PATCH = { file: "E:/x/Scanner.kt", hunks: [{ oldStart: 7, newStart: 7, lines: [" a", "-b", "+c", "+d"] }] };
 const work = () => page.root.querySelector<HTMLElement>(".work .fold")!;
 
+describe("the actions at a message", () => {
+  const action = (name: RegExp, message = 0) => [...page.root.querySelectorAll(".prompt")[message].querySelectorAll<HTMLElement>(".prompt-action")].find((b) => name.test(b.getAttribute("aria-label")!))!;
+  const free = { type: "points", rewind: null, newSession: null, compacted: null } as const;
+  const asked = () => page.posted.filter((m) => m.type !== "ready");
+
+  it("ask the plugin for their turn", () => {
+    page.reset(turn([]), turn([], { id: "u" }));
+    page.apply(free);
+    act(() => action(/^Rewind to here$/, 1).click());
+    act(() => action(/^New session from here$/).click());
+    expect(asked()).toEqual([{ type: "rewind", turn: "u" }, { type: "newSession", turn: "t", x: 0, y: 0 }]);
+  });
+
+  it("say why they are off, and then ask for nothing", () => {
+    page.reset(turn([]), turn([], { id: "u" }));
+    page.apply({ ...free, newSession: "Claude is still starting", compacted: "t" });
+    expect(action(/^Rewind/).getAttribute("aria-label")).toMatch(/not possible: The conversation was compacted/);
+    expect(action(/^Rewind/, 1).getAttribute("aria-disabled")).toBe("false");
+    act(() => action(/^Rewind/).click());
+    act(() => action(/^New session/, 1).click());
+    expect(action(/^New session/, 1).dataset.tip).toBe("Claude is still starting");
+    expect(asked()).toEqual([]);
+  });
+
+  it("stay as they are through another thread, and a turn nobody prompted has none", () => {
+    page.apply(free);
+    page.reset(turn([text("a", "Woken.")], { prompt: null }), turn([], { id: "u" }));
+    expect(page.root.querySelectorAll(".prompt-action")).toHaveLength(2);
+    expect(action(/^Rewind/).getAttribute("aria-disabled")).toBe("false");
+  });
+
+  it("are in the menu of the message, at the pointer", () => {
+    page.reset(turn([]));
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 12, clientY: 34 });
+    act(() => void page.root.querySelector(".prompt-text")!.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+    expect(asked()).toEqual([{ type: "promptMenu", turn: "t", x: 12, y: 34 }]);
+  });
+});
+
 describe("a turn's tool work", () => {
   const tools = [tool("1", "Read"), tool("2", "Read"), tool("3", "Bash"), tool("4", "mcp__x__y"), tool("5", "Bash", { state: "denied" })];
 

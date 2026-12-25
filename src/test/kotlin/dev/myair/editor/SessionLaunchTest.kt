@@ -28,8 +28,24 @@ class SessionLaunchTest {
     }
 
     @Test
+    fun `a session begun from another's conversation asks for it until it has a transcript, and never after`() {
+        val fork = SessionLaunch(SessionStart.Fork("s2", "s1", "line", "Fork: a"), listOf("--model", "haiku"), null)
+        assertEquals(listOf("--session-id", "s2", "--resume", "s1", "--fork-session", "--resume-session-at", "line", "--name", "Fork: a", "--model", "haiku"), fork.args)
+        assertEquals(fork, sessionLaunch(fork.args))
+        assertEquals(fork, relaunch(fork, "s2", hasTranscript = false))
+        assertEquals(listOf("--resume", "s2", "--model", "haiku"), relaunch(fork, "s2", hasTranscript = true).args)
+        assertEquals(listOf("--session-id", "s3", "--model", "haiku"), relaunch(fork, "s3", hasTranscript = false).args)
+    }
+
+    @Test
+    fun `a title tells the session it began from, once`() {
+        assertEquals("Fork: a", forkTitle("a"))
+        assertEquals("Fork: a", forkTitle(forkTitle("a")))
+    }
+
+    @Test
     fun `arguments of another form throw`() {
-        for (bad in listOf(emptyList(), listOf("--resume"), listOf("--bg", "x"), listOf("--resume", "s", "--"), listOf("--resume", "s", "--", "a", "b")))
+        for (bad in listOf(listOf("--session-id", "a", "--resume", "b"), emptyList(), listOf("--resume"), listOf("--bg", "x"), listOf("--resume", "s", "--"), listOf("--resume", "s", "--", "a", "b")))
             assertThrows<IllegalArgumentException>("$bad") { sessionLaunch(bad) }
     }
 

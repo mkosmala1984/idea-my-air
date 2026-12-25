@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ActionsContext } from "./actions";
 import { DarkContext, isEnlarged } from "./figures";
 import type { Bridge } from "./bridge";
+import { PointsContext, usePoints } from "./thread/points";
 import type { Turn } from "./protocol";
 import type { ThreadStore } from "./store";
 import { SelectionCopy } from "./thread/SelectionCopy";
@@ -38,11 +39,14 @@ export function App({ store, bridge }: { store: ThreadStore; bridge: Bridge }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [bridge]);
 
+  const points = usePoints(thread);
   return (
     <ActionsContext.Provider value={actions}>
       <div className="sr-only" role="status">{news}</div>
       <DarkContext.Provider value={thread.dark}>
-        <ThreadView key={thread.epoch} thread={thread} />
+        <PointsContext.Provider value={points}>
+          <ThreadView key={thread.epoch} thread={thread} />
+        </PointsContext.Provider>
       </DarkContext.Provider>
       <SelectionCopy on={thread.look.copySelection} />
     </ActionsContext.Provider>

@@ -54,7 +54,33 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
     fun withTurns(action: (List<Turn>) -> Unit) = synchronized(lock) { action(thread.turns) }
 
     /** Shows the transcript of a session no process runs. Reads the whole file, so never on the EDT. */
-    fun load(transcript: Path) = synchronized(lock) { listener.changed(listOf(thread.load(transcript))) }
+    fun load(transcript: Path, upTo: String? = null) = synchronized(lock) { listener.changed(listOf(thread.load(transcript, upTo))) }
+
+    /** As [SessionThread.compacted]. */
+    val compacted: String? get() = synchronized(lock) { thread.compacted }
+
+    /** As [SessionThread.runningTasks]. */
+    val runningTasks: Int get() = synchronized(lock) { thread.runningTasks }
+
+    /** As [SessionThread.messagesOf]. */
+    fun messagesOf(turn: String): List<String> = synchronized(lock) { thread.messagesOf(turn) }
+
+    /**
+     * Takes the conversation back to before [turn], whose message has the line [target] in the transcript. A running turn is
+     * interrupted, and messages not read yet come back with the result, also when claude refuses the rest.
+     */
+    fun rewind(turn: String, target: String): CompletableFuture<Rewind> {
+        val (process, unread, last) = synchronized(lock) { Triple(process, LinkedHashMap(waiting), checkNotNull(thread.turns.lastOrNull { it.prompt != null }) { "no message to go back to" }.id) }
+        val cancelled = if (unread.isEmpty()) CompletableFuture.completedFuture(emptyList()) else process.interruptAll()
+        return cancelled.thenCompose { back ->
+            // On the thread that reads claude's output, so what comes after the answer finds the thread cut.
+            process.rewind(target, last).thenApply { synchronized(lock) { tell(thread.rewound(turn)) } }.handle { _, e ->
+                // One claude read in the meantime went with the turn it started.
+                if (e == null) Rewind(unread.values.toList(), null)
+                else Rewind(unread.filterKeys { it in back }.values.toList(), generateSequence(e) { it.cause }.last())
+            }
+        }
+    }
 
     /** Starts the session's process, once per host: [command] is the executable with [streamArgs]. */
     fun start(command: List<String>, dir: Path, env: Map<String, String?>): CompletableFuture<SessionCapabilities> = synchronized(lock) {
@@ -76,6 +102,9 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
 
     /** Ends the process, interrupting a running turn. The session may be started elsewhere once this completes. */
     fun close(grace: Duration = Duration.ofSeconds(5)): CompletableFuture<ProcessEnd> = process.close(interrupt = working, grace)
+
+    /** What came of a [rewind]: [unread] messages nobody has read, and why claude left the conversation as it was, if it did. */
+    class Rewind(val unread: List<UserMessage>, val refused: Throwable?)
 
     private fun tell(changes: List<ThreadChange>) {
         if (changes.isNotEmpty()) listener.changed(changes)

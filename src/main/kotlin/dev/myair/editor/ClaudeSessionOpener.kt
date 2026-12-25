@@ -29,6 +29,7 @@ import dev.myair.reviewview.ReviewOpener
 import dev.myair.reviewview.ReviewTabs
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.service.NEW_SESSION_TITLE
+import dev.myair.sessionview.SessionStart
 import dev.myair.store.Profile
 import dev.myair.store.ProfileStore
 import dev.myair.tabs.HostWindow
@@ -183,12 +184,15 @@ object ClaudeSessionOpener {
         title: String = NEW_SESSION_TITLE,
         focus: Boolean = true,
         startImmediately: Boolean = false,
+        look: SessionLook = MyAirSettings.getInstance().sessionLook,
+        start: SessionStart = SessionStart.New(id),
     ) {
+        require(start.sessionId == id) { "session $id to start as ${start.sessionId}" }
         folderId?.let { ClaudeSessionsService.getInstance().updateFolders(ChangeSource.UI) { folders -> folders.assign(id, it) } }
         val file = ClaudeSessionVirtualFile(
-            id, cwd, sessionProject, profile, title, listOf("--session-id", id) + args,
+            id, cwd, sessionProject, profile, title, start.args + args,
             planStart = plan, disabledMcpServers = disabledMcpServers, startImmediately = startImmediately,
-            look = MyAirSettings.getInstance().sessionLook,
+            look = look,
         )
         openTab(project, file, focus)
         val mgr = FileEditorManagerEx.getInstanceEx(project)
