@@ -69,8 +69,7 @@ export function estimate(turn: Turn, width: number, fontSize: number): number {
   for (const item of turn.items) {
     if (item.kind === "text") height += lines(item.markdown) * line;
     else if (item.kind === "notice") height += lines(item.text) * line + fontSize;
-    else if (item.state === "error") height += fontSize * 12;
-    else if (item.patch) height += Math.min(20, item.patch.hunks.reduce((n, h) => n + h.lines.length + 1, 0)) * line + fontSize * 4;
+    else if (item.patch && item.state === "done") height += Math.min(20, item.patch.hunks.reduce((n, h) => n + h.lines.length + 1, 0)) * line + fontSize * 4;
   }
   return Math.round(height);
 }

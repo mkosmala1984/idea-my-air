@@ -486,7 +486,7 @@ async function lines() {
       return { steps, counts, sideways: scroller().scrollWidth - scroller().clientWidth };
     }, change);
     check(`${width} ${font}: a step is one line, its name whole up to half of it, its state in sight`,
-      steps.steps.length === 7 && steps.steps.every((s) => s.ok) && !steps.steps[0].cut && steps.steps[3].cut && steps.counts && steps.sideways === 0, steps);
+      steps.steps.length === 6 && steps.steps.every((s) => s.ok) && !steps.steps[0].cut && steps.steps[3].cut && steps.counts && steps.sideways === 0, steps);
     if (font === "mono") await shot(page, `lines-steps-${width}`);
   }
 

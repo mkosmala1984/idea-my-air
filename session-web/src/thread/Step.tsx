@@ -6,9 +6,9 @@ import { useFold } from "./folds";
 
 const STATE_WORDS = { running: "running", done: null, error: "failed", denied: "denied" } as const;
 
-/** One tool call: a line that opens to its input and result. [place] tells apart the places it is shown at. */
-export function Step({ turn, tool, place, byDefault = false }: { turn: string; tool: ToolItem; place: string; byDefault?: boolean }) {
-  const [open, toggle] = useFold(`${turn}/${tool.id}/${place}`, byDefault);
+/** One tool call: a line that opens to its input and result. */
+export function Step({ turn, tool }: { turn: string; tool: ToolItem }) {
+  const [open, toggle] = useFold(`${turn}/${tool.id}`);
   const state = STATE_WORDS[tool.state];
   return (
     <div className={`step ${tool.state}`}>

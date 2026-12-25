@@ -2,19 +2,20 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 
 export class Folds {
-  private open = new Map<string, boolean>();
+  private open = new Set<string>();
   private listeners = new Set<() => void>();
 
   /** [onToggle] hears of a toggle before the page changes for it. */
   constructor(private readonly onToggle: () => void = () => {}) {}
 
-  isOpen(key: string, byDefault: boolean): boolean {
-    return this.open.get(key) ?? byDefault;
+  isOpen(key: string): boolean {
+    return this.open.has(key);
   }
 
   set(key: string, open: boolean) {
     this.onToggle();
-    this.open.set(key, open);
+    if (open) this.open.add(key);
+    else this.open.delete(key);
     this.listeners.forEach((listener) => listener());
   }
 
@@ -26,10 +27,10 @@ export class Folds {
 
 export const FoldsContext = createContext<Folds | null>(null);
 
-export function useFold(key: string, byDefault = false): [boolean, () => void] {
+export function useFold(key: string): [boolean, () => void] {
   const folds = useContext(FoldsContext);
   if (!folds) throw new Error("no FoldsContext around this component");
-  const open = useSyncExternalStore(folds.subscribe, () => folds.isOpen(key, byDefault));
-  const toggle = useCallback(() => folds.set(key, !folds.isOpen(key, byDefault)), [folds, key, byDefault]);
+  const open = useSyncExternalStore(folds.subscribe, () => folds.isOpen(key));
+  const toggle = useCallback(() => folds.set(key, !folds.isOpen(key)), [folds, key]);
   return [open, toggle];
 }

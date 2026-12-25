@@ -54,13 +54,18 @@ describe("a turn's tool work", () => {
     expect(work().textContent).toContain("Working for 24 s");
   });
 
-  it("shows a failed step open in the thread, and lets the reader close it", () => {
-    page.reset(turn([tool("1", "Bash", { state: "error", result: "Exit code 1", truncated: true })]));
-    const step = page.root.querySelector(".failed-step")!;
-    expect(step.textContent).toContain("Exit code 1");
-    expect(step.textContent).toContain("Cut");
-    act(() => step.querySelector("button")!.click());
-    expect(step.textContent).not.toContain("Exit code 1");
+  it("keeps failed and denied steps in the fold, closed, marked and in their order", () => {
+    const patch = { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["+a"] }] };
+    page.reset(turn([tool("1", "Bash", { state: "error", result: "Exit code 1", truncated: true }), tool("2", "Read"), tool("3", "Edit", { state: "error", patch }), tool("4", "Bash", { state: "denied" })]));
+    expect(page.root.querySelector(".step, .fig")).toBeNull();
+    expect(page.root.textContent).not.toContain("Exit code 1");
+    expect(work().textContent).toContain("2 failed, 1 denied");
+    act(() => work().click());
+    expect([...page.root.querySelectorAll(".step")].map((s) => s.querySelector(".mark")?.textContent ?? "")).toEqual(["failed", "", "failed", "denied"]);
+    expect(page.root.textContent).not.toContain("Exit code 1");
+    page.click(/Bash 1/);
+    expect(page.root.textContent).toContain("Exit code 1");
+    expect(page.root.textContent).toContain("Cut");
   });
 
   it("asks for a step's file at the line it was read from", () => {

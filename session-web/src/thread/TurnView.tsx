@@ -65,14 +65,13 @@ function useHigher(long: boolean) {
   return [ref, long && higher] as const;
 }
 
-/** What stands in the thread itself: of the tool work only what the reader should not miss, the rest is in [Work]. */
+/** What stands in the thread itself: of the tool work only the edits made, the rest is in [Work]. */
 function ItemView({ turn, item }: { turn: string; item: Item }) {
   switch (item.kind) {
     case "text": return <Guard source={item.markdown}><Markdown text={item.markdown} streaming={item.streaming} /></Guard>;
     case "notice": return <div className={`notice ${item.level}`}>{item.level === "error" && <b>Error: </b>}{item.text}</div>;
     case "tool":
-      if (item.state === "error") return <div className="failed-step"><Step turn={turn} tool={item} place="thread" byDefault /></div>;
-      return item.patch && item.state !== "denied" ? <DiffView turn={turn} item={item.id} patch={item.patch} /> : null;
+      return item.patch && item.state === "done" ? <DiffView turn={turn} item={item.id} patch={item.patch} /> : null;
   }
 }
 
@@ -93,7 +92,7 @@ function Work({ turn }: { turn: Turn }) {
           {count("denied") > 0 && <span className="warn">{`, ${count("denied")} denied`}</span>}
         </span>
       </button>
-      {open && <div className="steps">{tools.map((tool) => <Step key={tool.id} turn={turn.id} tool={tool} place="work" />)}</div>}
+      {open && <div className="steps">{tools.map((tool) => <Step key={tool.id} turn={turn.id} tool={tool} />)}</div>}
     </div>
   );
 }
