@@ -45,7 +45,7 @@ class SessionPageProtocolTest {
         "openFile" to """{"type":"openFile","path":"a.kt","line":3}""" to PageRequest.OpenFile("a.kt", 3),
         "openDiff" to """{"type":"openDiff","turn":"t","item":"i"}""" to PageRequest.OpenDiff("t", "i"),
         "openTurnDiff" to """{"type":"openTurnDiff","turn":"t","path":"E:\\a.kt"}""" to PageRequest.OpenTurnDiff("t", "E:\\a.kt"),
-        "openImage" to """{"type":"openImage","turn":"t","index":1}""" to PageRequest.OpenImage("t", 1),
+        "openImage" to """{"type":"openImage","turn":"t","item":"i","index":1}""" to PageRequest.OpenImage("t", "i", 1),
         "copy" to """{"type":"copy","text":"x"}""" to PageRequest.Copy("x"),
         "enlarged" to """{"type":"enlarged","open":true}""" to PageRequest.Enlarged(true),
         "finding" to """{"type":"finding","open":true}""" to PageRequest.Finding(true),
@@ -68,11 +68,12 @@ class SessionPageProtocolTest {
         }
         assertEquals(PageRequest.OpenFile("a.kt", null), PageRequest.parse("""{"type":"openFile","path":"a.kt","line":null}"""))
         assertEquals(PageRequest.OpenTurnDiff("t", null), PageRequest.parse("""{"type":"openTurnDiff","turn":"t","path":null}"""))
+        assertEquals(PageRequest.OpenImage("t", null, 0), PageRequest.parse("""{"type":"openImage","turn":"t","item":null,"index":0}"""))
     }
 
     @Test
     fun `an unknown message, a missing field and one too many are refused`() {
-        for (bad in listOf("""{"type":"run","command":"x"}""", """{"type":"openUrl"}""", """{"type":"copy","text":3}""", """{"type":"copy","text":"x","more":1}""", """{"type":"openFile","path":"a"}""", """{"type":"openTurnDiff","turn":"t"}""", """{"type":"openTurnDiff","turn":"t","path":1}""", """{"type":"openImage","turn":"t","index":"1"}""", """{"type":"openImage","turn":"t","index":0.5}""", """{"type":"finding","open":"yes"}""", """{"type":"outlining","open":true}"""))
+        for (bad in listOf("""{"type":"run","command":"x"}""", """{"type":"openUrl"}""", """{"type":"copy","text":3}""", """{"type":"copy","text":"x","more":1}""", """{"type":"openFile","path":"a"}""", """{"type":"openTurnDiff","turn":"t"}""", """{"type":"openTurnDiff","turn":"t","path":1}""", """{"type":"finding","open":"yes"}""", """{"type":"outlining","open":true}""", """{"type":"openImage","turn":"t","item":null,"index":"1"}""", """{"type":"openImage","turn":"t","item":null,"index":0.5}""", """{"type":"openImage","turn":"t","index":0}""", """{"type":"openImage","turn":"t","item":2,"index":0}"""))
             assertThrows<IllegalArgumentException>(bad) { PageRequest.parse(bad) }
     }
 
@@ -144,6 +145,18 @@ class SessionPageProtocolTest {
         assertEquals("Image, 24 Dec 18.57.png", name(null))
         assertEquals("Image 2 of 2, 24 Dec 18.57.png", name(null, null))
         assertEquals("Image #3, 24 Dec 18.57.png", name(3))
+    }
+
+    @Test
+    fun `an opened image of a tool's result is named after its place in the turn and its file or tool`() {
+        fun tool(id: String, name: String, file: String?, images: Int) =
+            ToolItem(id, name, "", ToolState.DONE, JsonObject().apply { file?.let { addProperty("file_path", it) } }, images = List(images) { null })
+        val time = Instant.parse("2026-12-24T18:57:03Z")
+        val read = tool("a", "Read", "C:\\shots\\the panel.v2.png", 1)
+        val shots = tool("b", "mcp__browser__take/shots", null, 2)
+        val turn = Turn("t", null, TurnState.DONE, time, time, listOf(read, TextItem("x", "m", false), shots))
+        assertEquals("Image 1, the panel.v2, 24 Dec 18.57.jpg", imageName(turn, read, 0, "jpg", ZoneOffset.UTC))
+        assertEquals("Image 3, takeshots, 24 Dec 18.57.png", imageName(turn, shots, 1, "png", ZoneOffset.UTC))
     }
 
     @Test

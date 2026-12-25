@@ -69,11 +69,12 @@ Turn   { id, prompt: { text, images: (number | null)[], time, pastes: [{ from, t
 File   { path, shown, state: "changed" | "created" | "deleted", added: number | null, removed: number | null }
 Item   { kind: "text", id, markdown, streaming }
        { kind: "tool", id, name, summary, state: "running" | "done" | "error" | "denied",
-         input, result: string | null, truncated, patch: { file, hunks: [{ oldStart, newStart, lines }] } | null }
+         input, result: string | null, truncated, patch: { file, hunks: [{ oldStart, newStart, lines }] } | null,
+         images: (number | null)[] }
        { kind: "notice", id, level: "info" | "wake" | "task" | "compact" | "error", text, short: string | null }
 ```
 
-`images` has an entry for each image of the message: the number of claude's mark for it in the text (`[Image #3]`), or null when it is not certain which mark is its own. `pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. A notice of level `wake` (a message) or `task` (work of claude's own that ended) says what made claude work without a prompt and starts its turn; `short` stands for a long `text` until the notice is opened. One of level `compact` marks where the conversation was compacted. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
+`images` has an entry for each image of the message: the number of claude's mark for it in the text (`[Image #3]`), or null when it is not certain which mark is its own. `pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. A notice of level `wake` (a message) or `task` (work of claude's own that ended) says what made claude work without a prompt and starts its turn; `short` stands for a long `text` until the notice is opened. One of level `compact` marks where the conversation was compacted. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true. A result has `[image]` in place of each image, and the tool's `images` says where each of them begins in `result` (UTF-16 units, in order), or null for one behind the cut.
 
 `changes` is null while the turn works and when it is not known to have changed a file. `path` is as claude named it, `shown` from the session's folder on when the file is in it. `added` and `removed` are the lines of the whole turn, both null when they are not known. `partial` is true when something ran that may have changed files claude does not record; the page then says that some may be missing.
 
@@ -104,7 +105,7 @@ Look   { fontFamily: string | null, fontSize, textColor: "#rrggbb" | null,
 
 Page to plugin, `window.mySessionPost(json)`:
 
-- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `openTurnDiff { turn, path | null }` (what the turn changed in one file of its list, or in all), `openImage { turn, index }` (from 0, of the images of the turn's prompt), `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), `finding { open }` (the search opened, and takes the keyboard, or closed), `outlining { open, back }` (the list of the user's messages opened, and takes the keyboard, or closed; with `back` the keyboard goes back to where it was, else the user took it elsewhere), `rewind { turn }`, `newSession { turn, x, y }` and `promptMenu { turn, x, y }` (at that place of the page, in CSS pixels), each with its `type`.
+- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `openTurnDiff { turn, path | null }` (what the turn changed in one file of its list, or in all), `openImage { turn, item: string | null, index }` (from 0, of the images in the result of the tool `item`, or of the turn's prompt when it is null), `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), `finding { open }` (the search opened, and takes the keyboard, or closed), `outlining { open, back }` (the list of the user's messages opened, and takes the keyboard, or closed; with `back` the keyboard goes back to where it was, else the user took it elsewhere), `rewind { turn }`, `newSession { turn, x, y }` and `promptMenu { turn, x, y }` (at that place of the page, in CSS pixels), each with its `type`.
 
 ## Order of work
 

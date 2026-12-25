@@ -50,6 +50,7 @@ import dev.myair.sessionview.SessionCapabilities
 import dev.myair.sessionview.SessionHost
 import dev.myair.sessionview.SessionInfo
 import dev.myair.sessionview.ThreadChange
+import dev.myair.sessionview.ToolImage
 import dev.myair.sessionview.ToolItem
 import dev.myair.sessionview.UserMessage
 import dev.myair.sessionview.UnknownNews
@@ -493,15 +494,18 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     private fun openImage(request: PageRequest.OpenImage) {
         val project = tab.project
         val host = checkNotNull(host) { "no session to take an image from" }
-        val prompt = host.turns.firstOrNull { it.id == request.turn }?.prompt
-        val image = checkNotNull(prompt?.images?.getOrNull(request.index)) { "no image ${request.index} in turn ${request.turn}" }
+        val turn = checkNotNull(host.turns.firstOrNull { it.id == request.turn }) { "no turn ${request.turn} to take an image from" }
+        val tool = request.item?.let { id -> checkNotNull(turn.items.firstOrNull { it.id == id } as? ToolItem) { "no tool $id in turn ${turn.id}" } }
+        val image = if (tool == null) turn.prompt?.images?.getOrNull(request.index) else ToolImage(tool.id, request.index, tool.images.size).takeIf { it.index in tool.images.indices }
+        checkNotNull(image) { "no image $request" }
         inBackground {
             val opened = try {
                 host.openImage(image, tab::transcripts)
             } catch (e: NoImage) {
                 return@inBackground edt { notify(e.message!!) }
             }
-            val file = PromptImageFile(imageName(prompt, request.index, opened.extension), image, opened)
+            val name = if (tool == null) imageName(turn.prompt!!, request.index, opened.extension) else imageName(turn, tool, request.index, opened.extension)
+            val file = SessionImageFile(name, image, opened)
             edt {
                 if (!project.isDisposed) FileEditorManagerEx.getInstanceEx(project).openFile(file, null, FileEditorOpenOptions(requestFocus = true, reuseOpen = true))
             }

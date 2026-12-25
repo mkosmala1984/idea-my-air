@@ -125,8 +125,8 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
     }
 
     /** What [readImage] reads, or already here when it was sent through this host. Reads files, so never on the EDT; throws [NoImage]. */
-    fun openImage(image: PromptImage, transcripts: () -> List<Path>): OpenedImage =
-        synchronized(lock) { sentImages[image.message] }?.let { checkedImage(it[image.index].bytes) } ?: readImage(transcripts(), image)
+    fun openImage(image: SessionImage, transcripts: () -> List<Path>): OpenedImage =
+        (image as? PromptImage)?.let { synchronized(lock) { sentImages[it.message] } }?.let { checkedImage(it[image.index].bytes) } ?: readImage(transcripts(), image)
 
     /** Ends the process, interrupting a running turn. The session may be started elsewhere once this completes. */
     fun close(grace: Duration = Duration.ofSeconds(5)): CompletableFuture<ProcessEnd> = process.close(interrupt = working, grace)

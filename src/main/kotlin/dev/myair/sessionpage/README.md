@@ -18,7 +18,7 @@ shows it. How it fits together is in `docs/internals/session-view.md`, "The tab"
   `sessionFile(path, dir)`; the plugin's side of `session-web/src/protocol.json`.
 - `ThreadFind.kt`: `ThreadFind(view, page, parent)`, the IDE's Find shortcuts for the page's search, `told(open)`; `FindStep`, `findMessage(step)`, `FindFocus`, who gets the keyboard back.
 - `ThreadOutline.kt`: `ThreadOutline(view, page)`, which opens the page's list of the user's messages (`ask()`) and gives the keyboard back (`told(open, back)`); `outlineMessage()`.
-- `PromptImageFile.kt`: `PromptImageFile`, an image of a message for the image viewer, and its `imageName`.
+- `SessionImageFile.kt`: `SessionImageFile`, an image of a message or of a tool's result for the image viewer, and its `imageName`.
 - `PointActions.kt`: going back to a message and a new session from it; `NewSessionPoint`, what the tab starts. `PointDialogs.kt`: its question and popup. `Points.kt`: `Points`, `pointsOf`,
   `pointsMessage`, `rewindConsequences`, `newSessionSettings`, `keptEffort`: when they are offered and what is said (`Points.COMPACTED` stands in `session-web/src/thread/points.ts` too).
 - `PageQueue.kt`: `PageQueue`, which joins the changes that wait for the page.

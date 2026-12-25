@@ -14,7 +14,11 @@ export interface ToolItem {
   /** The tool's input as Claude wrote it, a JSON object. */
   input: Record<string, unknown>;
   result: string | null; truncated: boolean; patch: Patch | null;
+  /** For each image of the result where its [RESULT_IMAGE] begins in [result], or null when that was cut off. */
+  images: (number | null)[];
 }
+/** What stands in a result for an image. */
+export const RESULT_IMAGE = "[image]";
 /** "wake" and "task" are what made claude work without a prompt, at the start of its turn: a message, or work of its own that ended. "compact": from here on claude knows what was said before from a summary only. [short] stands for a long [text] until opened. */
 export interface NoticeItem { kind: "notice"; id: string; level: "info" | "wake" | "task" | "compact" | "error"; text: string; short: string | null }
 export type Item = TextItem | ToolItem | NoticeItem;
@@ -71,8 +75,8 @@ export type PageMessage =
   | { type: "openDiff"; turn: string; item: string }
   /** What the turn changed in the file at [path] of its list, or in all of them. */
   | { type: "openTurnDiff"; turn: string; path: string | null }
-  /** Image [index], from 0, of the prompt of [turn]. */
-  | { type: "openImage"; turn: string; index: number }
+  /** Image [index], from 0, of the result of tool [item], or, when that is null, of the prompt of [turn]. */
+  | { type: "openImage"; turn: string; item: string | null; index: number }
   | { type: "copy"; text: string }
   /** An enlarged diagram covers the page, or no longer does: Escape is its key meanwhile. */
   | { type: "enlarged"; open: boolean }
@@ -142,6 +146,15 @@ function checkPatch(value: unknown, where: string) {
   });
 }
 
+function checkResultImages(value: unknown, result: unknown, where: string) {
+  let end = 0;
+  list(value, where).forEach((at, i) => {
+    if (at === null) return;
+    if (typeof at !== "number" || at < end || typeof result !== "string" || !result.startsWith(RESULT_IMAGE, at)) fail(`${where}[${i}]`, "is not the place of an image in the result");
+    end = at + RESULT_IMAGE.length;
+  });
+}
+
 function checkItem(value: unknown, where: string): string {
   const item = tagged(value, where, "kind", contract.items);
   is("string", item.id, `${where}.id`);
@@ -156,6 +169,7 @@ function checkItem(value: unknown, where: string): string {
     if (item.result !== null) is("string", item.result, `${where}.result`);
     is("boolean", item.truncated, `${where}.truncated`);
     if (item.patch !== null) checkPatch(item.patch, `${where}.patch`);
+    checkResultImages(item.images, item.result, `${where}.images`);
   } else {
     oneOf(contract.noticeLevels, item.level, `${where}.level`);
     is("string", item.text, `${where}.text`);

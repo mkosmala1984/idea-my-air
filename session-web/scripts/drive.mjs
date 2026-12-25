@@ -37,7 +37,7 @@ async function open(hash, viewport = { width: 1200, height: 900 }) {
     window.live = (markdown, streaming = true) => ({
       id: "x", prompt: { text: "Go on", images: [], time, pastes: [] }, state: streaming ? "working" : "done", started: time, ended: streaming ? null : time,
       items: [
-        { kind: "tool", id: "r", name: "Read", summary: "a.kt", state: "done", input: { file_path: "a.kt" }, result: "text", truncated: false, patch: null },
+        { kind: "tool", id: "r", name: "Read", summary: "a.kt", state: "done", input: { file_path: "a.kt" }, result: "text", truncated: false, patch: null, images: [] },
         { kind: "text", id: "a", markdown, streaming },
       ],
     });
@@ -465,7 +465,7 @@ async function lines() {
     const steps = await page.evaluate(async (change) => {
       const time = new Date().toISOString();
       const long = "R=E:/dev/projects/personal/my-air git -C $R status --short; git -C $R log --oneline -20 ".repeat(4);
-      const tool = (id, name, state, summary = long, patch = null) => ({ kind: "tool", id, name, summary, state, input: { command: long }, result: "x", truncated: false, patch });
+      const tool = (id, name, state, summary = long, patch = null) => ({ kind: "tool", id, name, summary, state, input: { command: long }, result: "x", truncated: false, patch, images: [] });
       const patch = { file: `C:/a/${"VeryLongNameOfAClass".repeat(8)}.kt`, hunks: [{ oldStart: 1, newStart: 1, lines: Array.from({ length: 12 }, () => "+a") }] };
       const items = [tool("a", "Bash", "done"), tool("b", "Bash", "denied"), tool("c", "mcp__idea__my_air_set_brief", "running"), tool("d", "mcp__server__" + "a_very_long_name_".repeat(12), "denied"),
         tool("e", "Bash", "error"), tool("f", "Edit", "done", "short", patch)];
@@ -676,7 +676,7 @@ async function selecting() {
   const time = new Date(2026, 0, 1, 14, 5).toISOString();
   const answer = "First words of the answer.\n\nSecond paragraph here.\n\n```kotlin\nfun a() {\n    b()\n}\n```\n\n| Name | Size |\n|---|---|\n| one | 11 |\n| two | 22 |\n\nLast line of it.";
   const patch = { file: "C:/a/Some.kt", hunks: [{ oldStart: 41, newStart: 41, lines: [" same", "-old", "+new"] }] };
-  const tool = { kind: "tool", id: "e", name: "Edit", summary: "Some.kt", state: "done", input: { file_path: "C:/a/Some.kt" }, result: "result one\n  result two", truncated: false, patch };
+  const tool = { kind: "tool", id: "e", name: "Edit", summary: "Some.kt", state: "done", input: { file_path: "C:/a/Some.kt" }, result: "result one\n  result two", truncated: false, patch, images: [] };
   const turns = [
     { id: "a", prompt: { text: "A question", images: [null, null], time, pastes: [] }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "t", streaming: false, markdown: answer }] },
     { id: "b", prompt: { text: "Another question", images: [], time, pastes: [] }, state: "interrupted", started: time, ended: time, items: [tool, { kind: "text", id: "u", streaming: false, markdown: "Closing words." }] },
@@ -917,7 +917,7 @@ async function continuing() {
     const seen = await page.evaluate(async (change) => {
       const time = new Date().toISOString();
       const text = (markdown) => ({ kind: "text", id: "a", markdown, streaming: false });
-      const tool = { kind: "tool", id: "t", name: "Bash", summary: "ls", state: "done", input: {}, result: "x", truncated: false, patch: null };
+      const tool = { kind: "tool", id: "t", name: "Bash", summary: "ls", state: "done", input: {}, result: "x", truncated: false, patch: null, images: [] };
       const wake = { kind: "notice", id: "w", level: "task", text: `Background task finished: ${"env -u A ./gradlew compileKotlin --rerun ".repeat(9)}`, short: null };
       const turn = (id, items, prompt = null) => ({ id, prompt, state: "done", started: time, ended: time, items });
       const ends = ["A paragraph.", "- a\n- list", "1. a\n\n2. loose list", "```\ncode\n```", "| a |\n|---|\n| 1 |", "> quote"];
@@ -956,7 +956,7 @@ async function hiding() {
   const shown = await page.evaluate(async () => {
     const time = new Date(Date.now() - 60000).toISOString();
     const text = (id, markdown) => ({ kind: "text", id, markdown, streaming: false });
-    const tool = (id, rest) => ({ kind: "tool", id, name: "Bash", summary: "ls", state: "done", input: { command: "ls" }, result: "x\n".repeat(40), truncated: false, patch: null, ...rest });
+    const tool = (id, rest) => ({ kind: "tool", id, name: "Bash", summary: "ls", state: "done", input: { command: "ls" }, result: "x\n".repeat(40), truncated: false, patch: null, images: [], ...rest });
     const edit = tool("e", { name: "Edit", patch: { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["-a", "+b"] }] } });
     const task = { kind: "notice", id: "w", level: "task", text: "Background task finished: cd E:/dev/a && ./gradlew test", short: "Background task finished: ./gradlew test" };
     const turn = (id, items, prompt = null) => ({ id, prompt: prompt && { text: prompt, images: [], time, pastes: [] }, state: "done", started: time, ended: time, items });
@@ -1044,7 +1044,7 @@ async function hiding() {
     await work(false);
     const now = new Date().toISOString(), before = scroller().scrollHeight;
     scroller().scrollTop = scroller().scrollHeight; await frame();
-    const running = (state) => ({ id: "live", prompt: null, state, started: now, ended: state === "done" ? now : null, items: [{ kind: "tool", id: "l", name: "Bash", summary: "secret.sh", state: state === "done" ? "done" : "running", input: {}, result: null, truncated: false, patch: null }] });
+    const running = (state) => ({ id: "live", prompt: null, state, started: now, ended: state === "done" ? now : null, items: [{ kind: "tool", id: "l", name: "Bash", summary: "secret.sh", state: state === "done" ? "done" : "running", input: {}, result: null, truncated: false, patch: null, images: [] }] });
     send({ type: "turn", turn: running("working") }); await frame(); await frame();
     const said = document.querySelector(".now").textContent;
     send({ type: "turn", turn: running("done") }); await frame(); await frame();
@@ -1064,13 +1064,13 @@ async function times() {
   const { page, errors, close } = await open("t=light&stream=0", { width: 1000, height: 1100 });
   await page.evaluate(() => {
     const time = new Date().toISOString(), before = "2026-11-03T08:05:09.000Z";
-    const tool = { kind: "tool", id: "t", name: "Edit", summary: "a.kt", state: "done", input: {}, result: "x", truncated: false, patch: { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["-a", "+b"] }] } };
+    const tool = { kind: "tool", id: "t", name: "Edit", summary: "a.kt", state: "done", input: {}, result: "x", truncated: false, patch: { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["-a", "+b"] }] }, images: [] };
     const words = (n) => "word ".repeat(n).trim();
     window.answers = [];
     // Last lines of every length, so that some are just short enough for the time and some just not.
     for (let n = 1; n < 60; n++) answers.push(["p", [words(n)]]);
     for (const end of ["- a\n- b", `- a\n- ${words(23)}`, `1. ${words(40)}\n\n2. last`, "- [ ] a task", `- a\n  - ${words(21)}`, "```\ncode\n```", "| a | b |\n|---|---|\n| 1 | 2 |", "# Heading", "> a quote", "`code` at the [end](https://example.com)", '```chart\n{"type": "stat", "data": [["a", 1]]}\n```']) answers.push(["other", [`Words.\n\n${end}`]]);
-    answers.push(["edit", ["Done.", tool]], ["work", [{ ...tool, patch: null }]], ["failed", ["Half"], "failed"]);
+    answers.push(["edit", ["Done.", tool]], ["work", [{ ...tool, patch: null, images: [] }]], ["failed", ["Half"], "failed"]);
     window.turns_ = (ended) => answers.map(([, items, state = "done"], i) => ({
       id: `g${i}`, prompt: i % 3 ? null : { text: "And?", images: [], time, pastes: [] }, state: ended ? state : "working", started: ended === "other day" ? before : time, ended: ended ? ended === "other day" ? before : time : null,
       items: items.map((item, j) => typeof item === "string" ? { kind: "text", id: `a${j}`, markdown: item, streaming: false } : item),
@@ -1193,6 +1193,60 @@ async function images() {
     await shot(page, `images-${theme}`);
   }
   check("images: no errors", errors.length === 0, errors);
+  await close();
+}
+
+/** Images of tool results: their count at the step and their places in the result open them; the page itself loads none. */
+async function resultImages() {
+  const { page, requests, errors, close } = await open("t=light&stream=0", { width: 1000, height: 900 });
+  await page.evaluate(() => {
+    const time = new Date().toISOString();
+    const tool = (id, name, summary, result, images, rest) => ({ kind: "tool", id, name, summary, state: "done", input: { path: summary }, result, truncated: false, patch: null, images, ...rest });
+    const long = "a-very-long-path-of-a-screenshot/".repeat(8);
+    window.show = async (more, dark = false) => {
+      send({ type: "reset", dark, look: look(more), turns: [{ id: "t", prompt: { text: "Look at the panel", images: [], time, pastes: [] }, state: "done", started: time, ended: time, items: [
+        tool("none", "Read", long, "text", []), tool("one", "Read", long, "[image]", [0]),
+        tool("two", "mcp__browser__take_screenshots", "", "Not [image]\n[image]\nand the panel alone:\n[image]", [12, 41]),
+        tool("cut", "mcp__browser__batch", long, "log\n".repeat(100) + "[image]", [400, null, null], { truncated: true, state: "error" }), { kind: "text", id: "a", markdown: "Both look right.", streaming: false }] }] });
+      await frame(); await frame();
+    };
+    window.asked = () => posted.filter((m) => m.type === "openImage").map((m) => `${m.item} ${m.index}`);
+    window.steps = () => [...document.querySelectorAll(".step")];
+  });
+  await page.evaluate(() => show());
+  await page.locator(".work .fold").first().click();
+  const rows = () => page.evaluate(() => steps().map((step) => step.getBoundingClientRect().height));
+  const folded = await rows();
+  const counts = await page.evaluate(() => steps().map((step) => step.querySelector(".step-images")?.textContent ?? null));
+  await page.locator(".step-images button", { hasText: "1 image" }).click();
+  await page.locator(".step-images button", { hasText: "2 images" }).click();
+  await page.getByRole("button", { name: "Open image 2 of 2" }).click();
+  const chosen = await page.evaluate(() => ({ asked: asked(), bodies: document.querySelectorAll(".step-body").length, sideways: scroller().scrollWidth - scroller().clientWidth }));
+  const after = await rows();
+  check("result images: a folded step counts them on its one line and opens them without unfolding",
+    String(counts) === ",1 image,2 images,3 images" && String(chosen.asked) === "one 0,two 1" && chosen.bodies === 0 && chosen.sideways === 0 && new Set(folded).size === 1 && String(folded) === String(after), { counts, chosen, folded, after });
+  for (const step of [2, 3]) await page.evaluate(async (i) => { steps()[i].querySelector(".fold").click(); await frame(); }, step);
+  const links = page.locator(".step-body .image-mark");
+  await links.nth(1).click();
+  await links.nth(0).focus();
+  await page.keyboard.press("Enter");
+  await links.nth(4).click();
+  const opened = await page.evaluate(() => {
+    const result = steps()[2].querySelector(".result"), range = document.createRange();
+    range.selectNodeContents(result); getSelection().removeAllRanges(); getSelection().addRange(range);
+    const copied = getSelection().toString(); getSelection().removeAllRanges();
+    return { asked: asked().slice(2), copied, links: document.querySelectorAll(".step-body .image-mark").length };
+  });
+  check("result images: a link stands for each in its place, by mouse and keyboard, behind the cut too, and copies as text",
+    String(opened.asked) === "two 1,two 0,cut 2" && opened.links === 5 && opened.copied === "Not [image]\n[image]\nand the panel alone:\n[image]", opened);
+  for (const [theme, dark] of [["light", false], ["dark", true]]) for (const width of [1000, 420]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(async (dark) => { send({ type: "theme", dark, look: look() }); await frame(); await frame(); }, dark);
+    await shot(page, `result-images-${theme}-${width}`);
+    const sideways = await page.evaluate(() => scroller().scrollWidth - scroller().clientWidth);
+    check(`result images, ${theme}, ${width} wide: nothing runs out of the page`, sideways === 0, sideways);
+  }
+  check("result images: no errors, and nothing is loaded", errors.length === 0 && requests.length === 1, { errors, requests: requests.length });
   await close();
 }
 
@@ -1524,7 +1578,7 @@ async function measuring() {
     const time = new Date().toISOString();
     // Turns that begin with something that has a margin of its own: a text, a notice, a list, a heading, a diff, tool work.
     const starts = ["An answer that begins the turn.", "- a list\n- of points", "# A heading", "> a quote", "```kt\nval a = 1\n```", "| a | b |\n|---|---|\n| 1 | 2 |"];
-    const tool = { kind: "tool", id: "t", name: "Edit", summary: "a.kt", state: "done", input: {}, result: "ok", truncated: false, patch: { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["-a", "+b"] }] } };
+    const tool = { kind: "tool", id: "t", name: "Edit", summary: "a.kt", state: "done", input: {}, result: "ok", truncated: false, patch: { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["-a", "+b"] }] }, images: [] };
     const items = (i) => i % 8 === 6 ? [tool] : i % 8 === 7 ? [{ kind: "notice", id: "n", level: "info", text: "A notice", short: null }] : [{ kind: "text", id: "a", streaming: false, markdown: `${starts[i % 8]}\n\n${"Words of an answer. ".repeat(i * 7 % 90)}` }];
     window.unprompted = (count) => Array.from({ length: count }, (_, i) => ({ id: `u${i}`, prompt: i % 5 ? null : { text: `Prompt ${i}`, images: [], time, pastes: [] }, state: "done", started: time, ended: time, items: items(i) }));
     send({ type: "reset", dark: true, look: look(), turns: unprompted(8) });
@@ -1655,7 +1709,7 @@ async function finding() {
   await page.evaluate(async () => {
     const time = new Date().toISOString();
     send({ type: "turn", turn: { id: "n40", prompt: { text: "Turn forty", images: [], time, pastes: [] }, state: "done", started: time, ended: time, items: [
-      { kind: "tool", id: "s1", name: "Bash", summary: "ls", state: "done", input: { command: "ls" }, result: `${"line\n".repeat(200)}zanzibar\nend`, truncated: false, patch: null },
+      { kind: "tool", id: "s1", name: "Bash", summary: "ls", state: "done", input: { command: "ls" }, result: `${"line\n".repeat(200)}zanzibar\nend`, truncated: false, patch: null, images: [] },
       { kind: "text", id: "a", markdown: "Done here.", streaming: false }] } });
     await frame(); await frame();
   });
@@ -1911,7 +1965,7 @@ async function changedFiles() {
   }
 }
 
-const parts = { outlining, finding, changedFiles, pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+const parts = { outlining, finding, changedFiles, pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, resultImages, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

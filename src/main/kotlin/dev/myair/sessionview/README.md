@@ -26,9 +26,9 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 - `AccountLimits.kt`: `AccountLimits(onProblem, clock)`, those of one account for all its views: `told`, `listen(changed)`, `refresh(changed, ask)`, `askIfDue(ask)`, `event(line)`.
 - `TranscriptPoint.kt`: `transcriptPoint(file, messages, next, onProblem)`: where a message stands in the transcript, for going back and for forks.
 - `Prompt.kt`: `Prompt` (`Prompt.of` reads one with claude's marks around pasted text) and `Paste`.
-- `PromptImages.kt`: `PromptImage` (which image of which message), `readImage(transcripts, image)`, `checkedImage(bytes)`, `OpenedImage`, `NoImage` (why one cannot be shown).
+- `PromptImages.kt`: `SessionImage`, which is a `PromptImage` (which image of which message) or a `ToolImage` (of which tool call's result), `readImage(transcripts, image)`, `checkedImage(bytes)`, `OpenedImage`, `NoImage` (why one cannot be shown).
 - `Turn.kt`: `Turn`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,
-  `pageMessage(change, dark, look, dir)`, `turnJson(turn, dir)`, `MAX_RESULT_CHARS`.
+  `pageMessage(change, dark, look, dir)`, `turnJson(turn, dir)`, `MAX_RESULT_CHARS`, `RESULT_IMAGE` (what stands in a result for an image).
 - `FileChange.kt`: `FileChange` and `FileHunk`, what one tool call did to a file, read from its result. `NetChange.kt`: several of them on one file as one (internal).
 - `TurnChanges.kt`: `TurnChanges` and `ChangedFile` (`Turn.changes`), `shownPath(path, dir)`.
 - `TurnContents.kt`: `turnVersions(turns, id, messages, transcripts, backups)`: what the changed files held before and after a turn (`FileVersions`, `FileContent`).

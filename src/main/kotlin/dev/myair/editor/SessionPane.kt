@@ -289,6 +289,8 @@ class SessionPane(
      * name of a file; pasted, so that no digit in it picks an option should a question come up just now.
      */
     fun append(text: String): Boolean {
+        // Its message field is hidden while the job runs.
+        if (followsJob) return false
         thread?.let { it.append(text); return true }
         val view = view ?: return false
         if (screenLines()?.let(::terminalMode) == null) return false
@@ -303,6 +305,8 @@ class SessionPane(
      * with a digit: at a permission claude opens its prompt for it, in a question it becomes an own answer, not yet given.
      */
     fun place(piece: String): Boolean {
+        // Its message field is hidden while the job runs.
+        if (followsJob) return false
         thread?.let { it.place(piece); return true }
         val view = view ?: return false
         if (screenLines()?.let(::terminalMode) == null) return false

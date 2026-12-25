@@ -568,7 +568,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private fun toolResult(block: JsonObject, details: JsonObject?, denied: Boolean) {
         val id = block.required("tool_use_id")
         val known = tool(id) ?: return onProblem("a result of the unknown tool call $id", IllegalStateException(block.toString().take(300)))
-        val text = resultText(block)
+        val result = Result.of(block)
         val state = when {
             denied -> ToolState.DENIED
             block.flag("is_error") -> ToolState.ERROR
@@ -578,7 +578,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             toolTurns.getValue(id),
             known.copy(
                 state = state,
-                result = text.take(MAX_RESULT_CHARS), truncated = text.length > MAX_RESULT_CHARS, patch = details?.let(::patch),
+                result = result.text, truncated = result.truncated, patch = details?.let(::patch), images = result.images,
                 changes = if (state == ToolState.DONE && details != null) fileChanges(known.name, known.input, details) else emptyList(),
             ),
         )
@@ -722,6 +722,38 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
 
     private fun textId(message: String, number: Int) = "$message:$number"
 
+    /** A tool's result as a [ToolItem] has it. */
+    private class Result(val text: String, val truncated: Boolean, val images: List<Int?>) {
+        companion object {
+            fun of(block: JsonObject): Result {
+                val content = block["content"] ?: return cut("")
+                if (content.isJsonPrimitive) return cut(content.asString)
+                if (!content.isJsonArray) return cut("[${content.asJsonObject.string("type")}]")
+                val text = StringBuilder()
+                val images = ArrayList<Int>()
+                content.asJsonArray.map { it.asJsonObject }.forEachIndexed { i, part ->
+                    if (i > 0) text.append('\n')
+                    when (val type = part.required("type")) {
+                        "text" -> text.append(part.required("text"))
+                        "tool_reference" -> text.append("[tool ${part.string("tool_name")}]")
+                        "image" -> {
+                            images += text.length
+                            text.append(RESULT_IMAGE)
+                        }
+                        else -> text.append("[$type]")
+                    }
+                }
+                return cut(text.toString(), images)
+            }
+
+            private fun cut(text: String, images: List<Int> = emptyList()): Result {
+                // No half of an image's mark is left.
+                val end = images.firstOrNull { it < MAX_RESULT_CHARS && it + RESULT_IMAGE.length > MAX_RESULT_CHARS } ?: MAX_RESULT_CHARS
+                return Result(text.take(end), text.length > end, images.map { at -> at.takeIf { it < end } })
+            }
+        }
+    }
+
     companion object {
         private const val SYNTHETIC = "<synthetic>"
         private const val NO_RESPONSE = "No response requested."
@@ -753,19 +785,6 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
 
         internal fun toolSummary(input: JsonObject): String =
             TranscriptFeed.summarizeToolInput(input) ?: input.objects("questions").firstOrNull()?.string("question").orEmpty()
-
-        private fun resultText(block: JsonObject): String {
-            val content = block["content"] ?: return ""
-            if (content.isJsonPrimitive) return content.asString
-            if (!content.isJsonArray) return "[${content.asJsonObject.string("type")}]"
-            return content.asJsonArray.map { it.asJsonObject }.joinToString("\n") {
-                when (val type = it.required("type")) {
-                    "text" -> it.required("text")
-                    "tool_reference" -> "[tool ${it.string("tool_name")}]"
-                    else -> "[$type]"
-                }
-            }
-        }
 
         private fun patch(details: JsonObject): Patch? {
             val hunks = details.objects("structuredPatch").ifEmpty { return null }
