@@ -9,6 +9,9 @@ import com.intellij.diff.requests.MessageDiffRequest
 import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
+import dev.myair.remarks.RemarkedFile
+import dev.myair.remarks.RemarkedSession
+import dev.myair.remarks.takeRemarks
 import dev.myair.sessionview.ChangedFile
 import dev.myair.sessionview.FileContent
 import dev.myair.sessionview.FileVersions
@@ -35,14 +38,18 @@ fun turnDiff(versions: FileVersions, dir: Path): TurnDiff? {
     )
 }
 
-/** One diff of a file, or a chain of them, as an editor tab. EDT. */
-internal fun turnDiffFile(project: Project, versions: List<FileVersions>, dir: Path): ChainDiffVirtualFile {
+/** One diff of a file of [turn], or a chain of them shown from the [first] on, as an editor tab that takes remarks for [session]. EDT. */
+internal fun turnDiffFile(project: Project, turn: String, versions: List<FileVersions>, session: RemarkedSession, first: Int): ChainDiffVirtualFile {
+    val dir = session.dir
     val requests = versions.map { file ->
-        turnDiff(file, dir)?.let { request(project, file.file, it) }
+        turnDiff(file, dir)?.let { diff ->
+            val whole = file.before != null && file.after != null
+            request(project, file.file, diff).also { takeRemarks(it, project, session, RemarkedFile(turn, file.file.path, shownPath(file.file.path, dir), diff.before, diff.after, whole)) }
+        }
             ?: MessageDiffRequest(shownPath(file.file.path, dir), "Claude recorded that this file was ${file.file.state.wire}, but not its lines.")
     }
     val title = if (versions.size == 1) shownPath(versions[0].file.path, dir).substringAfterLast('/') else "${versions.size} files of a turn"
-    return ChainDiffVirtualFile(SimpleDiffRequestChain(requests), title)
+    return ChainDiffVirtualFile(SimpleDiffRequestChain(requests, first), title)
 }
 
 private fun request(project: Project, file: ChangedFile, diff: TurnDiff): DiffRequest {

@@ -9,7 +9,7 @@ in `docs/internals/session-view.md`.
 ## Interface
 
 - `SessionInput.kt`: `SessionInput(dir, session, drafts, settings, limits, parent, escaped, modelChanged)`, a panel and a `SessionHost.Listener`: `attach(host, session)` before the host
-  starts, `started(capabilities, flags)` or `failed(problem)` after, `insert(text)`, `refreshLooks()`, `settingsKept`, `model`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
+  starts, `started(capabilities, flags)` or `failed(problem)` after, `insert(text)`, `append(text)` (below the draft), `refreshLooks()`, `settingsKept`, `model`, `focusTarget`, `focusRequest()`. `escaped` may take Escape first. Its height follows its
   content, so it goes to the south of a `BorderLayout`.
 - `LimitsLabel.kt`: `accountLimits(profile)`, the `AccountLimits` all views of a profile share. Internal: `limitTexts` and `limitLines`, what the row and the tooltip say (pure), `LimitsLabel` and the `LimitsRow` that gives it the room the chips leave.
 - `TrustCard.kt`: `TrustCard`, the question whether to trust a folder, and `trustQuestion(folder, dir)`.

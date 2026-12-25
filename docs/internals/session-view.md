@@ -229,6 +229,19 @@ Under a turn that has ended stands one line with the files it changed (`ChangedF
 
 `TranscriptMessages` also compares, for real transcripts, the counted lines with a diff of the contents, which come from other fields.
 
+### Remarks on changed lines
+
+In the diff of a turn (not in that of a single edit) the user writes remarks on lines of either side: the mark in the gutter, the platform's "Add Review Comment" (Ctrl+Shift+X, also in the editor's menu) on the line of the caret or the selected ones. The package is `remarks/`; its viewer part is the platform's code review support (`showCodeReview`), which also serves the unified view and the one for a new or deleted file.
+
+- **Kept** per session in `~/.my-air/remarks/<session>.json` (`RemarkStore`), under a file lock as two IDEs may write it. What stands in an open field when its diff closes is kept as a remark. They follow `/clear` to the next id, as the draft does.
+- **Shown again** in every diff of that file and turn. The diff may show less of the file than before, as claude deletes its backups: a remark is found by the lines it quotes, the nearest first, and says so when they are not there.
+- **Which side:** in the unified view a selection may cover both; the side of its last line counts. On the old side "removed" is said only when the turn took any of the lines away.
+- **Not forgotten:** `RemarksBar` above the message field counts those in no message yet, with Put into Message and Show Diff; the toolbar of the diff has the same count and action. Both are of the whole session, not of one file or turn. In the terminal nothing tells of them.
+- **The message** (`remarksMessage`) names file and lines (`src/a.kt:12-14`), quotes them (the ends of more than 40) and says the remark. The numbers are of the file as the turn left it, those of the old side as it was before. The file is compared with that content when the message is written; when it differs, claude is told to go by the quote. A diff of the changed parts alone gives no numbers, as they are not known.
+- **Into the field, not sent** (`PutRemarks`): the session's tab is shown, or opened as from the lists, and the text goes below the draft (`append`), whatever is selected there; a permission or question stays open. The terminal gets one pasted line naming a file in `~/.my-air/messages`, without Enter, and only while claude shows its prompt (`terminalMode`); it cannot be edited there. When no field shows within 30 s a notification says so. Only what went into the field is forgotten.
+
+`editor.putIntoSession` (Add to Claude Session) is not used: it chooses a session by the file, while here the session is known, and does not tell whether the text arrived.
+
 ### The look
 
 One `SessionAppearance` (`sessioninput/Appearance.kt`) for all session views: font family, size and text colour, the code font and the colour of code within the text, the user's messages (block, bubble or plain, background, bold, Markdown), the width, whether claude's work shows, and whether selected text is copied. Colours are set per theme. The defaults follow the IDE: its label font one pixel larger, the theme's colours, 58 font sizes of width.

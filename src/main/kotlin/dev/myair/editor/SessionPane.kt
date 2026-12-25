@@ -275,6 +275,19 @@ class SessionPane(
     }
 
     /**
+     * Puts [text] below what is in the message field, unsent; false while there is none to put it in. The terminal has one
+     * only while claude shows its prompt, never in a question or a permission. As with [send], a long text goes there as the
+     * name of a file; pasted, so that no digit in it picks an option should a question come up just now.
+     */
+    fun append(text: String): Boolean {
+        thread?.let { it.append(text); return true }
+        val view = view ?: return false
+        if (screenLines()?.let(::terminalMode) == null) return false
+        val message = messageToType(text) { PromptFiles.write(Homes.myAir.resolve("messages"), it) }
+        return view.createSendTextBuilder().requireBracketedPasteMode().useBracketedPasteMode().trySend(" $message")
+    }
+
+    /**
      * Sends raw terminal key/escape sequence [raw] (e.g. Enter, Esc, arrows, Ctrl+C); false without a view. A thread knows
      * only Esc and Ctrl+C, which end the running turn, and refuses the others.
      */

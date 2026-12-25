@@ -28,6 +28,8 @@ dependencies {
         bundledModule("intellij.libraries.jcef")
         bundledModule("intellij.platform.vcs.impl")
         bundledModule("intellij.platform.vcs.core")
+        // The gutter, inlays and text field of code reviews, which remarks in a diff use (remarks/).
+        bundledModule("intellij.platform.collaborationTools.shared")
         bundledPlugin("com.intellij.platform.vcs")
         // Optional at runtime (my-air-branch-diff.xml); build it first with idea-branch-diff's buildPlugin.
         localPlugin("E:/dev/projects/personal/idea-branch-diff/build/distributions/branch-diff-tree-0.1.0.zip")

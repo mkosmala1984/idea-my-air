@@ -10,6 +10,8 @@
   <dependencies>
     <module name="intellij.platform.vcs.impl"/>
     <module name="intellij.terminal.frontend"/>
+    <!-- Remarks in the diff of a turn (dev.myair.remarks). -->
+    <module name="intellij.platform.collaborationTools.shared"/>
     <!-- The canvas tab's webview (dev.myair.canvasview). -->
     <module name="intellij.platform.ui.jcef"/>
   </dependencies>
@@ -19,6 +21,7 @@
   <depends optional="true" config-file="my-air-branch-diff.xml">dev.kosmala.branch-diff-tree</depends>
 
   <extensions defaultExtensionNs="com.intellij">
+    <diff.DiffExtension implementation="dev.myair.remarks.RemarksDiffExtension"/>
     <projectCloseHandler implementation="dev.myair.editor.ProjectCloseConfirmation"/>
     <toolWindow id="Claude Sessions" anchor="right" icon="AllIcons.Toolwindows.ToolWindowMessages"
                 factoryClass="dev.myair.toolwindow.SessionsToolWindowFactory"/>
