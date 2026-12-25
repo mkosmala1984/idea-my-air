@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 
 class ScreenTextTest {
     private fun turn(prompt: String, vararg texts: String) = Turn(
-        prompt, Prompt(prompt, 0, Instant.EPOCH), TurnState.WORKING, Instant.EPOCH, null,
+        prompt, Prompt(prompt, emptyList(), Instant.EPOCH), TurnState.WORKING, Instant.EPOCH, null,
         texts.mapIndexed { i, text -> TextItem("$i", text, false) } + ToolItem("t", "Bash", "ls", ToolState.RUNNING, JsonObject()),
     )
     private val request = PermissionRequest("r", "Bash", "t", JsonObject(), emptyList(), "List files", null, null, emptyList())

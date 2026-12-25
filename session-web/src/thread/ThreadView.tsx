@@ -7,6 +7,7 @@ import { Folds, FoldsContext } from "./folds";
 import { KeepPlace } from "./KeepPlace";
 import { watchScrollbars } from "./scrollbars";
 import { TurnView } from "./TurnView";
+import { showsTurn } from "./work";
 import { estimate, parts, rangeAt, widened, type Range } from "./window";
 
 /** How far beyond the viewport turns are drawn, so a scroll finds them ready. */
@@ -46,7 +47,9 @@ export function ThreadView({ thread }: { thread: Thread }) {
   if (resizesTurns(measured.current, look)) heights.current = new Map();
   measured.current = look;
   const width = scroller.current?.clientWidth ?? innerWidth;
-  const heightOf = (turn: Turn) => heights.current.get(turn.id) ?? estimate(turn, Math.min(width, look.width ?? width), look.fontSize);
+  /** Those not shown stay in their place in the list, without height or element. */
+  const shows = turns.map((turn) => showsTurn(turn, look.showWork));
+  const heightOf = (turn: Turn, i: number) => !shows[i] ? 0 : heights.current.get(turn.id) ?? estimate(turn, Math.min(width, look.width ?? width), look.fontSize, look.showWork);
   const all = turns.map(heightOf);
   /** The heights as measured now, not as they were when last drawn: a smaller text would leave a gap in sight. */
   const latest = useRef(() => all);
@@ -160,6 +163,8 @@ export function ThreadView({ thread }: { thread: Thread }) {
     };
   }, [resizes]);
 
+  let position = 0;
+  const positions = shows.map((shown) => (shown ? ++position : position));
   const working = turns.at(-1)?.state === "working";
   return (
     <FoldsContext.Provider value={folds}>
@@ -184,11 +189,12 @@ export function ThreadView({ thread }: { thread: Thread }) {
         }}
       >
         <div className="thread" role="feed" aria-busy={working}>
-          {parts(all, drawn(turns, range, pins)).map((part) => {
+          {parts(all, drawn(turns, shows.lastIndexOf(true), range, pins)).map((part) => {
             if ("gap" in part) return <div key={`gap after ${part.after}`} role="presentation" data-gap style={{ height: part.gap }} />;
             const turn = turns[part.turn];
+            if (!shows[part.turn]) return null;
             return (
-              <Slot key={turn.id} id={turn.id} position={part.turn + 1} count={turns.length} label={labelOf(turn)} prompted={turn.prompt !== null} attach={attach}>
+              <Slot key={turn.id} id={turn.id} position={positions[part.turn]} count={positions.at(-1)!} label={labelOf(turn)} prompted={turn.prompt !== null} attach={attach}>
                 <TurnView turn={turn} />
               </Slot>
             );
@@ -210,9 +216,8 @@ function Slot({ id, position, count, label, prompted, attach, children }: {
   return <article ref={ref} className={prompted ? "turn prompted" : "turn"} data-turn={id} aria-posinset={position} aria-setsize={count} aria-label={label}>{children}</article>;
 }
 
-/** The end of the thread is always drawn, and so is what the reader selected or has the keyboard in. */
-function drawn(turns: readonly Turn[], range: Range, pins: { selection: [string, string] | null; focus: string | null }): Range[] {
-  const end = turns.length - 1;
+/** [end], the last turn that shows, is always drawn, and so is what the reader selected or has the keyboard in. */
+function drawn(turns: readonly Turn[], end: number, range: Range, pins: { selection: [string, string] | null; focus: string | null }): Range[] {
   const ranges = [range, { first: end, last: end }];
   const at = (id: string) => turns.findIndex((turn) => turn.id === id);
   if (pins.selection) {

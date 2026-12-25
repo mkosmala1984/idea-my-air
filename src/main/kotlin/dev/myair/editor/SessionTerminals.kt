@@ -756,6 +756,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     private inner class ViewTab(private val file: ClaudeSessionVirtualFile, private val runtime: Runtime) : SessionViewTab {
         override val project get() = runtime.project
         override val dir get() = file.cwd
+        override fun transcripts() = transcripts(runtime.sessionId ?: file.sessionId, file.profile.dir)
         override fun startAgain() = startAgain(file)
         override fun trust() = trust(file, runtime)
         override fun openInTerminal() = switch(file, SessionLook.TERMINAL)

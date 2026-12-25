@@ -62,15 +62,15 @@ One JSON document per call, as `CanvasBridge` does. Names live in one `protocol.
 A turn:
 
 ```
-Turn   { id, prompt: { text, images: n, time, pastes: [{ from, to }] } | null, state: "working" | "done" | "interrupted" | "failed",
+Turn   { id, prompt: { text, images: (number | null)[], time, pastes: [{ from, to }] } | null, state: "working" | "done" | "interrupted" | "failed",
          started, ended | null, items: Item[] }
 Item   { kind: "text", id, markdown, streaming }
        { kind: "tool", id, name, summary, state: "running" | "done" | "error" | "denied",
          input, result: string | null, truncated, patch: { file, hunks: [{ oldStart, newStart, lines }] } | null }
-       { kind: "notice", id, level: "info" | "wake" | "error", text }
+       { kind: "notice", id, level: "info" | "wake" | "task" | "error", text, short: string | null }
 ```
 
-`pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. A notice of level `wake` says what made claude work without a prompt and starts its turn. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
+`images` has an entry for each image of the message: the number of claude's mark for it in the text (`[Image #3]`), or null when it is not certain which mark is its own. `pastes` are the parts of the prompt's `text` (UTF-16 units, in order, `to` exclusive) that were pasted: the page sets them off and never reads them as Markdown. A notice of level `wake` (a message) or `task` (work of claude's own that ended) says what made claude work without a prompt and starts its turn; `short` stands for a long `text` until the notice is opened. Times are ISO-8601; `input` is the tool's input as JSON; `lines` keep their leading ` `, `+` or `-`; `result` is cut at 20 000 characters and then `truncated` is true.
 
 Plugin to page, `window.mySession.apply(json)`:
 
@@ -85,16 +85,18 @@ How the thread looks, set by the user and resolved by the plugin for the one the
 Look   { fontFamily: string | null, fontSize, textColor: "#rrggbb" | null,
          codeFamily: string | null, codeColor: "#rrggbb" | null,
          promptStyle: "block" | "bubble" | "plain", promptColor: "#rrggbb" | null, promptBold, promptMarkdown,
-         width: number | null, copySelection }
+         width: number | null, copySelection, showWork }
 ```
 
 `copySelection`: text selected in the thread is copied by itself, with the same `copy` message as a Copy button sends.
+
+`showWork`: false hides the tool calls and the notices of level `task`, and with them every finished turn that has nothing else to show; edits, errors and what the turn does at the moment (its kind, without the command) stay.
 
 `fontSize` and `width` are CSS pixels, `width` that of the column with its margins; null is the page's own font, the theme's colour, the whole page. Both sides check every value (a family's characters, a colour's form, a number's range), and the page puts none of them into a style as raw text.
 
 Page to plugin, `window.mySessionPost(json)`:
 
-- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), each with its `type`.
+- `ready`, `openUrl { url }`, `openFile { path, line | null }`, `openDiff { turn, item }`, `openImage { turn, index }` (from 0, of the images of the turn's prompt), `copy { text }`, `scriptError { message }`, `ended { message }` (the page lost the thread), each with its `type`.
 
 ## Order of work
 

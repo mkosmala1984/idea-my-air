@@ -129,7 +129,7 @@ private class Trial(private val dir: Path, parent: Disposable) {
             override fun changed(changes: List<ThreadChange>) {
                 input.changed(changes)
                 val text = started.turns.joinToString("\n\n") { turn ->
-                    "> ${turn.prompt?.text} [images ${turn.prompt?.images}] ${turn.state}\n" + turn.items.joinToString("\n") {
+                    "> ${turn.prompt?.text} [images ${turn.prompt?.images?.size}] ${turn.state}\n" + turn.items.joinToString("\n") {
                         when (it) {
                             is TextItem -> it.markdown
                             is ToolItem -> "${it.name} ${it.state}: ${it.summary}"

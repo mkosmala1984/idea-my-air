@@ -4,8 +4,8 @@ import { beginning, partsOf } from "./prompt";
 
 it("parts what was typed from what was pasted, without the empty lines between them", () => {
   const text = "see\n\n  log\n\nend";
-  expect(partsOf({ text, images: 0, time: TIME, pastes: [{ from: 5, to: 10 }] })).toEqual([{ pasted: false, text: "see" }, { pasted: true, text: "  log" }, { pasted: false, text: "end" }]);
-  expect(partsOf({ text: "", images: 1, time: TIME, pastes: [] })).toEqual([{ pasted: false, text: "" }]);
+  expect(partsOf({ text, images: [], time: TIME, pastes: [{ from: 5, to: 10 }] })).toEqual([{ pasted: false, text: "see" }, { pasted: true, text: "  log" }, { pasted: false, text: "end" }]);
+  expect(partsOf({ text: "", images: [null], time: TIME, pastes: [] })).toEqual([{ pasted: false, text: "" }]);
 });
 
 it("shows the beginning of a paste only when it hides more than its button takes", () => {

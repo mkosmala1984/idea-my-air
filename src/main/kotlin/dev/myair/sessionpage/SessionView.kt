@@ -37,6 +37,7 @@ import dev.myair.sessioninput.TrustCard
 import dev.myair.sessioninput.copyOut
 import dev.myair.sessioninput.showAppearancePopup
 import dev.myair.sessioninput.trustQuestion
+import dev.myair.sessionview.NoImage
 import dev.myair.sessionview.PermissionRequest
 import dev.myair.sessionview.ProcessEnd
 import dev.myair.sessionview.SessionCapabilities
@@ -65,6 +66,9 @@ interface SessionViewTab {
 
     /** The session's directory, which the paths in its answers are relative to. */
     val dir: Path
+
+    /** The files holding the session's transcript. Looks for them on the disk, so never on the EDT. */
+    fun transcripts(): List<Path>
     fun startAgain()
 
     /** The user trusts the folder [SessionView.askTrust] named. */
@@ -318,6 +322,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
             is PageRequest.OpenUrl -> if (isWebUrl(request.url)) BrowserUtil.browse(request.url) else notify("Only http and https links open from a session, not ${request.url}")
             is PageRequest.OpenFile -> openFile(request)
             is PageRequest.OpenDiff -> openDiff(request)
+            is PageRequest.OpenImage -> openImage(request)
             is PageRequest.Copy -> copyOut(request.text)
             is PageRequest.Enlarged -> {
                 enlarged = request.open
@@ -359,6 +364,24 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
                 val diff = SimpleDiffRequest(title, contents.create(project, texts.before, type), contents.create(project, texts.after, type), "Before the edit", "After the edit")
                 FileEditorManagerEx.getInstanceEx(project)
                     .openFile(ChainDiffVirtualFile(SimpleDiffRequestChain(diff), title), null, FileEditorOpenOptions(requestFocus = true, reuseOpen = true, usePreviewTab = true))
+            }
+        }
+    }
+
+    private fun openImage(request: PageRequest.OpenImage) {
+        val project = tab.project
+        val host = checkNotNull(host) { "no session to take an image from" }
+        val prompt = host.turns.firstOrNull { it.id == request.turn }?.prompt
+        val image = checkNotNull(prompt?.images?.getOrNull(request.index)) { "no image ${request.index} in turn ${request.turn}" }
+        inBackground {
+            val opened = try {
+                host.openImage(image, tab::transcripts)
+            } catch (e: NoImage) {
+                return@inBackground edt { notify(e.message!!) }
+            }
+            val file = PromptImageFile(imageName(prompt, request.index, opened.extension), image, opened)
+            edt {
+                if (!project.isDisposed) FileEditorManagerEx.getInstanceEx(project).openFile(file, null, FileEditorOpenOptions(requestFocus = true, reuseOpen = true))
             }
         }
     }

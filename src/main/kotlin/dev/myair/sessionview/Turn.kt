@@ -8,8 +8,8 @@ enum class TurnState(val wire: String) { WORKING("working"), DONE("done"), INTER
 
 enum class ToolState(val wire: String) { RUNNING("running"), DONE("done"), ERROR("error"), DENIED("denied") }
 
-/** [WAKE]: what made claude work without a message of the user, at the start of its turn. */
-enum class NoticeLevel(val wire: String) { INFO("info"), WAKE("wake"), ERROR("error") }
+/** [WAKE] and [TASK]: what made claude work without a message of the user, at the start of its turn; [TASK] is work of its own that ended. */
+enum class NoticeLevel(val wire: String) { INFO("info"), WAKE("wake"), TASK("task"), ERROR("error") }
 
 /** [prompt] is null for a turn no message of the user started, e.g. one a finished background task woke. */
 data class Turn(
@@ -28,7 +28,8 @@ data class ToolItem(
     val result: String? = null, val truncated: Boolean = false, val patch: Patch? = null,
 ) : Item
 
-data class NoticeItem(override val id: String, val level: NoticeLevel, val text: String) : Item
+/** [short] is what a closed line shows instead of [text], when that is long for no use. */
+data class NoticeItem(override val id: String, val level: NoticeLevel, val text: String, val short: String? = null) : Item
 
 data class Patch(val file: String, val hunks: List<Hunk>)
 
@@ -53,7 +54,7 @@ fun pageMessage(change: ThreadChange, dark: Boolean, look: JsonObject): JsonObje
 
 fun turnJson(turn: Turn): JsonObject = json(
     "id" to turn.id,
-    "prompt" to turn.prompt?.let { json("text" to it.text, "images" to it.images, "time" to it.time.toString(), "pastes" to JsonArray().apply { it.pastes.forEach { p -> add(json("from" to p.from, "to" to p.to)) } }) },
+    "prompt" to turn.prompt?.let { json("text" to it.text, "images" to JsonArray().apply { imageNumbers(it.images).forEach(::add) }, "time" to it.time.toString(), "pastes" to JsonArray().apply { it.pastes.forEach { p -> add(json("from" to p.from, "to" to p.to)) } }) },
     "state" to turn.state.wire,
     "started" to turn.started.toString(),
     "ended" to turn.ended?.toString(),
@@ -66,7 +67,7 @@ private fun itemJson(item: Item): JsonObject = when (item) {
         "kind" to "tool", "id" to item.id, "name" to item.name, "summary" to item.summary, "state" to item.state.wire, "input" to item.input,
         "result" to item.result, "truncated" to item.truncated, "patch" to item.patch?.let(::patchJson),
     )
-    is NoticeItem -> json("kind" to "notice", "id" to item.id, "level" to item.level.wire, "text" to item.text)
+    is NoticeItem -> json("kind" to "notice", "id" to item.id, "level" to item.level.wire, "text" to item.text, "short" to item.short)
 }
 
 private fun patchJson(patch: Patch): JsonObject = json(

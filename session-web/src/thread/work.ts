@@ -1,15 +1,16 @@
 // What a turn's tool work comes to in words: the folded line, the line of what runs now, times.
 import type { Item, ToolItem, Turn } from "../protocol";
 
-interface Kind { one: string; many: string; doing: string }
+/** [alone] is [doing] without the tool's name and what it works on. */
+interface Kind { one: string; many: string; doing: string; alone: string }
 
-const READ: Kind = { one: "read", many: "reads", doing: "Reading" };
-const SEARCH: Kind = { one: "search", many: "searches", doing: "Searching" };
-const COMMAND: Kind = { one: "command", many: "commands", doing: "Running" };
-const EDIT: Kind = { one: "edit", many: "edits", doing: "Editing" };
-const WEB: Kind = { one: "web lookup", many: "web lookups", doing: "Looking up" };
-const AGENT: Kind = { one: "agent", many: "agents", doing: "Waiting for agent" };
-const OTHER: Kind = { one: "other tool call", many: "other tool calls", doing: "Using" };
+const READ: Kind = { one: "read", many: "reads", doing: "Reading", alone: "Reading a file" };
+const SEARCH: Kind = { one: "search", many: "searches", doing: "Searching", alone: "Searching" };
+const COMMAND: Kind = { one: "command", many: "commands", doing: "Running", alone: "Running a command" };
+const EDIT: Kind = { one: "edit", many: "edits", doing: "Editing", alone: "Editing a file" };
+const WEB: Kind = { one: "web lookup", many: "web lookups", doing: "Looking up", alone: "Looking something up on the web" };
+const AGENT: Kind = { one: "agent", many: "agents", doing: "Waiting for agent", alone: "Waiting for an agent" };
+const OTHER: Kind = { one: "other tool call", many: "other tool calls", doing: "Using", alone: "Using a tool" };
 
 /** The tools with a word of their own; any other, an MCP server's above all, is a tool call. */
 const KINDS: Record<string, Kind> = {
@@ -40,12 +41,23 @@ export function showsInThread(item: Item): boolean {
   return item.kind !== "tool" || item.patch !== null && item.state === "done";
 }
 
-/** What the turn does at this moment. */
-export function activity(turn: Turn): string {
+/** The items of [turn] that stand in the thread; without [showWork] neither the line of its tool work does nor a task that ended. */
+export function shownItems(turn: Turn, showWork: boolean): Item[] {
+  return turn.items.filter((item) => showsInThread(item) && (showWork || item.kind !== "notice" || item.level !== "task"));
+}
+
+/** Whether anything of [turn] shows. One that only worked with tools does not while claude's work is hidden. */
+export function showsTurn(turn: Turn, showWork: boolean): boolean {
+  return showWork || turn.prompt !== null || turn.state !== "done" || shownItems(turn, false).some((item) => item.kind !== "text" || item.markdown.trim() !== "");
+}
+
+/** What the turn does at this moment; without [showWork] only the kind of it. */
+export function activity(turn: Turn, showWork: boolean): string {
   const running = toolsOf(turn).filter((tool) => tool.state === "running");
   const tool = running.at(-1);
   if (tool) {
     const kind = kindOf(tool);
+    if (!showWork) return kind.alone;
     const what = `${kind.doing} ${kind === OTHER ? `${tool.name} ` : ""}${tool.summary}`.trim();
     return running.length > 1 ? `${what} and ${running.length - 1} more` : what;
   }

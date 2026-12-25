@@ -1,5 +1,6 @@
 // Which turns are in the page: those near the viewport and the pinned ones; the rest is gaps of their height.
 import type { Turn } from "../protocol";
+import { shownItems } from "./work";
 import { beginning, isLong, partsOf } from "./prompt";
 
 export interface Range { first: number; last: number }
@@ -58,7 +59,7 @@ export function parts(heights: readonly number[], ranges: readonly Range[]): Par
 const ROOM_BEFORE_PROMPT = 2.25;
 
 /** About how high [turn] will be, in a column [width] wide at [fontSize]; only the scrollbar shows the error. */
-export function estimate(turn: Turn, width: number, fontSize: number): number {
+export function estimate(turn: Turn, width: number, fontSize: number, showWork: boolean): number {
   const line = fontSize * 1.6;
   const perLine = Math.max(20, (width - fontSize * 3) / (fontSize * 0.5));
   const lines = (text: string) => text.split("\n").reduce((n, l) => n + (l === "" ? 0.6 : Math.ceil(l.length / perLine)), 0);
@@ -75,12 +76,12 @@ export function estimate(turn: Turn, width: number, fontSize: number): number {
       }
     }
   }
-  if (turn.items.some((item) => item.kind === "tool")) height += line + fontSize;
-  for (const item of turn.items) {
+  if (showWork && turn.items.some((item) => item.kind === "tool")) height += line + fontSize;
+  for (const item of shownItems(turn, showWork)) {
     if (item.kind === "text") height += lines(item.markdown) * line;
-    else if (item.kind === "notice" && item.level === "wake") height += line;
+    else if (item.kind === "notice" && (item.level === "wake" || item.level === "task")) height += line;
     else if (item.kind === "notice") height += lines(item.text) * line + fontSize;
-    else if (item.patch && item.state === "done") height += Math.min(20, item.patch.hunks.reduce((n, h) => n + h.lines.length + 1, 0)) * line + fontSize * 4;
+    else if (item.patch) height += Math.min(20, item.patch.hunks.reduce((n, h) => n + h.lines.length + 1, 0)) * line + fontSize * 4;
   }
   return Math.round(height);
 }

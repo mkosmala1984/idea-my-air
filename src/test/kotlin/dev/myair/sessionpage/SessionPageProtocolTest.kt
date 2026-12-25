@@ -13,6 +13,7 @@ import dev.myair.sessionview.NoticeLevel
 import dev.myair.sessionview.Paste
 import dev.myair.sessionview.Patch
 import dev.myair.sessionview.Prompt
+import dev.myair.sessionview.PromptImage
 import dev.myair.sessionview.TextItem
 import dev.myair.sessionview.ThreadChange
 import dev.myair.sessionview.ToolItem
@@ -23,6 +24,7 @@ import dev.myair.sessionview.pageMessage
 import org.junit.jupiter.api.assertThrows
 import java.io.File
 import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -38,6 +40,7 @@ class SessionPageProtocolTest {
         "openUrl" to """{"type":"openUrl","url":"https://x.dev"}""" to PageRequest.OpenUrl("https://x.dev"),
         "openFile" to """{"type":"openFile","path":"a.kt","line":3}""" to PageRequest.OpenFile("a.kt", 3),
         "openDiff" to """{"type":"openDiff","turn":"t","item":"i"}""" to PageRequest.OpenDiff("t", "i"),
+        "openImage" to """{"type":"openImage","turn":"t","index":1}""" to PageRequest.OpenImage("t", 1),
         "copy" to """{"type":"copy","text":"x"}""" to PageRequest.Copy("x"),
         "enlarged" to """{"type":"enlarged","open":true}""" to PageRequest.Enlarged(true),
         "interrupt" to """{"type":"interrupt"}""" to PageRequest.Interrupt,
@@ -58,7 +61,7 @@ class SessionPageProtocolTest {
 
     @Test
     fun `an unknown message, a missing field and one too many are refused`() {
-        for (bad in listOf("""{"type":"run","command":"x"}""", """{"type":"openUrl"}""", """{"type":"copy","text":3}""", """{"type":"copy","text":"x","more":1}""", """{"type":"openFile","path":"a"}"""))
+        for (bad in listOf("""{"type":"run","command":"x"}""", """{"type":"openUrl"}""", """{"type":"copy","text":3}""", """{"type":"copy","text":"x","more":1}""", """{"type":"openFile","path":"a"}""", """{"type":"openImage","turn":"t","index":"1"}""", """{"type":"openImage","turn":"t","index":0.5}"""))
             assertThrows<IllegalArgumentException>(bad) { PageRequest.parse(bad) }
     }
 
@@ -66,7 +69,7 @@ class SessionPageProtocolTest {
     fun `everything the plugin sends has the names of the contract`() {
         val time = Instant.parse("2026-12-24T10:00:00Z")
         val turn = Turn(
-            "t", Prompt("p", 1, time, listOf(Paste(0, 1))), TurnState.WORKING, time, null,
+            "t", Prompt("p", listOf(PromptImage("t", 0, 1, 3)), time, listOf(Paste(0, 1))), TurnState.WORKING, time, null,
             listOf(
                 TextItem("a", "m", true), NoticeItem("n", NoticeLevel.INFO, "x"),
                 ToolItem("e", "Edit", "s", ToolState.DONE, JsonObject(), patch = Patch("a.kt", listOf(Hunk(1, 1, listOf("+a"))))),
@@ -101,18 +104,27 @@ class SessionPageProtocolTest {
 
     @Test
     fun `the look the page gets has the colours of its theme and the width in pixels, and is as before when nothing is set`() {
-        val plain = """{"fontFamily":null,"fontSize":14,"textColor":null,"codeFamily":null,"codeColor":null,"promptStyle":"block","promptColor":null,"promptBold":false,"promptMarkdown":false,"width":812,"copySelection":true}"""
+        val plain = """{"fontFamily":null,"fontSize":14,"textColor":null,"codeFamily":null,"codeColor":null,"promptStyle":"block","promptColor":null,"promptBold":false,"promptMarkdown":false,"width":812,"copySelection":true,"showWork":true}"""
         assertEquals(JsonParser.parseString(plain), pageLook(SessionAppearance(), true, 14))
         val looks = SessionAppearance(
             "Georgia", 16, ThemeColor(Rgb(0x112233), Rgb(0xDDEEFF)), PromptStyle.BUBBLE, ThemeColor(dark = Rgb(0x000102)), promptBold = true, promptMarkdown = true, width = SessionWidth.FULL,
-            codeFamily = "Consolas", code = ThemeColor(Rgb(0x445566), Rgb(0xAABBCC)), copySelection = false,
+            codeFamily = "Consolas", code = ThemeColor(Rgb(0x445566), Rgb(0xAABBCC)), copySelection = false, showWork = false,
         )
-        val dark = """{"fontFamily":"Georgia","fontSize":16,"textColor":"#ddeeff","codeFamily":"Consolas","codeColor":"#aabbcc","promptStyle":"bubble","promptColor":"#000102","promptBold":true,"promptMarkdown":true,"width":null,"copySelection":false}"""
+        val dark = """{"fontFamily":"Georgia","fontSize":16,"textColor":"#ddeeff","codeFamily":"Consolas","codeColor":"#aabbcc","promptStyle":"bubble","promptColor":"#000102","promptBold":true,"promptMarkdown":true,"width":null,"copySelection":false,"showWork":false}"""
         assertEquals(JsonParser.parseString(dark), pageLook(looks, true, 16))
         val light = pageLook(looks, false, 16)
         assertEquals("#112233", light["textColor"].asString)
         assertEquals("#445566", light["codeColor"].asString)
         assertTrue(light["promptColor"].isJsonNull)
+    }
+
+    @Test
+    fun `an opened image is named after its mark or place and the time of its message`() {
+        fun name(vararg numbers: Int?) = Prompt("p", numbers.mapIndexed { i, n -> PromptImage("t", i, numbers.size, n) }, Instant.parse("2026-12-24T18:57:03Z"))
+            .let { imageName(it, it.images.lastIndex, "png", ZoneOffset.UTC) }
+        assertEquals("Image, 24 Dec 18.57.png", name(null))
+        assertEquals("Image 2 of 2, 24 Dec 18.57.png", name(null, null))
+        assertEquals("Image #3, 24 Dec 18.57.png", name(3))
     }
 
     @Test

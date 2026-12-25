@@ -13,13 +13,14 @@
     "openUrl": ["url"],
     "openFile": ["path", "line"],
     "openDiff": ["turn", "item"],
+    "openImage": ["turn", "index"],
     "copy": ["text"],
     "enlarged": ["open"],
     "interrupt": [],
     "scriptError": ["message"],
     "ended": ["message"]
   },
-  "look": ["fontFamily", "fontSize", "textColor", "codeFamily", "codeColor", "promptStyle", "promptColor", "promptBold", "promptMarkdown", "width", "copySelection"],
+  "look": ["fontFamily", "fontSize", "textColor", "codeFamily", "codeColor", "promptStyle", "promptColor", "promptBold", "promptMarkdown", "width", "copySelection", "showWork"],
   "promptStyles": ["block", "bubble", "plain"],
   "turn": ["id", "prompt", "state", "started", "ended", "items"],
   "prompt": ["text", "images", "time", "pastes"],
@@ -27,11 +28,11 @@
   "items": {
     "text": ["id", "markdown", "streaming"],
     "tool": ["id", "name", "summary", "state", "input", "result", "truncated", "patch"],
-    "notice": ["id", "level", "text"]
+    "notice": ["id", "level", "text", "short"]
   },
   "patch": ["file", "hunks"],
   "hunk": ["oldStart", "newStart", "lines"],
   "turnStates": ["working", "done", "interrupted", "failed"],
   "toolStates": ["running", "done", "error", "denied"],
-  "noticeLevels": ["info", "wake", "error"]
+  "noticeLevels": ["info", "wake", "task", "error"]
 }
