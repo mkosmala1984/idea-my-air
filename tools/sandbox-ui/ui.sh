@@ -15,6 +15,7 @@
 #   ui.sh drop file=C:/tmp/a.png           a file dropped on text field nth=0, without the mouse or the clipboard
 #   ui.sh drop file=C:/tmp/a.txt as=text   the text of the file, as a paste would bring it
 #   ui.sh action id=dev.myair.TrySessionInput    an action by its id
+#   ui.sh edit file=C:/tmp/A.kt lines=10-12   a file (or jar:// address) in a code editor with these lines selected, none without lines
 #   ui.sh size width=600 height=700        resizes a window
 #   ui.sh theme name=Light                 switches the theme; an unknown name lists them
 #   ui.sh shot file=C:/tmp/a.png
