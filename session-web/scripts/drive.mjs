@@ -1617,7 +1617,262 @@ async function pointing() {
   }
 }
 
-const parts = { pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+/** The match gone to: its text, how far it is from the top, and whether the bar or anything else covers it. */
+const matchNow = (page) => page.evaluate(() => {
+  const [range] = CSS.highlights.get("find-current") ?? [];
+  if (!range) return null;
+  const box = range.getBoundingClientRect();
+  const on = document.elementFromPoint(box.left + 2, box.top + box.height / 2);
+  return { text: range.toString().toLowerCase(), top: Math.round(box.top), turn: range.startContainer.parentElement.closest("[data-turn]").dataset.turn, seen: !!on && (on.contains(range.startContainer) || range.startContainer.parentElement.contains(on)) };
+});
+const countNow = (page) => page.locator(".find-count").innerText();
+
+async function finding() {
+  for (const [theme, width] of [["light", 1200], ["dark", 1200], ["light", 420]]) {
+    const { page, errors, close } = await open(`t=${theme}&stream=0`, { width, height: 800 });
+    await page.evaluate(() => send({ type: "find", step: 0 }));
+    await page.keyboard.type("scan");
+    await page.waitForFunction(() => / of /.test(document.querySelector(".find-count").textContent));
+    const first = await matchNow(page);
+    await shot(page, `${theme}-${width}-find`);
+    const fits = await page.evaluate(() => { const box = document.querySelector(".find").getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && scroller().scrollWidth === scroller().clientWidth; });
+    const total = Number((await countNow(page)).split(" of ")[1]);
+    const seen = [];
+    for (let i = 0; i < total; i++) {
+      await page.keyboard.press("Enter");
+      const match = await matchNow(page);
+      seen.push(match?.text === "scan" && match.seen);
+      if (i === 3) await shot(page, `${theme}-${width}-find-step`);
+    }
+    const again = await matchNow(page);
+    check(`${theme} ${width}: every match gone to is in sight and under nothing, and after the last comes the first`, total > 20 && seen.every(Boolean) && again.turn === first.turn && fits && errors.length === 0, { total, missed: seen.flatMap((ok, i) => (ok ? [] : [i])), fits, errors });
+    await close();
+  }
+
+  const { page, errors, close } = await open("t=light&turns=500&stream=0", { width: 1000, height: 800 });
+  // One word only turn 40 has, in the output of a folded step.
+  await page.evaluate(async () => {
+    const time = new Date().toISOString();
+    send({ type: "turn", turn: { id: "n40", prompt: { text: "Turn forty", images: [], time, pastes: [] }, state: "done", started: time, ended: time, items: [
+      { kind: "tool", id: "s1", name: "Bash", summary: "ls", state: "done", input: { command: "ls" }, result: `${"line\n".repeat(200)}zanzibar\nend`, truncated: false, patch: null },
+      { kind: "text", id: "a", markdown: "Done here.", streaming: false }] } });
+    await frame(); await frame();
+  });
+  const start = await page.evaluate(() => ({ drawn: !!document.querySelector('[data-turn="n40"]'), left: left() }));
+  await page.evaluate(() => {
+    window.worst = 0;
+    window.long = new PerformanceObserver((list) => { for (const e of list.getEntries()) worst = Math.max(worst, e.duration); });
+    long.observe({ type: "longtask" });
+  });
+  await page.keyboard.press("Control+f");
+  await page.keyboard.type("zanzibar", { delay: 30 });
+  await page.waitForFunction(() => / of /.test(document.querySelector(".find-count").textContent));
+  const there = await matchNow(page);
+  await shot(page, "find-unloaded-folded");
+  check("a match in a folded step of a turn left out of the page is drawn, opened and shown", !start.drawn && there?.turn === "n40" && there.seen && (await countNow(page)) === "1 of 1", { start, there });
+  const typing = await page.evaluate(() => worst);
+  check("typing does not hold the page up in a thread of 500 turns", typing < 200, { worstTaskMs: typing });
+
+  const steady = await page.evaluate(async () => {
+    const [range] = CSS.highlights.get("find-current");
+    const top = () => range.getBoundingClientRect().top;
+    const before = top();
+    send({ type: "turn", turn: live("A zanzibar") });
+    for (let i = 0; i < 40; i++) { send({ type: "delta", turn: "x", item: "a", text: i % 4 ? " more" : "\n\nzanzibar" }); await frame(); }
+    await new Promise((done) => setTimeout(done, 400));
+    return { moved: Math.abs(top() - before), count: document.querySelector(".find-count").textContent };
+  });
+  check("an answer being written counts on and moves neither the page nor the match", steady.moved < 1 && steady.count === "1 of 12", steady);
+
+  const line = () => page.evaluate(() => { const box = document.querySelector('[data-turn="n40"] .md p')?.getBoundingClientRect(); return box && { top: Math.round(box.top), folds: document.querySelectorAll('[data-turn="n40"] [aria-expanded="true"]').length }; });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  const closed = await line();
+  check("closing puts the folds back and stays at the place", closed?.folds === 0 && closed.top > 0 && closed.top < 800 && (await page.evaluate(() => !document.querySelector(".find") && CSS.highlights.size === 0 && document.activeElement.className === "scroller")), closed);
+
+  await page.evaluate(async () => { scroller().scrollTo(0, 1e9); await frame(); await frame(); });
+  await page.keyboard.press("Control+f");
+  await page.keyboard.press("Control+a");
+  await page.locator(".find input").fill("no such words");
+  await page.evaluate(async () => { for (let i = 0; i < 20; i++) { send({ type: "delta", turn: "x", item: "a", text: "\n\nmore" }); await frame(); } });
+  const waiting = await page.evaluate(() => left());
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(100);
+  check("the end is not followed while the search is open, and is again when it moved nowhere", waiting > 300 && (await page.evaluate(() => left())) <= 2, { waiting });
+
+  await page.evaluate(async () => { scroller().scrollTo(0, 0); await frame(); await frame(); worst = 0; });
+  await page.keyboard.press("Control+f");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("e");
+  await page.waitForFunction(() => / of /.test(document.querySelector(".find-count").textContent));
+  const many = await countNow(page);
+  for (let i = 0; i < 30; i++) await page.keyboard.press("F3");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+F3");
+  await page.waitForTimeout(100);
+  const letters = await page.evaluate(() => ({ worstTaskMs: worst, marked: CSS.highlights.get("find").size, posted: posted.filter((m) => m.type === "copy" || m.type === "scriptError").length }));
+  check("one letter with matches everywhere stays fast, and nothing is copied", letters.worstTaskMs < 250 && letters.posted === 0 && (await countNow(page)).startsWith("28 of "), { many, after: await countNow(page), ...letters });
+  check("finding: no errors", errors.length === 0, errors);
+  await close();
+
+  const hidden = await open("t=dark&stream=0", { width: 1000, height: 800 });
+  await hidden.page.evaluate(async () => { send({ type: "theme", dark: true, look: look({ showWork: false }) }); await frame(); });
+  await hidden.page.evaluate(() => send({ type: "find", step: 0 }));
+  await hidden.page.keyboard.type("up-to-date");
+  await hidden.page.waitForFunction(() => / of /.test(document.querySelector(".find-count").textContent));
+  await shot(hidden.page, "find-hidden-work");
+  const revealed = await hidden.page.evaluate(() => [document.querySelectorAll(".revealed .step").length, document.querySelectorAll(".work").length]);
+  const match = await matchNow(hidden.page);
+  await hidden.page.keyboard.press("Escape");
+  const gone = await hidden.page.evaluate(() => document.querySelectorAll(".revealed").length);
+  check("of hidden work only the step with the match shows, and goes with the search", revealed.join() === "1,0" && match.seen && gone === 0 && hidden.errors.length === 0, { revealed, match, gone });
+  await hidden.close();
+}
+
+/** The message gone to: whose it is, how far below the top it stands and how far it could still go up, whether anything covers it and whether it is marked. */
+const messageNow = (page, turn) => page.evaluate((turn) => {
+  const prompt = document.querySelector(`[data-turn="${turn}"] .prompt`);
+  if (!prompt) return null;
+  const box = prompt.getBoundingClientRect();
+  const time = prompt.querySelector("time").getBoundingClientRect();
+  const on = document.elementFromPoint(box.left + 30, box.top + 8);
+  return { top: Math.round(box.top), time: Math.round(time.top), left: Math.round(left()), seen: prompt.contains(on), marked: prompt.getAnimations().length === 1 };
+}, turn);
+
+async function outlining() {
+  const day = 24 * 3600_000;
+  for (const [theme, width, height] of [["light", 1200, 800], ["dark", 1200, 800], ["light", 360, 640], ["dark", 360, 640], ["dark", 700, 190]]) {
+    const { page, errors, close } = await open(`t=${theme}&stream=0`, { width, height });
+    await page.evaluate(async ([dark, day]) => {
+      const at = (days, minutes) => new Date(Date.now() - days * day + minutes * 60_000).toISOString();
+      const turn = (id, text, time, rest = {}, items = []) => ({ id, prompt: { text, images: [], time, pastes: [], ...rest }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", markdown: "An answer of some lines.\n\n".repeat(6), streaming: false }, ...items] });
+      const log = "2026-12-24 14:01:11 INFO scanned\n2026-12-24 14:01:12 INFO done";
+      const turns = [
+        turn("a", "Why does the session list take so long to load after the IDE starts? It was fast a week ago, and nothing in the project has changed since then.", at(2, 0)),
+        turn("b", "Fix it: the cache first, then the scan in the background.", at(2, 14), { images: [null] }),
+        turn("c", `${log}\n\nWhat does this log say?`, at(1, 0), { pastes: [{ from: 0, to: log.length }] }, [{ kind: "notice", id: "n", level: "compact", text: "Conversation compacted", short: null }]),
+        { ...turn("w", "", at(1, 5)), prompt: null },
+        turn("d", "", at(1, 9), { images: [null, null, null] }),
+        turn("e", "Run the whole test suite.", at(0, 0)),
+        ...Array.from({ length: 12 }, (_, i) => turn(`m${i}`, `Next step ${i + 1}`, at(0, i + 1))),
+      ];
+      send({ type: "reset", dark, look: look({}), turns });
+      await frame(); await frame();
+    }, [theme === "dark", day]);
+    const name = `${theme}-${width}x${height}-outline`;
+    const covered = await page.evaluate(async () => {
+      // Through the whole thread the button stands over nothing but the page's ground.
+      const button = document.querySelector(".outline-button").getBoundingClientRect();
+      let over = 0;
+      const box = document.querySelector(".thread").getBoundingClientRect();
+      for (let top = 0; top < scroller().scrollHeight; top += 150) {
+        scroller().scrollTop = top;
+        await frame();
+        over += [...document.querySelectorAll(".turn *")].filter((e) => !e.closest(".sr-only")).some((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left < button.right - 0.5 && r.right > button.left && r.top < button.bottom && r.bottom > button.top; }) ? 1 : 0;
+      }
+      return { over, inside: button.left >= 0, width: box.width };
+    });
+    await page.evaluate(async () => { scroller().scrollTop = 0; await frame(); });
+    await shot(page, `${name}-closed`);
+    await page.evaluate(async () => { const e = document.querySelector('[data-turn="c"]'); if (e) scroller().scrollTop += e.getBoundingClientRect().top; await frame(); });
+    await page.evaluate(() => send({ type: "outline" }));
+    const opened = await page.evaluate(() => {
+      const [panel, list, reading] = [".outline", ".outline-list", ".outline-row[aria-current]"].map((s) => document.querySelector(s));
+      const [p, r] = [panel, reading].map((e) => e.getBoundingClientRect());
+      return { rows: document.querySelectorAll(".outline-row").length, days: [...document.querySelectorAll(".outline-day")].length, compacted: document.querySelectorAll(".outline-compaction").length, reading: reading.id, inside: p.left >= 0 && p.right <= innerWidth && p.bottom <= innerHeight && p.top >= 0, seen: r.top >= p.top && r.bottom <= p.bottom, sideways: list.scrollWidth - list.clientWidth, thread: document.querySelector(".thread").getBoundingClientRect().width };
+    });
+    await shot(page, name);
+    check(`${theme} ${width}x${height}: the button covers nothing and takes no width, the list lies within the page and shows the place being read`,
+      covered.over === 0 && covered.inside && covered.width === opened.thread && opened.inside && opened.seen && opened.reading === "outline-c" && opened.sideways <= 0 && opened.rows === 17 && opened.days === 3 && opened.compacted === 1, { covered, opened });
+    await page.keyboard.type("log");
+    await shot(page, `${name}-query`);
+    const matches = await page.locator(".outline-row").count();
+    await page.keyboard.press("Enter");
+    const there = await messageNow(page, "c");
+    await shot(page, `${name}-gone`);
+    check(`${theme} ${width}x${height}: Enter goes to the message, at the top, in full sight and marked; no errors`, matches === 1 && there.seen && there.marked && there.time >= 0 && there.top < 40 && errors.length === 0, { matches, there, errors });
+    await page.waitForTimeout(1700);
+    check(`${theme} ${width}x${height}: the mark goes away`, !(await messageNow(page, "c")).marked);
+    await close();
+  }
+
+  const { page, errors, close } = await open("t=light&turns=2000&stream=0", { width: 1000, height: 800 });
+  await page.evaluate(() => {
+    window.worst = 0;
+    window.long = new PerformanceObserver((list) => { for (const e of list.getEntries()) worst = Math.max(worst, e.duration); });
+    long.observe({ type: "longtask" });
+  });
+  const held = async () => { await page.waitForTimeout(60); return page.evaluate(() => { const was = worst; worst = 0; return Math.round(was); }); };
+  await held();
+  await page.evaluate(() => send({ type: "outline" }));
+  const opening = await held();
+  const rows = await page.evaluate(() => ({ rows: document.querySelectorAll(".outline-row").length, drawn: document.querySelectorAll("[data-turn]").length, reading: document.querySelector(".outline-row[aria-current]").id, unloaded: !document.querySelector('[data-turn="n600"]') }));
+  await page.keyboard.type("601. ", { delay: 30 });
+  const typing = await held();
+  await page.keyboard.press("Enter");
+  const there = await messageNow(page, "n600");
+  const jump = await held();
+  await shot(page, "outline-unloaded");
+  check("the list has every message of 2000 turns, and goes to one that was not loaded", rows.rows === 1667 && rows.unloaded && rows.drawn < 40 && there?.seen && there.marked && there.top > 10 && there.top < 40, { rows, there });
+  check("opening, typing and going there do not hold the page up", Math.max(opening, typing, jump) < 250, { opening, typing, jump });
+
+  await page.evaluate(() => send({ type: "outline" }));
+  const again = await page.evaluate(() => document.querySelector(".outline-row[aria-current]").id);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+  const steady = await page.evaluate(async () => {
+    const state = () => ({ place: document.querySelector('[data-turn="n600"] .prompt').getBoundingClientRect().top, list: document.querySelector(".outline-list").scrollTop, active: document.querySelector('[aria-selected="true"]').id });
+    const before = state();
+    let written = 0;
+    const changes = new MutationObserver((list) => (written += list.length));
+    send({ type: "turn", turn: live("First") });
+    await frame(); await frame();
+    changes.observe(document.querySelector(".outline"), { childList: true, subtree: true, attributes: true, characterData: true });
+    worst = 0;
+    for (let i = 0; i < 60; i++) { send({ type: "delta", turn: "x", item: "a", text: i % 5 ? " more" : "\n\nmore" }); await frame(); }
+    changes.disconnect();
+    const after = state();
+    return { same: before.place === after.place && before.list === after.list && before.active === after.active, written, rows: document.querySelectorAll(".outline-row").length, worst };
+  });
+  check("an answer being written and a new message leave the list open, its place and that of the page alone, and write nothing in it", again === "outline-n600" && steady.same && steady.written === 0 && steady.rows === 1668 && steady.worst < 250, { again, ...steady });
+
+  // The reader's scroll carries the mark along; the list stays.
+  await page.mouse.move(980, 700);
+  await page.mouse.wheel(0, 6000);
+  await page.waitForTimeout(200);
+  const carried = await page.evaluate(() => document.querySelector(".outline-row[aria-current]").id);
+  check("scrolling beside the list carries its mark along", carried !== "outline-n600", { carried });
+  const place = await page.evaluate(() => scroller().scrollTop);
+  await page.mouse.click(900, 600);
+  const closed = await page.evaluate(() => ({ gone: !document.querySelector(".outline"), top: scroller().scrollTop, posted: posted.filter((m) => m.type === "outlining").at(-1) }));
+  check("a press outside closes it where the page is", closed.gone && Math.abs(closed.top - place) < 1 && closed.posted.open === false && closed.posted.back === false, { place, closed });
+
+  await page.evaluate(async () => { scroller().scrollTo(0, 1e9); await frame(); await frame(); });
+  await page.locator(".outline-button").click();
+  const end = await page.evaluate(() => document.querySelector(".outline-row[aria-current]").id);
+  await page.keyboard.press("Escape");
+  await page.evaluate(async () => { for (let i = 0; i < 10; i++) { send({ type: "delta", turn: "x", item: "a", text: "\n\nmore" }); await frame(); } });
+  check("closed with Escape at the end it follows the end again", end === "outline-x" && (await page.evaluate(() => left())) <= 2, { end });
+
+  // All over the thread, there and back.
+  const missed = await page.evaluate(async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `n${((i * 787) % 333) * 6}`);
+    const missed = [];
+    for (const id of ids) {
+      send({ type: "outline" });
+      document.getElementById(`outline-${id}`).click();
+      const top = document.querySelector(`[data-turn="${id}"] .prompt`).getBoundingClientRect().top;
+      if (!(top > 0 && top < 40)) missed.push([id, top]);
+      await frame();
+      const after = document.querySelector(`[data-turn="${id}"] .prompt`).getBoundingClientRect().top;
+      if (Math.abs(after - top) > 1) missed.push([id, top, after]);
+    }
+    return missed;
+  });
+  const said = await page.evaluate(() => posted.filter((m) => m.type === "copy" || m.type === "scriptError" || m.type === "ended").length);
+  check("forty messages gone to all over the thread come to the top and stay there; nothing is copied, no errors", missed.length === 0 && said === 0 && errors.length === 0, { missed, said, errors });
+  await close();
+}
+
+const parts = { outlining, finding, pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

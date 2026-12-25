@@ -266,6 +266,11 @@ class SessionPane(
     /** Whether the pane shows a session a background job runs, which takes messages in the terminal only. */
     val followsJob: Boolean get() = thread?.follows == true
 
+    /** As [SessionView.listMessages], when a thread shows. */
+    fun listMessages() {
+        thread?.listMessages()
+    }
+
     /** Whether the session waits for the user to trust its folder before it starts. */
     val waitsForTrust: Boolean get() = SessionTerminals.getInstance().waitsForTrust(file)
 

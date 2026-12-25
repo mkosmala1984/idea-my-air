@@ -8,11 +8,11 @@ import { exactly, labelled, shortly, ticks, withUnit } from "./scale";
 import { Undrawable } from "./Undrawable";
 
 export function ChartView(fence: Fence) {
-  const { code, closed } = fence;
+  const { code, closed, at } = fence;
   const chart = useMemo(() => (closed ? read(code) : null), [code, closed]);
   if (!chart) return <CodeBlock {...fence} />;
-  if (chart instanceof ChartError) return <Undrawable kind="chart" code={code} error={chart.message} />;
-  return chart.type === "stat" ? <StatFigure stat={chart} code={code} /> : <PlotFigure plot={chart} code={code} />;
+  if (chart instanceof ChartError) return <Undrawable kind="chart" code={code} at={at} error={chart.message} />;
+  return chart.type === "stat" ? <StatFigure stat={chart} code={code} at={at} /> : <PlotFigure plot={chart} code={code} at={at} />;
 }
 
 function read(code: string): Chart | ChartError {
@@ -24,13 +24,25 @@ function read(code: string): Chart | ChartError {
   }
 }
 
+const tableFold = (code: string) => `table of ${code}`;
+const headOf = (series: string | null, { unit }: Plot) => `${series ?? "Value"}${unit ? `, ${unit}` : ""}`;
+
+/** The words of a chart in their order, those of [cells] in its table where [fold] opens one; null for a block that is no chart. */
+export function chartWords(code: string): { title: string; cells: string[]; fold: string | null } | null {
+  const chart = read(code);
+  if (chart instanceof ChartError) return null;
+  if (chart.type === "stat") return { title: chart.title ?? "", cells: chart.tiles.flatMap((tile) => [tile.label, withUnit(exactly(tile.value), tile.unit)]), fold: null };
+  const rows = chart.rows.flatMap((row) => [row.label, ...row.values.map((value) => (value === null ? "–" : exactly(value)))]);
+  return { title: chart.title ?? NAMES[chart.type], cells: [...chart.series.map((name) => headOf(name, chart)), ...rows], fold: tableFold(code) };
+}
+
 const NAMES = { bar: "Bar chart", line: "Line chart", stat: "Figures" };
 
 const color = (series: number): CSSProperties => ({ "--series": `var(--series-${series + 1})` }) as CSSProperties;
 
-function StatFigure({ stat, code }: { stat: Stat; code: string }) {
+function StatFigure({ stat, code, at }: { stat: Stat; code: string; at: number }) {
   return (
-    <figure className="fig chart" aria-label={stat.title ?? NAMES.stat}>
+    <figure className="fig chart" data-at={at} aria-label={stat.title ?? NAMES.stat}>
       <figcaption className="fig-head">{stat.title ? <b>{stat.title}</b> : <span>{NAMES.stat}</span>}<span className="gap" /><CopyButton text={code} /></figcaption>
       <dl className="tiles">
         {stat.tiles.map((tile, i) => <div key={i}><dt>{tile.label}</dt><dd>{withUnit(exactly(tile.value), tile.unit)}</dd></div>)}
@@ -39,11 +51,11 @@ function StatFigure({ stat, code }: { stat: Stat; code: string }) {
   );
 }
 
-function PlotFigure({ plot, code }: { plot: Plot; code: string }) {
-  const [table, toggle] = useFold(`table of ${code}`);
+function PlotFigure({ plot, code, at }: { plot: Plot; code: string; at: number }) {
+  const [table, toggle] = useFold(tableFold(code));
   const name = plot.title ?? NAMES[plot.type];
   return (
-    <figure className="fig chart" aria-label={name}>
+    <figure className="fig chart" data-at={at} aria-label={name}>
       <figcaption className="fig-head">
         <b>{name}</b>
         {plot.unit && <span>{plot.unit}</span>}
@@ -65,7 +77,7 @@ function PlotTable({ plot }: { plot: Plot }) {
   return (
     <div className="table">
       <table>
-        <thead><tr><td /><>{plot.series.map((name, i) => <th key={i} scope="col">{name ?? "Value"}{plot.unit && `, ${plot.unit}`}</th>)}</></tr></thead>
+        <thead><tr><td /><>{plot.series.map((name, i) => <th key={i} scope="col">{headOf(name, plot)}</th>)}</></tr></thead>
         <tbody>{plot.rows.map((row, r) => <tr key={r}><th scope="row">{row.label}</th>{row.values.map((v, i) => <td key={i}>{v === null ? "–" : exactly(v)}</td>)}</tr>)}</tbody>
       </table>
     </div>

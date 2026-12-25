@@ -38,6 +38,29 @@ export class KeepPlace extends Component<Props> {
     if (this.place) this.hold(this.place);
   }
 
+  /**
+   * Makes [change], which may take away what is being read, and keeps the reader's place: [at] when it is in sight, or what
+   * holds it, else the first line in sight or what stands around that.
+   */
+  through(change: () => void, at: Range | null) {
+    const scroller = this.props.scroller();
+    const top = scroller.getBoundingClientRect().top;
+    const line = this.now();
+    const places = line ? [line, ...this.around(line)] : [];
+    if (at) {
+      const turn = at.startContainer.parentElement!.closest(".turn");
+      const y = at.getBoundingClientRect().top - top;
+      const held: Place[] = [{ node: at.startContainer, offset: at.startOffset, turn, y }];
+      for (let up = at.startContainer.parentElement; up && up !== turn; up = up.parentElement) held.push({ node: up, offset: 0, turn, y: Math.max(0, up.getBoundingClientRect().top - top) });
+      if (y >= 0 && y < scroller.clientHeight) places.unshift(...held);
+    }
+    change();
+    const place = places.find(({ node }) => node.isConnected);
+    if (!place) return;
+    this.place = place;
+    this.hold(place);
+  }
+
   private now(): Place | null {
     const scroller = this.props.scroller();
     // At the very top it is the top that is being read.

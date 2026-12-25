@@ -585,7 +585,11 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
 
     private fun output(output: UserText.Output, uuid: String, time: Instant) {
         val outside = current == null
-        if (output.text.isNotEmpty()) put(turnFor(uuid, time), TextItem(uuid, output.text, false))
+        if (output.text.isNotEmpty()) {
+            val turn = turnFor(uuid, time)
+            // Of a /compact that compacted nothing claude tells no boundary.
+            put(turn, if (turn == compacted && byId.getValue(turn).prompt?.text?.startsWith("/compact") == true) NoticeItem(uuid, NoticeLevel.COMPACT, output.text) else TextItem(uuid, output.text, false))
+        }
         if (current == null) return
         ending = TurnState.DONE
         // Claude was idle and stays so: no result will end this turn.
@@ -656,7 +660,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             // After /compact the command's own output says so.
             val metadata = line.obj("compactMetadata") ?: line.obj("compact_metadata")
             val manual = metadata?.string("trigger") == "manual"
-            if (!manual) addNotice(uuid, NoticeLevel.INFO, "Conversation compacted", time)
+            if (!manual) addNotice(uuid, NoticeLevel.COMPACT, "Conversation compacted", time)
             compacted = current ?: byId.keys.lastOrNull()
             compactCommand = manual
         } else addNotice(uuid, NoticeLevel.INFO, line.required("content"), time)

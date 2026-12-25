@@ -5,7 +5,7 @@ import type { Look, PluginMessage, Points, Turn } from "./protocol";
 export const PLAIN_LOOK: Look = { fontFamily: null, fontSize: 14, textColor: null, codeFamily: null, codeColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812, copySelection: true, showWork: true };
 
 /** What changes the thread. */
-export type ThreadMessage = Exclude<PluginMessage, { type: "closeEnlarged" }>;
+export type ThreadMessage = Exclude<PluginMessage, { type: "closeEnlarged" | "find" | "outline" }>;
 
 export interface Thread {
   /** Changes with every reset: folds, heights and the reading place of one thread mean nothing in another. */

@@ -134,6 +134,10 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** A diagram covers the page, and Escape closes it. */
     private var enlarged = false
 
+    private val find = ThreadFind(this, { page }, this)
+
+    private val outline = ThreadOutline(this) { page }
+
     /** The warning on top is the one about [MyAirSettings.appearanceProblem]. */
     private var lookWarned = false
 
@@ -189,6 +193,9 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     /** As [SessionInput.settingsKept]. */
     val settingsKept: Future<*> get() = input.settingsKept
+
+    /** Opens the list of the user's messages over the thread, or closes it. */
+    fun listMessages() = outline.ask()
 
     /** Puts [text] into the message field, for the user to finish and send. */
     fun insert(text: String) = input.insert(text)
@@ -276,6 +283,8 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
         val shown = page ?: return
         page = null
         enlarged = false
+        find.told(false)
+        outline.told(open = false, back = false)
         middle.removeAll()
         shown.close()
     }
@@ -401,6 +410,8 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
                 enlarged = request.open
                 if (request.open) page?.component?.requestFocusInWindow()
             }
+            is PageRequest.Finding -> find.told(request.open)
+            is PageRequest.Outlining -> outline.told(request.open, request.back)
             PageRequest.Interrupt -> interrupt()
             is PageRequest.Rewind -> points.rewind(request.turn)
             is PageRequest.NewSession -> points.newSession(request.turn, request.x, request.y)

@@ -143,7 +143,7 @@ export function sampleTurns(): Turn[] {
         text("t2c", "The test expects the cache file, which the fixture never wrote. I'll add it."),
         tool("t2d", "Write", "ClaudeSessionScannerTest.kt", { file_path: LONG_PATCH.file, content: "// …" }, { result: "File created.", patch: LONG_PATCH }),
         tool("t2e", "Bash", "git push", { command: "git push" }, { state: "denied", result: "The user does not want to push yet." }),
-        { kind: "notice", id: "t2f", level: "info", text: "The context was compacted.", short: null },
+        { kind: "notice", id: "t2f", level: "compact", text: "Conversation compacted", short: null },
         text("t2g", "The list now shows **at once** from the cache, and the scan fills it in the background."),
       ],
     },

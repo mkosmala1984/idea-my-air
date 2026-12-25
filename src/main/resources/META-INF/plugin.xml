@@ -171,6 +171,12 @@
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
+    <action id="dev.myair.SessionMessages" class="dev.myair.editor.SessionMessagesAction" text="Go to Your Message..."
+            description="List your messages in this session and go to one of them (session view)">
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+      <keyboard-shortcut keymap="$default" first-keystroke="alt shift Y"/>
+    </action>
     <action id="dev.myair.ToggleCanvasPanel" class="dev.myair.canvasview.ToggleCanvasPanelAction" text="Show Canvas Panel"
             description="Show or hide the canvas page beside the manager's session">
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>

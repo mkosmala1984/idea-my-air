@@ -3,6 +3,8 @@ import { createContext, useCallback, useContext, useSyncExternalStore } from "re
 
 export class Folds {
   private open = new Set<string>();
+  /** What the search opened, until it goes on or closes. */
+  private lent = new Set<string>();
   private listeners = new Set<() => void>();
 
   /** [onToggle] hears of a toggle before the page changes for it. */
@@ -14,8 +16,22 @@ export class Folds {
 
   set(key: string, open: boolean) {
     this.onToggle();
+    this.lent.delete(key);
     if (open) this.open.add(key);
     else this.open.delete(key);
+    this.listeners.forEach((listener) => listener());
+  }
+
+  /** Opens [keys] for the search and closes what it had opened before; what the reader opened or closed since stays theirs. */
+  lend(keys: readonly string[]) {
+    for (const key of this.lent) if (!keys.includes(key)) {
+      this.lent.delete(key);
+      this.open.delete(key);
+    }
+    for (const key of keys) if (!this.open.has(key)) {
+      this.lent.add(key);
+      this.open.add(key);
+    }
     this.listeners.forEach((listener) => listener());
   }
 
