@@ -1,6 +1,8 @@
 package dev.myair.editor
 
+import dev.myair.sessionview.SessionStart
 import dev.myair.store.DEFAULT_PROFILE
+import dev.myair.store.ForkOrigin
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.file.Path
@@ -37,8 +39,15 @@ fun parseSessionTabPath(path: String): SessionTabRef {
     )
 }
 
-/** `claude` resumes a session it has a transcript of; one closed before its first message has none and starts again under its id. */
-fun restartArgs(sessionId: String, claudeHome: Path) = listOf(if (hasTranscript(sessionId, claudeHome)) "--resume" else "--session-id", sessionId)
+/**
+ * `claude` resumes a session it has a transcript of; one closed before its first message has none and starts again under its
+ * id, with the conversation it was to begin with when it is a [fork].
+ */
+fun restartArgs(sessionId: String, claudeHome: Path, fork: ForkOrigin? = null): List<String> = when {
+    hasTranscript(sessionId, claudeHome) -> SessionStart.Resume(sessionId)
+    fork != null -> SessionStart.Fork(sessionId, fork.source, fork.upTo, fork.title)
+    else -> SessionStart.New(sessionId)
+}.args
 
 /** A project directory under [claudeHome] holds a transcript of [sessionId]. */
 fun hasTranscript(sessionId: String, claudeHome: Path): Boolean = transcripts(sessionId, claudeHome).isNotEmpty()

@@ -39,11 +39,18 @@ export interface Look {
   showWork: boolean;
 }
 
+/**
+ * What can be done at the user's messages: going back to before one ([rewind]) and beginning a session from one. Either says
+ * why not at any of them, null when it can be done. [compacted] is the last turn claude knows from a summary only.
+ */
+export interface Points { rewind: string | null; newSession: string | null; compacted: string | null }
+
 export type PluginMessage =
   | { type: "reset"; turns: Turn[]; dark: boolean; look: Look }
   | { type: "turn"; turn: Turn }
   | { type: "delta"; turn: string; item: string; text: string }
   | { type: "theme"; dark: boolean; look: Look }
+  | { type: "points" } & Points
   /** Escape was pressed beside the page while it shows an enlarged diagram. */
   | { type: "closeEnlarged" };
 
@@ -59,6 +66,10 @@ export type PageMessage =
   | { type: "enlarged"; open: boolean }
   /** Escape was pressed in the page and nothing there took it. */
   | { type: "interrupt" }
+  | { type: "rewind"; turn: string }
+  /** Asked at the place x, y of the page, in CSS pixels, as is the menu. */
+  | { type: "newSession"; turn: string; x: number; y: number }
+  | { type: "promptMenu"; turn: string; x: number; y: number }
   | { type: "scriptError"; message: string }
   /** An error left the page without the thread; only a new page shows it again. */
   | { type: "ended"; message: string };
@@ -193,6 +204,7 @@ export function checkMessage(value: unknown): PluginMessage {
   if (message.type === "reset") unique(list(message.turns, "reset.turns").map((t, i) => checkTurn(t, `reset.turns[${i}]`)), "reset.turns");
   if (message.type === "turn") checkTurn(message.turn, "turn.turn");
   if (message.type === "delta") for (const name of contract.toPage.delta) is("string", message[name], `delta.${name}`);
+  if (message.type === "points") for (const name of contract.toPage.points) if (message[name] !== null) is("string", message[name], `points.${name}`);
   if ("dark" in message) {
     is("boolean", message.dark, "dark");
     checkLook(message.look);

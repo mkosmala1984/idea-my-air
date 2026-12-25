@@ -98,6 +98,27 @@ button:hover { border-color: var(--acc); }
 .images:hover { color: var(--ink); text-decoration-color: currentColor; }
 .choice { display: flex; gap: 0.7rem; max-width: 14rem; overflow-x: auto; scrollbar-width: none; }
 .prompt .more { display: block; margin-top: 0.4rem; }
+/* Beside the time (PromptActions.tsx): always laid out, so nothing moves when they show. */
+.prompt-actions { display: flex; gap: 0.2rem; opacity: 0; transition: opacity 0.12s; }
+.prompt:is(:hover, :focus-within) .prompt-actions { opacity: 1; }
+.prompt-action { position: relative; display: flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.2rem; margin: -0.1rem 0; padding: 0; border: 0; border-radius: 4px; color: inherit; }
+.prompt-action:hover { color: var(--ink); background: var(--soft); }
+.prompt-action[aria-disabled="true"] { cursor: default; background: none; }
+.prompt-action[aria-disabled="true"] > svg { opacity: 0.45; }
+.prompt-action > svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.prompt-action:is(:hover, :focus-visible)::after {
+  content: attr(data-tip); position: absolute; z-index: 1; top: calc(100% + 0.3rem); right: 0; width: max-content; max-width: min(20rem, 80vw); padding: 0.2rem 0.6rem;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg); box-shadow: 0 2px 10px #0003; color: var(--ink); font-size: 0.82rem; line-height: 1.4; text-align: left; white-space: normal; pointer-events: none;
+}
+/* In a narrow page they take the place of the image count while they show, as all three would not fit. */
+@media (max-width: 480px) {
+  .prompt-meta { display: grid; grid-auto-flow: column; justify-items: end; }
+  .prompt-meta > :not(time) { grid-area: 1 / 1; }
+  .prompt:is(:hover, :focus-within) .prompt-meta > :not(time, .prompt-actions) { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .prompt-actions { transition: none; } }
+/* Without a pointer that can rest on the message they always show. */
+@media (hover: none) { .prompt-actions { opacity: 1; } }
 /* What was pasted into the message: a sheet on its ground, in the plain weight. */
 .pasted { margin: 0.6rem 0 0.2rem; padding: 0.5rem 0.8rem; border-radius: 6px; background: color-mix(in srgb, var(--bg) 60%, transparent); border: 1px solid color-mix(in srgb, var(--mut) 28%, transparent); }
 .prompt-meta + .pasted { margin-top: 0.2rem; }

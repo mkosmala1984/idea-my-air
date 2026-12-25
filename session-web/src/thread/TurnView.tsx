@@ -1,11 +1,13 @@
 import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Item, Prompt, ToolItem, Turn } from "../protocol";
+import { useActions } from "../actions";
 import { LookContext } from "../look";
 import { Markdown } from "../markdown/Markdown";
 import { DiffView } from "./DiffView";
 import { useFold } from "./folds";
 import { Given, givenPlace } from "./Given";
 import { Guard } from "./Guard";
+import { PromptActions, promptMenu } from "./PromptActions";
 import { ImageCount, ImageMarks, MarkedText } from "./PromptImages";
 import { Step } from "./Step";
 import { beginning, isLong, partsOf } from "./prompt";
@@ -37,10 +39,12 @@ export const TurnView = memo(function TurnView({ turn }: { turn: Turn }) {
 const CUT_AT = 16;
 
 function PromptView({ turn, prompt }: { turn: string; prompt: Prompt }) {
+  const actions = useActions();
   return (
-    <div className="prompt">
+    <div className="prompt" onContextMenu={promptMenu(turn, actions)}>
       <h2 className="sr-only">Prompt</h2>
       <div className="prompt-meta">
+        <PromptActions turn={turn} />
         {prompt.images.length > 0 && <ImageCount turn={turn} images={prompt.images} />}
         <time dateTime={prompt.time}>{clock(prompt.time)}</time>
       </div>

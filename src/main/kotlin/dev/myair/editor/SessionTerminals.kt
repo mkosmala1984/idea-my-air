@@ -36,15 +36,18 @@ import dev.myair.botview.BotTabs
 import dev.myair.reviewview.ReviewTabs
 import dev.myair.canvasview.CanvasTabs
 import dev.myair.sessioninput.SessionDrafts
+import dev.myair.sessionpage.NewSessionPoint
 import dev.myair.sessionpage.SessionView
 import dev.myair.sessionpage.SessionViewTab
 import dev.myair.sessionview.SessionHost
+import dev.myair.sessionview.SessionStart
 import dev.myair.sessionview.UserMessage
 import dev.myair.sessionview.streamArgs
 import dev.myair.sessionview.streamEnv
 import dev.myair.store.Homes
 import dev.myair.store.MODE_FLAG
 import dev.myair.store.ProfileStore
+import dev.myair.store.SessionForkStore
 import dev.myair.store.addedProfileEnv
 import dev.myair.store.PromptFiles
 import dev.myair.store.SessionSettings
@@ -400,6 +403,10 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
             }
             fun current() = runtimes[file] === runtime && runtime.process === process
             if (!current()) return@launch
+            if (withContext(Dispatchers.IO) { (runtime.sessionId ?: file.sessionId).let { !hasTranscript(it, file.profile.dir) && SessionForkStore.getInstance().read(it) != null } }) {
+                return@launch Messages.showInfoMessage(runtime.project, "This session begins with a part of another one's conversation, which the terminal can show only after the first message here.", "Open in ${look.title}")
+            }
+            if (!current()) return@launch
             val (status, tasks) = activity(file, live, ClaudeSessionsService.getInstance().sessions.associateBy { it.id })
             if (!runtime.ended && interrupts(status, tasks) && !switchConfirmed(runtime.project, file.title, look)) return@launch
             // The dialog let other events in.
@@ -630,16 +637,19 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         val settings = MyAirSettings.getInstance()
         val briefs = settings.briefs
         val fileSessions = settings.fileSessions
-        val prompt = folderPrompt(file, briefs)
+        val folderPrompt = folderPrompt(file, briefs)
         val plan = PlanFiles.getInstance().planOf(file)
         val hook = if (plan != null) ProjectsService.getInstance().coordinatorHook(plan.folderId) else ProjectsService.getInstance().threadHook(sessionId)
         file.coordinates = plan?.folderId.takeIf { hook != null }
         return withContext(Dispatchers.IO) {
+            val copied = SessionForkStore.getInstance().read(sessionId)?.ownPrompt == true
+            val prompt = listOfNotNull(folderPrompt, COPIED_PROMPT.takeIf { copied }).joinToString("\n\n").ifEmpty { null }
             val promptFile = sessionPrompt(prompt, file.look)?.let { PromptFiles.write(Homes.myAir.resolve("prompts"), it) }?.also(wrote)
             val settingsFile = writeSessionSettings(Homes.myAir.resolve("hooks"), briefs, file.disabledMcpServers, hook)
             val flags = listOf("--append-system-prompt", appendedSystemPrompt(briefs, fileSessions)) +
                 (if (settingsFile != null) listOf("--settings", settingsFile.toString()) else emptyList()) +
-                (if (promptFile != null) listOf("--append-system-prompt-file", promptFile.toString()) else emptyList())
+                (if (promptFile != null) listOf("--append-system-prompt-file", promptFile.toString()) else emptyList()) +
+                (if (copied) listOf("--system-prompt-snapshot", "off") else emptyList())
             kept?.get(KEPT_LIMIT_SECONDS, TimeUnit.SECONDS)
             val given = sessionLaunch(file.claudeArgs)
             val (settings, rest) = settingsFor(file, sessionId, given.flags)
@@ -667,9 +677,15 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         val view = runtime.view ?: SessionView(ViewTab(file, runtime), sessionId).also { runtime.view = it; Disposer.register(this, it) }
         val host = SessionHost(view, view::problem)
         val known = ClaudeSessionsService.getInstance().sessions.firstOrNull { it.id == sessionId }?.transcript
-        withContext(Dispatchers.IO) { (known ?: transcriptOf(sessionId, file.profile.dir))?.let(host::load) }
+        val begun = withContext(Dispatchers.IO) {
+            val own = known ?: transcriptOf(sessionId, file.profile.dir)
+            val fork = if (own == null) SessionForkStore.getInstance().read(sessionId) else null
+            if (own != null) host.load(own)
+            if (fork != null) host.load(checkNotNull(transcriptOf(fork.source, file.profile.dir)) { "The session this one begins with has no transcript any more: ${fork.source}" }, fork.upTo)
+            fork == null
+        }
         if (runtimes[file] !== runtime) return null
-        view.attach(host, sessionId)
+        view.attach(host, sessionId, begun)
         runtime.owner?.show(view)
         return host
     }
@@ -677,7 +693,9 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     private suspend fun startHosted(file: ClaudeSessionVirtualFile, runtime: Runtime, host: SessionHost, prepared: Prepared) {
         val launch = checkNotNull(prepared.launch)
         val command = listOf(prepared.claude.path) + streamArgs(launch.start, prepared.flags + launch.flags)
-        val env = streamEnv(file.profile) + ("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL" to "true")
+        val env = streamEnv(file.profile) + ("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL" to "true") +
+            // claude keeps what it changes only when asked, so that a rewind can bring the files back too.
+            ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING" to "true")
         file.launched = true
         val answered = withContext(Dispatchers.IO) { host.start(command, file.cwd, env) }
         val process = Hosted(host)
@@ -710,6 +728,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     /** [created] is told of the session at once, so a failure further on can end it. */
     private suspend fun startTerminal(file: ClaudeSessionVirtualFile, runtime: Runtime, prepared: Prepared, job: String?, created: (TabProcess) -> Unit) {
         val project = runtime.project
+        check(prepared.launch?.start !is SessionStart.Fork) { "The conversation this session begins with can be shown in the terminal only after its first message. Open it in the session view." }
         val command = if (job != null) listOf(prepared.claude.path, "attach", job)
         else listOf(prepared.claude.path) + prepared.flags + withMessages(checkNotNull(prepared.launch), runtime.held).args.also { runtime.held.clear() }
         // The job has a prompt of its own, which takes none.
@@ -763,6 +782,11 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         override fun openInTerminal() = switch(file, SessionLook.TERMINAL)
         override fun modelChanged() {
             runtime.owner?.modelChanged()
+        }
+        override fun transcript() = transcriptOf(runtime.sessionId ?: file.sessionId, file.profile.dir)
+        override fun startFrom(point: NewSessionPoint) {
+            // A folder's prompt went into the conversation with its first request, whoever has the folder now.
+            forkSession(runtime.project, file, runtime.sessionId ?: file.sessionId, folderPrompt(file, MyAirSettings.getInstance().briefs) != null, point, scope)
         }
         override fun sessionChanged(id: String) {
             if (runtime.sessionId == id) return
@@ -825,5 +849,9 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         fun getInstance(): SessionTerminals = ApplicationManager.getApplication().getService(SessionTerminals::class.java)
     }
 }
+
+/** For a session that begins with the conversation of one that had a folder's prompt. */
+private const val COPIED_PROMPT = "This conversation was copied from another session, which goes on by itself. Whatever that session " +
+    "managed or was handed (a plan, a review, a canvas, a bot, a task of a project) is still its own, not yours: act only on what the user asks you here."
 
 fun claudeExecutable(): File = checkNotNull(PathEnvironmentVariableUtil.findExecutableInPathOnAnyOS("claude")) { "claude executable not found on PATH" }

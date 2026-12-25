@@ -836,7 +836,7 @@ async function messages() {
     window.turnOf = (id) => document.querySelector(`[data-turn="${id}"]`);
     window.shown = (id) => ({
       typed: [...turnOf(id).querySelectorAll(".prompt-text")].map((e) => e.innerText.trim()), pasted: [...turnOf(id).querySelectorAll(".pasted-text")].map((e) => e.textContent),
-      buttons: [...turnOf(id).querySelectorAll(".prompt button")].map((e) => e.textContent), markup: turnOf(id).querySelectorAll(".pasted b, .pasted strong").length,
+      buttons: [...turnOf(id).querySelectorAll(".prompt button:not(.prompt-action)")].map((e) => e.textContent), markup: turnOf(id).querySelectorAll(".pasted b, .pasted strong").length,
     });
   });
   for (const promptStyle of ["block", "bubble", "plain"]) for (const promptMarkdown of [false, true]) {
@@ -847,16 +847,16 @@ async function messages() {
       scroller().scrollTop = 0;
       await settled();
       const folded = shown("a");
-      turnOf("a").querySelector(".prompt button").click();
+      turnOf("a").querySelector(".prompt .more").click();
       await settled();
       const opened = shown("a");
-      turnOf("a").querySelector(".prompt button").click();
+      turnOf("a").querySelector(".prompt .more").click();
       await settled();
       const again = shown("a");
-      turnOf("b").querySelector(".prompt button").click();
+      turnOf("b").querySelector(".prompt .more").click();
       await settled();
       const huge = shown("b").pasted[0] === log(5000), wide = turnOf("b").querySelector(".pasted").scrollWidth <= turnOf("b").clientWidth;
-      turnOf("b").querySelector(".prompt button").click();
+      turnOf("b").querySelector(".prompt .more").click();
       await settled();
       return { folded, opened: opened.pasted[1] === log(200) && opened.buttons.join() === "Show less", again: JSON.stringify(again) === JSON.stringify(folded), huge, wide, line: shown("c").buttons.join() };
     }, [promptStyle, promptMarkdown]);
@@ -1435,6 +1435,11 @@ async function keyboard() {
   await page.keyboard.press("Tab");
   const first = await page.evaluate(() => document.activeElement.className);
   await page.keyboard.press("Tab");
+  const actions = [];
+  for (; await page.evaluate(() => document.activeElement.matches(".prompt-action")); await page.keyboard.press("Tab")) {
+    await page.waitForTimeout(200);
+    actions.push(await page.evaluate(() => `${document.activeElement.getAttribute("aria-label")} ${getComputedStyle(document.activeElement.parentElement).opacity}`));
+  }
   await page.keyboard.press("Enter");
   const opened = await page.evaluate(() => document.activeElement.getAttribute("aria-expanded"));
   await shot(page, "dark-keyboard-focus");
@@ -1447,8 +1452,8 @@ async function keyboard() {
       return { name: (e.textContent || e.getAttribute("aria-label") || "").trim().slice(0, 30), seen: e === document.body || (r.bottom > 0 && r.top < innerHeight) };
     }));
   }
-  check("Tab reaches the thread, then its folds and buttons, each on screen", first === "scroller" && opened === "true" && names.every((n) => n.seen && n.name),
-    names.every((n) => n.seen && n.name) ? names.length : names);
+  check("Tab reaches the thread, then its folds and buttons, each on screen", first === "scroller" && actions.join() === "Rewind to here 1,New session from here 1" && opened === "true" && names.every((n) => n.seen && n.name),
+    names.every((n) => n.seen && n.name) ? { stops: names.length, actions } : names);
   await page.evaluate(() => scroller().focus());
   await page.keyboard.press("End");
   await page.waitForTimeout(600);
@@ -1558,7 +1563,61 @@ async function measuring() {
   await close();
 }
 
-const parts = { looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+/** The actions beside the time of a message. */
+async function pointing() {
+  for (const theme of ["light", "dark"]) for (const promptStyle of ["block", "bubble", "plain"]) {
+    const { page, errors, close } = await open(`t=${theme}&stream=0`, { width: 700, height: 600 });
+    await page.evaluate(async ([dark, promptStyle]) => {
+      const time = new Date().toISOString();
+      const turn = (id, text) => ({ id, prompt: { text, images: [null, null], time, pastes: [] }, state: "done", started: time, ended: time, items: [{ kind: "text", id: "a", markdown: "Done.", streaming: false }] });
+      send({ type: "reset", dark, look: look({ promptStyle }), turns: [turn("one", "Go"), turn("two", "A message of the user's"), turn("three", "And another")] });
+      send({ type: "points", rewind: null, newSession: null, compacted: "one" });
+      await frame(); await frame();
+    }, [theme === "dark", promptStyle]);
+    const state = () => page.evaluate(() => {
+      const prompt = document.querySelectorAll(".prompt")[1];
+      const actions = prompt.querySelector(".prompt-actions");
+      const box = (e) => { const { left, right, top, bottom } = e.getBoundingClientRect(); return { left, right, top, bottom }; };
+      return {
+        shown: Number(getComputedStyle(actions).opacity), height: document.querySelector(".thread").scrollHeight, actions: box(actions), time: box(prompt.querySelector("time")), block: box(prompt),
+        above: Math.max(...[...document.querySelectorAll(".turn")[0].querySelectorAll("*")].filter((e) => !e.closest(".sr-only")).map((e) => e.getBoundingClientRect().bottom)),
+      };
+    });
+    const rest = await state();
+    // From the message to the button, over the gap between them.
+    await page.mouse.move((rest.block.left + rest.block.right) / 2, (rest.block.top + rest.block.bottom) / 2);
+    await page.waitForTimeout(200);
+    const over = await state();
+    const buttons = page.locator(".prompt").nth(1).locator(".prompt-action");
+    await buttons.first().hover();
+    await page.waitForTimeout(200);
+    const tip = await buttons.first().evaluate((b) => getComputedStyle(b, "::after").content);
+    await shot(page, `${theme}-${promptStyle}-actions`);
+    await buttons.first().click();
+    await page.mouse.click((rest.block.left + rest.block.right) / 2, (rest.block.top + rest.block.bottom) / 2, { button: "right" });
+    const asked = await page.evaluate(() => posted.filter((m) => m.type !== "ready").map((m) => `${m.type} ${m.turn}`));
+    await page.mouse.move(1, 1);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.waitForTimeout(200);
+    const gone = await state();
+    await buttons.nth(1).focus();
+    await page.waitForTimeout(200);
+    const focused = await state();
+    check(`${theme} ${promptStyle}: the actions show under the pointer and with the focus, beside the time, and move and cover nothing`,
+      rest.shown === 0 && over.shown === 1 && gone.shown === 0 && focused.shown === 1 && [over, focused].every((s) => s.height === rest.height) && over.actions.right <= over.time.left && over.actions.bottom <= over.block.top && over.actions.top >= over.above,
+      { rest, over: over.shown, gone: gone.shown, focused: focused.shown });
+    check(`${theme} ${promptStyle}: they name themselves and ask for their message, as the right button does`, tip === '"Rewind to here"' && asked.join() === "rewind two,promptMenu two", { tip, asked });
+    const covered = page.locator(".prompt").first().locator(".prompt-action").first();
+    await covered.hover();
+    await page.waitForTimeout(200);
+    const inside = await covered.evaluate((b) => { const box = b.getBoundingClientRect(); return { reason: b.dataset.tip, sideways: document.querySelector(".scroller").scrollWidth - document.querySelector(".scroller").clientWidth, top: box.top }; });
+    await shot(page, `${theme}-${promptStyle}-actions-off`);
+    check(`${theme} ${promptStyle}: one that is off says why, within the page; no errors`, /compacted/.test(inside.reason) && inside.sideways === 0 && inside.top >= 0 && errors.length === 0, { ...inside, errors });
+    await close();
+  }
+}
+
+const parts = { pointing, looks, measuring, appearance, dragging, lines, prose, messages, continuing, hiding, times, images, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;

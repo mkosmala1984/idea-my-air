@@ -1,5 +1,5 @@
 // The thread the page shows, as the plugin's messages leave it. No React here, so tests drive it directly.
-import type { Look, PluginMessage, Turn } from "./protocol";
+import type { Look, PluginMessage, Points, Turn } from "./protocol";
 
 /** The page before the plugin says how it looks, and the plugin's defaults. */
 export const PLAIN_LOOK: Look = { fontFamily: null, fontSize: 14, textColor: null, codeFamily: null, codeColor: null, promptStyle: "block", promptColor: null, promptBold: false, promptMarkdown: false, width: 812, copySelection: true, showWork: true };
@@ -13,14 +13,20 @@ export interface Thread {
   turns: readonly Turn[];
   dark: boolean;
   look: Look;
+  points: Points;
 }
+
+/** Until the plugin says otherwise. */
+export const NO_POINTS: Points = { rewind: "Claude is still starting", newSession: "Claude is still starting", compacted: null };
 
 export function reduce(thread: Thread, message: ThreadMessage): Thread {
   switch (message.type) {
     case "reset":
-      return { epoch: thread.epoch + 1, turns: message.turns, dark: message.dark, look: message.look };
+      return { ...thread, epoch: thread.epoch + 1, turns: message.turns, dark: message.dark, look: message.look };
     case "theme":
       return { ...thread, dark: message.dark, look: message.look };
+    case "points":
+      return { ...thread, points: { rewind: message.rewind, newSession: message.newSession, compacted: message.compacted } };
     case "turn": {
       const at = lastIndex(thread.turns, message.turn.id);
       return { ...thread, turns: at < 0 ? [...thread.turns, message.turn] : replaced(thread.turns, at, message.turn) };
@@ -51,7 +57,7 @@ function replaced<T>(list: readonly T[], at: number, value: T): T[] {
 
 /** Holds the thread; listeners hear of any number of changes once per frame ([schedule]). */
 export class ThreadStore {
-  private thread: Thread = { epoch: 0, turns: [], dark: false, look: PLAIN_LOOK };
+  private thread: Thread = { epoch: 0, turns: [], dark: false, look: PLAIN_LOOK, points: NO_POINTS };
   private listeners = new Set<() => void>();
   private scheduled = false;
   private shown = this.thread;

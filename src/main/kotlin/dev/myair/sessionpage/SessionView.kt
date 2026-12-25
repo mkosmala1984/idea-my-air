@@ -86,6 +86,12 @@ interface SessionViewTab {
 
     /** `/clear` went on in session [id]. Called from the host's thread. */
     fun sessionChanged(id: String)
+
+    /** The session's transcript, null when claude has not written one. Reads directories, so not for the EDT. */
+    fun transcript(): Path?
+
+    /** Opens a new session that begins at [point] of this one. EDT. */
+    fun startFrom(point: NewSessionPoint)
 }
 
 /**
@@ -106,6 +112,8 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     private val middle = JPanel(BorderLayout()).apply { minimumSize = JBUI.size(0, 80) }
 
     private val input = SessionInput(tab.dir, session, SessionDrafts(Homes.myAir.resolve("drafts")), SessionSettingsStore.getInstance(), accountLimits(tab.profile), this, ::closeEnlarged, tab::modelChanged)
+
+    private val points: PointActions = PointActions(tab, input, { page?.component ?: this }, { page?.show(it) }, ::notify, ::warnOfRewind, ::edt)
 
     /** Holds [input], or in its place the question whether to trust the folder. */
     private val bottom = JPanel(BorderLayout())
@@ -187,9 +195,13 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     /** Claude waits for a permission or an answer. */
     val asks: Boolean get() = host?.requests?.isNotEmpty() == true
 
-    /** Takes [next] of [session], whose process has not started, in place of the host before, which has ended. */
-    fun attach(next: SessionHost, session: String) {
+    /**
+     * Takes [next] of [session], whose process has not started, in place of the host before, which has ended. [begun] is
+     * false for one that shows the conversation of another session, which it begins with.
+     */
+    fun attach(next: SessionHost, session: String, begun: Boolean = true) {
         host = next
+        points.attach(next, begun)
         top.removeAll()
         input.attach(next, session)
         untrusted = null
@@ -228,7 +240,10 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     }
 
     /** The process, started with the settings [flags], answers and takes messages. */
-    fun started(capabilities: SessionCapabilities, flags: Map<String, String>) = input.started(capabilities, flags)
+    fun started(capabilities: SessionCapabilities, flags: Map<String, String>) {
+        input.started(capabilities, flags)
+        points.started()
+    }
 
     /** No process runs because of [problem]. */
     fun failed(problem: String) = edt {
@@ -267,6 +282,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     override fun changed(changes: List<ThreadChange>) {
         page?.post(changes)
         input.changed(changes)
+        points.changed()
     }
 
     override fun requested(request: PermissionRequest) = input.requested(request)
@@ -275,6 +291,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     override fun info(info: SessionInfo) {
         input.info(info)
+        points.begun()
         tab.sessionChanged(info.sessionId)
     }
 
@@ -284,10 +301,13 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
 
     override fun ended(end: ProcessEnd) {
         input.ended(end)
+        points.ended()
         if (!end.requested) warnEnded("Claude ended (exit code ${end.exitCode}). ${end.stderr.takeLast(MAX_STDERR)}".trim())
     }
 
     private fun warnEnded(problem: String) = edt { warn(problem, "Start Again" to tab::startAgain, "Open in Terminal" to tab::openInTerminal) }
+
+    private fun warnOfRewind(problem: String) = warn(problem, "Hide" to ::hideWarning)
 
     private fun closeEnlarged(): Boolean {
         if (enlarged) page?.closeEnlarged()
@@ -316,6 +336,7 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
     private fun begin() {
         val page = page ?: return
         host?.withTurns(page::begin)
+        points.show()
     }
 
     private fun crashed(reason: String) {
@@ -337,6 +358,9 @@ class SessionView(private val tab: SessionViewTab, session: String) : JPanel(Bor
                 if (request.open) page?.component?.requestFocusInWindow()
             }
             PageRequest.Interrupt -> interrupt()
+            is PageRequest.Rewind -> points.rewind(request.turn)
+            is PageRequest.NewSession -> points.newSession(request.turn, request.x, request.y)
+            is PageRequest.PromptMenu -> points.menu(request.turn, request.x, request.y)
             is PageRequest.ScriptError -> thisLogger().error("Error in the page of a session: ${request.message}")
             is PageRequest.Ended -> crashed(request.message)
         }

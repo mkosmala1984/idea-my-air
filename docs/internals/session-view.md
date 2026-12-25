@@ -16,7 +16,7 @@
 
 ```
 {"type":"user","message":{"role":"user","content":"text" | [text and image blocks]},"parent_tool_use_id":null,"uuid":"<ours>"}
-{"type":"control_request","request_id":"<ours>","request":{"subtype":"initialize" | "interrupt" | "set_model" | "set_permission_mode" | "apply_flag_settings" | "get_settings" | "get_usage", ...}}
+{"type":"control_request","request_id":"<ours>","request":{"subtype":"initialize" | "interrupt" | "set_model" | "set_permission_mode" | "apply_flag_settings" | "get_settings" | "get_usage" | "rewind_conversation" | "rewind_files", ...}}
 {"type":"control_response","response":{"subtype":"success","request_id":"<claude's>","response":{"behavior":"allow","updatedInput":{...},"updatedPermissions":[...]}}}
 {"type":"control_response","response":{"subtype":"success","request_id":"<claude's>","response":{"behavior":"deny","message":"..."}}}
 {"type":"control_response","response":{"subtype":"error","request_id":"<claude's>","error":"..."}}
@@ -117,7 +117,27 @@ Any other command output that comes while claude is idle is a turn that is done 
 
 A rewind in the terminal (Esc Esc, `/rewind`) deletes nothing: the next message gets the line before the rewound one as its `parentUuid`. `rewoundLines` follows the parents from the last line and leaves out a message (a prompt, a wake, a compaction) off that path with everything after it. Being off the path is not enough by itself: results of parallel tools, hook output and the text of skills are side leaves of a talk nobody rewound. At a `compact_boundary`, whose parent is null, it goes on from `logicalParentUuid`, or from the line before when that one was written later. An unknown parent on the path is reported and the thread shown whole.
 
-A rewind followed by nothing, whose claude was then killed, leaves no trace in the tree, and the thread still shows the message; `/exit` writes lines on the new branch.
+A rewind in the terminal followed by nothing, whose claude was then killed, leaves no trace in the tree, and the thread still shows the message; `/exit` writes lines on the new branch. One asked over stream-json leaves a line at once, which counts until a line of the conversation is written after it:
+
+```
+{"type":"last-prompt","leafUuid":"<the last line kept>" | null,"explicit":true,"rewound":true,"cutUuid":"<the first line taken out>","sessionId":"..."}
+```
+
+The scanner reads the same line: the context meter goes back to the tokens of the last reply kept (`UsageState.points`).
+
+## Going back, and a new session from a message
+
+Both are offered at every message of the user's (`sessionpage/PointActions`): two buttons beside its time and the same in the menu of the right button. My Air writes nothing into a transcript; claude does both. Measured with claude 2.1.358:
+
+- **`rewind_conversation`** `{target_message_uuid, last_seen_user_message_uuid, interrupt_if_running, replaces_restart}` cuts before the target, in the same process and session, also at the first message. Without `last_seen_user_message_uuid` any target but the last message is refused as stale. `replaces_restart` stops the session's background tasks as well. A refusal is a success with `rewound: false` and a `reason` (`ControlProtocol.REFUSALS`). No event tells of it, so `SessionThread.rewound` takes the turns out once claude has answered.
+- **The target** is the uuid the message was sent with; of messages claude read as one it is the last (`TranscriptPoint`).
+- **Queued messages** are taken back first (`interrupt` with `cancel_queued`, which names them in `cancelled`), as claude refuses with `commands_queued`. They come back into the field after the message, above a draft that was there.
+- **A compaction** ends what can be gone back to: a new process does not know the messages before it (`target_not_found`). So the button is off up to the last turn a compaction covers (`SessionThread.compacted`), although the process that compacted still could.
+- **Files** go back only when the user ticks it. `rewind_files` `{user_message_id, dry_run}` needs `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true` in the environment of the turns in question, which `SessionTerminals` sets for every session it hosts. A dry run gives the list for the question; without a checkpoint (a turn of the terminal, a message sent into a running turn) the choice is not shown. A file comes back whole, with whatever anybody changed in it since; what Bash changed is not covered.
+- **A new session** starts with `--session-id <new> --resume <source> --fork-session --resume-session-at <line> --name "Fork: ..."` (`SessionStart.Fork`). The line is the last that stays: the parent of the message's line, or the end of its answer. `--resume-session-at` works with `-p` only, also before a compaction and while the source works. Before the first message it is simply a new session.
+- **The fork has no transcript until its first message.** Until then its thread is read from the source (`SessionHost.load(file, upTo)`), it stays out of the terminal, offers neither action, and starts again as a fork: where it began is in `~/.my-air/forks/<session>.json` (`SessionForkStore`). If the source was rewound past the line meanwhile, claude ends with "No message found".
+- **The system prompt** is recorded in a transcript and copied with it. A fork of a session with a prompt of its own (a manager, a thread, a bot) would go on as that one, so every start of it has `--system-prompt-snapshot off` and a sentence that says what it is (`ForkOrigin.ownPrompt`). It is filed in the folder its source manages, else in that of its source.
+- **Another model** has none of the conversation in its prompt cache; the popup says how many tokens its first message reads anew.
 
 ## The message field and the requests
 

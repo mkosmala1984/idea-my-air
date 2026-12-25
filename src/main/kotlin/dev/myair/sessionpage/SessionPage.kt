@@ -138,6 +138,11 @@ class SessionPage(parent: Disposable, private val onRequest: (PageRequest) -> Un
         if (synchronized(queue) { begun } && !writer.isShutdown) writer.execute { dark().let { send(listOf(themeMessage(it, look(it)))) } }
     }
 
+    /** Tells the page what can be done at the messages; dropped before [begin]. */
+    fun show(points: Points) {
+        if (synchronized(queue) { begun } && !writer.isShutdown) writer.execute { send(listOf(pointsMessage(points))) }
+    }
+
     private fun send(messages: List<JsonObject>) = run(applyScript(messages))
 
     private fun run(script: String) {
