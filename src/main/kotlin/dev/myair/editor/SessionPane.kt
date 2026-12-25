@@ -258,16 +258,20 @@ class SessionPane(
     }
 
     /** True once this pane shows the `claude` process: its terminal, or its thread with the process taking messages. */
-    val isReady: Boolean get() = view != null || thread != null && SessionTerminals.getInstance().let { it.runs(file) && !it.starting(file) }
+    val isReady: Boolean get() = view != null || thread != null && !followsJob && SessionTerminals.getInstance().let { it.runs(file) && !it.starting(file) }
 
     /** Whether the pane shows the session's thread instead of a terminal. */
     val showsThread: Boolean get() = thread != null
 
+    /** Whether the pane shows a session a background job runs, which takes messages in the terminal only. */
+    val followsJob: Boolean get() = thread?.follows == true
+
     /** Whether the session waits for the user to trust its folder before it starts. */
     val waitsForTrust: Boolean get() = SessionTerminals.getInstance().waitsForTrust(file)
 
-    /** Types [text] into `claude`'s prompt or the thread's message field, unsent; false while the pane shows neither. */
+    /** Types [text] into `claude`'s prompt or the thread's message field, unsent; false while the pane shows neither, as while it follows a background job. */
     fun type(text: String): Boolean {
+        if (followsJob) return false
         thread?.let { it.insert(text); return true }
         val view = view ?: return false
         view.sendText(text)

@@ -24,10 +24,11 @@ data class Points(val rewind: String?, val newSession: String?, val compacted: S
 
 /**
  * The [Points] of a session. [known]: its claude has said which models there are; [running]: it takes requests;
- * [begun]: the session has a transcript, which one begun from another has only after its first message.
+ * [begun]: the session has a transcript, which one begun from another has only after its first message; [followed]: a
+ * background job runs it.
  */
-fun pointsOf(known: Boolean, running: Boolean, begun: Boolean, compacted: String?): Points {
-    val off = if (!begun) "This session begins with its first message. Send one first" else null
+fun pointsOf(known: Boolean, running: Boolean, begun: Boolean, compacted: String?, followed: Boolean = false): Points {
+    val off = if (followed) "This session runs in the background" else if (!begun) "This session begins with its first message. Send one first" else null
     return Points(off ?: if (running) null else "Claude is not running", off ?: if (known) null else "Claude is still starting", compacted)
 }
 

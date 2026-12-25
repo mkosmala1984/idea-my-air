@@ -30,7 +30,8 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
     }
 
     private val lock = Any()
-    private val thread = SessionThread(onProblem)
+    private var thread = SessionThread(onProblem)
+    private var follower: TranscriptFollower? = null
     private var started: SessionProcess? = null
 
     /** The messages in [queued] with their images, by uuid. */
@@ -65,6 +66,18 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
     /** Shows the transcript of a session no process runs. Reads the whole file, so never on the EDT. */
     fun load(transcript: Path, upTo: String? = null) = synchronized(lock) { listener.changed(listOf(thread.load(transcript, upTo))) }
 
+    /**
+     * Shows the session another process runs, from the transcript it writes: called again and again, each time with what
+     * was added since. [idle]: that process works on nothing. Such a host gets no process of its own. Never on the EDT.
+     */
+    fun follow(transcript: Path, idle: Boolean) = synchronized(lock) {
+        check(started == null) { "the session has a process here" }
+        val follower = follower?.takeIf { it.file == transcript } ?: TranscriptFollower(transcript, onProblem).also { follower = it }
+        val changes = follower.read(idle)
+        thread = follower.thread
+        tell(changes)
+    }
+
     /** As [SessionThread.compacted]. */
     val compacted: String? get() = synchronized(lock) { thread.compacted }
 
@@ -94,6 +107,7 @@ class SessionHost(private val listener: Listener, private val onProblem: OnProbl
     /** Starts the session's process, once per host: [command] is the executable with [streamArgs]. */
     fun start(command: List<String>, dir: Path, env: Map<String, String?>): CompletableFuture<SessionCapabilities> = synchronized(lock) {
         check(started == null) { "the session already has a process" }
+        check(follower == null) { "another process runs the session" }
         SessionProcess(command, dir, env, Events(), onProblem).also { started = it }.start()
     }
 

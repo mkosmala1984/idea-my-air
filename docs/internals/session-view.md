@@ -192,8 +192,18 @@ The manager of a plan, review, canvas or bot has the same two looks in its folde
 ### Never two processes of one session
 
 - Every start, of either kind, first waits for the end of the process this IDE told to end (`SessionTerminals.ending`, up to 20 s, then an error in the tab), then reads the live registry; a session another process runs shows "Running elsewhere" with Open Anyway, which counts for one start.
-- **Switching** (`SessionTerminals.switch`: header button, tab menu, Tools) reads the registry anew, asks when the session works, ends the process and starts the other kind with `--resume` and the tab's own flags. The first message is not sent again. A session without a transcript yet starts with `--session-id`. A background job stays in the terminal.
+- **Switching** (`SessionTerminals.switch`: header button, tab menu, Tools) reads the registry anew, asks when the session works, ends the process and starts the other kind with `--resume` and the tab's own flags. The first message is not sent again. A session without a transcript yet starts with `--session-id`. A tab that shows a background job switches without a question, as the job goes on; only a folder's manager that runs as one stays in the terminal.
 - **Exit:** a hosted claude would finish its turn after the IDE is gone, so `dispose` waits up to 3 s for the interrupted ones.
+
+### A session a background job runs
+
+A thread of a Claude project, or a session parked with `/bg`, runs as a `claude --bg` job. The view then follows it (`SessionTerminals.follow`) and starts no claude:
+
+- **Why it only follows** (tried with claude 2.1.358): no command of claude answers a permission or question of a running job or sends it a message. `SendMessage` of another session arrives, but as that session's words and not the user's, and keys piped into `claude attach` do press buttons, but blindly, whichever dialog is up. So writing and answering take the job's terminal.
+- **Live** (`TranscriptFollower`): every 700 ms the lines added to the transcript go into the same `SessionThread`. claude writes whole answers and tool calls, so nothing comes word by word. A call waiting for a permission is in the transcript already. A turn of the terminal has no line that ends it for sure, so it ends once the registry says `idle` and nothing new was written (`SessionThread.rest`), and goes on if more comes. Going back in the job's terminal draws the thread anew.
+- **In place of the message field** `JobCard` says what the job does, in the amber of a request when it waits, with the call it waits for. Open in Terminal attaches to the job. Stop Job and Write Here ends it, at once when it is idle, else after a question. Going back and new sessions from a message are off meanwhile.
+- **When the job is gone** (`JobWatch`) the hosted claude starts and the field is there, without reopening the tab; with no tab showing it, nothing starts. An entry missing from the registry counts as an ended job only after 3 s, or 15 s when it worked, as claude's daemon may start its process again; a registry that cannot be read counts for nothing. claude ends an idle job by itself after about an hour. When somebody else stopped a thread (the coordinator, Stop in the plan), nothing starts by itself: the bar offers Start Again.
+- **Afterwards** a thread's session goes on under its own rules, see [projects.md](projects.md).
 
 ### The page
 

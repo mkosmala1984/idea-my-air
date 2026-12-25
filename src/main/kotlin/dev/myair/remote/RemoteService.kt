@@ -350,7 +350,7 @@ class RemoteService : Disposable, RemoteBackend {
             val readyState = runOnEdt {
                 val pane = findOpenPane(sessionId)
                 val live = ClaudeSessionsService.getInstance().live[sessionId]
-                (pane?.isReady == true || pane?.waitsForTrust == true) to (live != null)
+                (pane?.isReady == true || pane?.waitsForTrust == true || pane?.followsJob == true) to (live != null)
             }
             val (paneReady, isLive) = readyState
             if (paneReady) {
@@ -366,6 +366,7 @@ class RemoteService : Disposable, RemoteBackend {
             val pane = findOpenPane(sessionId)
                 ?: throw RemoteApiException(504, "session_not_ready", "Session tab did not become ready in time.")
             if (pane.waitsForTrust) throw RemoteApiException(409, "needs_trust", "The session waits for you to trust its folder. Answer it in the session's tab in the IDE.")
+            if (pane.followsJob) throw RemoteApiException(409, "background_job", "The session runs in the background and shows in the session view, which only follows it. Open it in the terminal in the IDE to write to it.")
             pane.send(text)
         }
         if (!sent) {
