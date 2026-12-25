@@ -42,7 +42,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.6 var(-
 .mono, code, pre { font-family: var(--mono); font-size: 0.9rem; }
 .gap { flex: 1; }
 /* Words of the page itself, which no selection takes along; what claude wrote in a figure's head stays selectable. */
-button, .sr-only, .prompt-meta, .label, .now, .ending, .hunk, .fig-head, .sign { user-select: none; }
+button, .sr-only, .prompt-meta, .given, .label, .now, .ending, .hunk, .fig-head, .sign { user-select: none; }
 .fig-head b { user-select: text; }
 /* Says for a moment that the selection was copied. */
 .sign { inset: 0.6rem 1.4rem auto auto; margin: 0; padding: 0.1rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--side); color: var(--mut); font-size: 0.82rem; pointer-events: none; animation: sign 0.15s ease-out; }
@@ -70,7 +70,7 @@ button:hover { border-color: var(--acc); }
    padding of a turn in sight the browser holds on to that turn's top, and a diagram drawn in it above the reader moves the page.
    It is that between paragraphs, as a turn without a prompt goes on with the same talk: what stands last in the turn adds none. */
 .turn::after { content: ""; display: block; height: 1rem; }
-.turn > :last-child, .turn > .md:last-child > :last-child { margin-bottom: 0; }
+.turn > :is(:last-child, :has(+ .given)), .turn > .md:is(:last-child, :has(+ .given)) > :is(:last-child, :has(+ .given)) { margin-bottom: 0; }
 .turn > :first-child { margin-top: 0; }
 /* The room a prompt has more, in its own turn: the turn before it is as high whatever follows. ROOM_BEFORE_PROMPT in window.ts. */
 .turn.prompted:not([aria-posinset="1"])::before { content: ""; display: block; height: 2.25rem; }
@@ -99,6 +99,15 @@ button:hover { border-color: var(--acc); }
 .pasted + .prompt-text, .pasted + .pasted { margin-top: 0.6rem; }
 .pasted-text { white-space: pre-wrap; font-size: 0.93rem; }
 .pasted-text.cut { mask-image: linear-gradient(#000 60%, transparent); }
+
+/* When a turn ended, on its last line (Given.tsx). As high as the room after a turn, in which it hangs where that line is full. */
+.given { position: relative; float: right; height: 1rem; margin-left: 1.5rem; white-space: nowrap; color: var(--mut); font-size: 0.8rem; font-weight: 400; line-height: 1.6rem; }
+.md .given { top: 0.07rem; }
+/* Below a table or a figure: in the middle of the room. */
+.turn > .given, .md > .given { top: 0; line-height: 1.1rem; }
+.line { display: flex; align-items: baseline; }
+.line > .given { margin-left: auto; padding-left: 1.5rem; }
+.line > .fold { flex: 1; min-width: 0; }
 
 .fold { display: flex; gap: 0.5rem; align-items: baseline; width: 100%; padding: 0.1rem 0; border: 0; text-align: left; white-space: normal; color: inherit; font-size: 1rem; }
 .fold:hover { color: var(--ink); }
@@ -239,7 +248,7 @@ dd { margin: 0; white-space: pre-wrap; max-height: 16rem; overflow: auto; }
 .md ul ul { list-style: circle; }
 .md ul ul ul { list-style: square; }
 .md li.task { display: flex; gap: 0.5rem; align-items: baseline; list-style: none; margin-left: -1.3rem; }
-.md li.task > div { min-width: 0; }
+.md li.task > div { flex: 1; min-width: 0; }
 .md li.task input { margin: 0; flex: none; }
 .md blockquote { margin: 0 0 0.85rem; padding: 0.1rem 0 0.1rem 1rem; border-left: 3px solid var(--line); color: var(--mut); }
 .md blockquote > :last-child { margin-bottom: 0; }

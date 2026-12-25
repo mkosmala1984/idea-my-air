@@ -9,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
+import java.time.Duration
 import java.time.Instant
 import kotlin.io.path.writeText
 import kotlin.test.assertContains
@@ -33,6 +34,11 @@ class SessionThreadTest {
 
     @ParameterizedTest @MethodSource("recordings")
     fun `the thread watched live is the one the transcript gives`(name: String) = assertEquals(history(name).withoutTimes(), live(name).withoutTimes())
+
+    @ParameterizedTest @MethodSource("recordings")
+    fun `an answer has the same time live and from the transcript`(name: String) {
+        for ((read, seen) in history(name) zip live(name)) assertTrue(Duration.between(read.ended!!, seen.ended!!).abs() < Duration.ofSeconds(2), "${read.id}: ${read.ended} and ${seen.ended}")
+    }
 
     @ParameterizedTest @MethodSource("recordings")
     fun `events the transcript already held add nothing`(name: String) {

@@ -1,26 +1,31 @@
-import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Item, Prompt, ToolItem, Turn } from "../protocol";
 import { LookContext } from "../look";
 import { Markdown } from "../markdown/Markdown";
 import { DiffView } from "./DiffView";
 import { useFold } from "./folds";
+import { Given, givenPlace } from "./Given";
 import { Guard } from "./Guard";
 import { Step } from "./Step";
 import { beginning, isLong, partsOf } from "./prompt";
-import { activity, clock, countLine, duration, tookMs, toolsOf } from "./work";
+import { activity, clock, countLine, duration, showsInThread, tookMs, toolsOf } from "./work";
 
 export const TurnView = memo(function TurnView({ turn }: { turn: Turn }) {
   const firstTool = turn.items.findIndex((item) => item.kind === "tool");
+  const place = givenPlace(turn);
+  const given = place && <Given turn={turn} />;
+  const lastText = place === "text" ? turn.items.findLast((item) => item.kind === "text") : null;
   return (
     <>
       {turn.prompt && <PromptView turn={turn.id} prompt={turn.prompt} />}
       {turn.items.map((item, i) => (
         <Fragment key={item.id}>
-          {i === firstTool && <Work turn={turn} />}
-          <ItemView turn={turn.id} item={item} />
+          {i === firstTool && <Work turn={turn} given={place === "work" && given} />}
+          <ItemView turn={turn.id} item={item} tail={item === lastText && given} />
         </Fragment>
       ))}
-      <Ending turn={turn} />
+      <Ending turn={turn} given={place === "ending" && given} />
+      {place === "after" && given}
     </>
   );
 });
@@ -90,14 +95,14 @@ function useHigher(long: boolean) {
 }
 
 /** What stands in the thread itself: of the tool work only the edits made, the rest is in [Work]. */
-function ItemView({ turn, item }: { turn: string; item: Item }) {
+function ItemView({ turn, item, tail }: { turn: string; item: Item; tail: ReactNode }) {
   switch (item.kind) {
-    case "text": return <Guard source={item.markdown}><Markdown text={item.markdown} streaming={item.streaming} /></Guard>;
+    case "text": return <Guard source={item.markdown}><Markdown text={item.markdown} streaming={item.streaming} tail={tail} /></Guard>;
     case "notice":
       if (item.level === "wake") return <Wake fold={`${turn}/${item.id}`} text={item.text} />;
       return <div className={`notice ${item.level}`}>{item.level === "error" && <b>Error: </b>}{item.text}</div>;
     case "tool":
-      return item.patch && item.state === "done" ? <DiffView turn={turn} item={item.id} patch={item.patch} /> : null;
+      return showsInThread(item) && item.patch ? <DiffView turn={turn} item={item.id} patch={item.patch} /> : null;
   }
 }
 
@@ -108,14 +113,14 @@ function Wake({ fold, text }: { fold: string; text: string }) {
 }
 
 /** The turn's tool work as one line, which opens to every step in its order. */
-function Work({ turn }: { turn: Turn }) {
+function Work({ turn, given }: { turn: Turn; given: ReactNode }) {
   const [open, toggle] = useFold(`${turn.id}/work`);
   const tools = toolsOf(turn);
   const took = tookMs(turn);
   const count = (state: ToolItem["state"]) => tools.filter((tool) => tool.state === state).length;
   return (
     <div className="work">
-      <button type="button" className="fold" aria-expanded={open} onClick={toggle}>
+      <div className="line"><button type="button" className="fold" aria-expanded={open} onClick={toggle}>
         <span className="arrow" aria-hidden="true" />
         <span>
           {turn.state === "working" ? <>Working for <Elapsed since={turn.started} /></> : took === null ? "Worked" : `Worked ${duration(took)}`}
@@ -123,7 +128,7 @@ function Work({ turn }: { turn: Turn }) {
           {count("error") > 0 && <span className="bad">{`, ${count("error")} failed`}</span>}
           {count("denied") > 0 && <span className="warn">{`, ${count("denied")} denied`}</span>}
         </span>
-      </button>
+      </button>{given}</div>
       {open && <div className="steps">{tools.map((tool) => <Step key={tool.id} turn={turn.id} tool={tool} />)}</div>}
     </div>
   );
@@ -138,10 +143,10 @@ function Elapsed({ since }: { since: string }) {
   return <span className="elapsed">{duration(now - Date.parse(since))}</span>;
 }
 
-function Ending({ turn }: { turn: Turn }) {
+function Ending({ turn, given }: { turn: Turn; given: ReactNode }) {
   if (turn.state === "done") return null;
   if (turn.state === "working") return <div className="now"><span className="pulse" aria-hidden="true" /><span>{activity(turn)}</span></div>;
   const took = tookMs(turn);
   const word = turn.state === "failed" ? "Failed" : "Interrupted";
-  return <div className={`ending ${turn.state}`}>{took === null ? word : `${word} after ${duration(took)}`}</div>;
+  return <div className={`ending ${turn.state} line`}><span>{took === null ? word : `${word} after ${duration(took)}`}</span>{given}</div>;
 }

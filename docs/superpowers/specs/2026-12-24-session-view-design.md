@@ -47,7 +47,7 @@ Not checked: resuming such a session in the terminal UI, image input, background
 - **B Chat.** Prompts right, answers in bubbles left. Familiar, but narrows code, tables and diagrams.
 - **C Log.** Full width, a time column, dense. Closest to the console, best for following steps, weakest for reading.
 
-In all three: finished tool work is folded, a failed or denied step with it (the folded line counts them), an edit shows a small diff that opens in the IDE's diff.
+In all three: finished tool work is folded, a failed or denied step with it (the folded line counts them), an edit shows a small diff that opens in the IDE's diff. A turn that has ended shows when, on its last line; one without a prompt follows the turn before it as a paragraph would.
 
 ## Charts and diagrams
 

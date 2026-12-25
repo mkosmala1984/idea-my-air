@@ -470,7 +470,7 @@ async function lines() {
         tool("e", "Bash", "error"), tool("f", "Edit", "done", "short", patch)];
       send({ type: "reset", dark: false, look: look(change), turns: [{ id: "s", prompt: null, state: "done", started: time, ended: time, items }] });
       await frame(); await frame();
-      document.querySelector(".work > .fold").click();
+      document.querySelector(".work .fold").click();
       await frame(); await frame();
       const oneLine = (e) => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size === 1; };
       const row = document.querySelector(".work .step .fold").clientWidth;
@@ -949,6 +949,91 @@ async function continuing() {
   await close();
 }
 
+/** The time of an answer: on its last line where there is room, never over anything, and never higher for it. */
+async function times() {
+  const { page, errors, close } = await open("t=light&stream=0", { width: 1000, height: 1100 });
+  await page.evaluate(() => {
+    const time = new Date().toISOString(), before = "2026-11-03T08:05:09.000Z";
+    const tool = { kind: "tool", id: "t", name: "Edit", summary: "a.kt", state: "done", input: {}, result: "x", truncated: false, patch: { file: "a.kt", hunks: [{ oldStart: 1, newStart: 1, lines: ["-a", "+b"] }] } };
+    const words = (n) => "word ".repeat(n).trim();
+    window.answers = [];
+    // Last lines of every length, so that some are just short enough for the time and some just not.
+    for (let n = 1; n < 60; n++) answers.push(["p", [words(n)]]);
+    for (const end of ["- a\n- b", `- a\n- ${words(23)}`, `1. ${words(40)}\n\n2. last`, "- [ ] a task", `- a\n  - ${words(21)}`, "```\ncode\n```", "| a | b |\n|---|---|\n| 1 | 2 |", "# Heading", "> a quote", "`code` at the [end](https://example.com)", '```chart\n{"type": "stat", "data": [["a", 1]]}\n```']) answers.push(["other", [`Words.\n\n${end}`]]);
+    answers.push(["edit", ["Done.", tool]], ["work", [{ ...tool, patch: null }]], ["failed", ["Half"], "failed"]);
+    window.turns_ = (ended) => answers.map(([, items, state = "done"], i) => ({
+      id: `g${i}`, prompt: i % 3 ? null : { text: "And?", images: 0, time, pastes: [] }, state: ended ? state : "working", started: ended === "other day" ? before : time, ended: ended ? ended === "other day" ? before : time : null,
+      items: items.map((item, j) => typeof item === "string" ? { kind: "text", id: `a${j}`, markdown: item, streaming: false } : item),
+    }));
+    window.letters = (root) => {
+      const found = [], walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node; (node = walk.nextNode());) {
+        if (node.parentElement.closest(".given, .sr-only")) continue;
+        const range = document.createRange(); range.selectNodeContents(node);
+        found.push(...range.getClientRects());
+      }
+      return found;
+    };
+  });
+  for (const [name, change] of [["14px", {}], ["Google Sans 19px", { fontFamily: "Google Sans", fontSize: 19, width: 900 }]]) for (const width of [1000, 420]) for (const day of ["today", "other day"]) {
+    await page.setViewportSize({ width, height: 1100 });
+    const seen = await page.evaluate(async ([change, day]) => {
+      const turns = turns_(day), wrong = [], heights = new Map();
+      let onLine = 0, hanging = 0, higher = 0;
+      const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const all = () => [...document.querySelectorAll(".turn")];
+      for (let at = 0; at < turns.length; at += 6) {
+        send({ type: "reset", dark: false, look: look(change), turns: turns.slice(at, at + 6) });
+        await frame(); await frame();
+        for (const [i, turn] of all().entries()) {
+          const given = turn.querySelector(".given"), box = given.getBoundingClientRect(), id = turn.dataset.turn;
+          const text = document.createRange(); text.selectNodeContents(given.lastChild);
+          const ink = text.getBoundingClientRect(), mid = (ink.top + ink.bottom) / 2, half = 0.4 * rem();
+          const page = document.querySelector(".thread");
+          // The boxes of lines are higher than their letters: a time that hangs below one is apart from it by its middle.
+          const over = letters(page).some((r) => r.right > ink.left && r.left < ink.right && r.top + r.height * 0.2 < mid + half && r.bottom - r.height * 0.2 > mid - half);
+          const last = letters(turn).reduce((a, r) => (r.bottom > a.bottom ? r : a)), beside = mid > last.top && mid < last.bottom;
+          beside ? onLine++ : hanging++;
+          const right = Math.abs(ink.right - turn.getBoundingClientRect().right) < 1;
+          const inside = box.bottom <= turn.getBoundingClientRect().bottom + 0.1 * rem();
+          if (over || !right || !inside) wrong.push({ id, over, right, inside, i });
+          const height = turn.getBoundingClientRect().height;
+          given.remove();
+          if (Math.abs(turn.getBoundingClientRect().height - height) > 0.5) higher++, heights.set(id, height - turn.getBoundingClientRect().height);
+        }
+      }
+      return { turns: turns.length, wrong, onLine, hanging, higher: [...heights] };
+    }, [change, day]);
+    check(`${name}, ${width} wide, ${day}: the time stands on the last line or hangs below it, covers nothing and makes no turn higher`,
+      seen.wrong.length === 0 && seen.onLine > 20 && seen.hanging > 5 && seen.higher.length === 0, seen);
+  }
+
+  await page.setViewportSize({ width: 1000, height: 900 });
+  const said = await page.evaluate(async () => {
+    send({ type: "reset", dark: false, look: look(), turns: [live("Some words")] });
+    await frame(); await frame();
+    const working = document.querySelectorAll(".given").length, before = document.querySelector(".md p").getBoundingClientRect().top;
+    send({ type: "turn", turn: live("Some words", false) });
+    await frame(); await frame();
+    const range = document.createRange(); range.selectNodeContents(document.querySelector(".md"));
+    getSelection().removeAllRanges(); getSelection().addRange(range);
+    const given = document.querySelector(".given");
+    return { working, after: document.querySelectorAll(".given").length, moved: document.querySelector(".md p").getBoundingClientRect().top - before, selected: getSelection().toString().trim(), text: given.textContent, title: given.title };
+  });
+  check("the time comes when the turn ends, moves nothing, is not selected and says what it is",
+    said.working === 0 && said.after === 1 && said.moved === 0 && said.selected === "Some words" && /^Answered \d\d:\d\d$/.test(said.text) && /^Answered \d+ \w+ \d{4}, \d\d:\d\d:\d\d, after 0 s$/.test(said.title), said);
+  for (const [theme, dark] of [["light", false], ["dark", true]]) {
+    await page.evaluate(async (dark) => {
+      const turns = turns_("today"), pick = [2, 20, 24, 23, 61, 64, 65, 70, 71, 72];
+      send({ type: "reset", dark, look: look({ fontFamily: "Google Sans", fontSize: 19, width: 900 }), turns: pick.map((i) => turns[i]) });
+      await frame(); await frame(); scroller().scrollTop = 0; await frame();
+    }, dark);
+    await shot(page, `times-${theme}`);
+  }
+  check("times: no errors", errors.length === 0, errors);
+  await close();
+}
+
 /** The scrollbars, seen as what is painted in their strip: the page cannot be asked how they look. */
 async function scrollbars() {
   const lab = await browser.newPage();
@@ -1312,7 +1397,7 @@ async function measuring() {
   await close();
 }
 
-const parts = { looks, measuring, appearance, dragging, lines, prose, messages, continuing, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
+const parts = { looks, measuring, appearance, dragging, lines, prose, messages, continuing, times, selecting, scrollbars, streaming, survival, hostile, figures, themes, longThread, longThreadWithFigures, keyboard };
 const only = process.argv.slice(3);
 for (const [name, part] of Object.entries(parts)) {
   if (only.length && !only.includes(name)) continue;
