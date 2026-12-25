@@ -18,7 +18,7 @@ the session view's page draws. No UI and no IDE services here. The protocol and 
 - `ControlProtocol.kt`: `SessionStart` (`New`, `Resume`), `streamArgs(start, extra)`, `ImageAttachment`, `UserMessage`,
   `SessionCapabilities`, `SlashCommand`, `ModelChoice`, `AppliedSettings`, `SessionInfo`, `PermissionRequest`, `Question`,
   `QuestionOption`; the protocol's JSON (`ControlProtocol`, internal).
-- `SessionThread.kt`: `SessionThread(onProblem, now)`: `load(file)`, `sent`, `event(line)`, `notice`, `processEnded`,
+- `SessionThread.kt`: `UnknownNews`, the cause of a problem no user needs to see; `SessionThread(onProblem, now)`: `load(file)`, `sent`, `event(line)`, `notice`, `processEnded`,
   `turns`, `working`, `queued`.
 - `Prompt.kt`: `Prompt` (`Prompt.of` reads one with claude's marks around pasted text) and `Paste`.
 - `Turn.kt`: `Turn`, `TextItem`, `ToolItem`, `NoticeItem`, `Patch`, `Hunk`, their states, `ThreadChange`,

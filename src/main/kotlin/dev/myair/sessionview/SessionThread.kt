@@ -1,5 +1,6 @@
 package dev.myair.sessionview
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.myair.claude.ClaudeSessionScanner
@@ -7,6 +8,9 @@ import dev.myair.remote.TranscriptFeed
 import dev.myair.store.OnProblem
 import java.nio.file.Path
 import java.time.Instant
+
+/** The cause given for news of claude's this build does not know that carry nothing said in the conversation: for the log, not for the user. */
+class UnknownNews(line: String) : RuntimeException(line)
 
 /**
  * The turns of one session, read from its transcript ([load]) and continued by the lines of its stream-json process
@@ -89,7 +93,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         check(byId.isEmpty()) { "the thread already has turns" }
         val rewound = rewoundLines(file, onProblem)
         ClaudeSessionScanner.forEachCompleteLine(file, 0) { line ->
-            if (HISTORY_TYPES.none { it in line }) return@forEachCompleteLine
+            if (HISTORY_TYPES.none { it in line } && "\"parentUuid\"" !in line) return@forEachCompleteLine
             try {
                 val json = JsonParser.parseString(line).asJsonObject
                 if (json.string("uuid") !in rewound) historyLine(json)
@@ -107,7 +111,11 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
     private fun historyLine(line: JsonObject) {
         if (line.flag("isSidechain") || line.flag("isCompactSummary") || line.flag("isVisibleInTranscriptOnly")) return
         val type = line.string("type")
-        if (type != "user" && type != "assistant" && type != "system" && type != "attachment") return
+        if (type != "user" && type != "assistant" && type != "system" && type != "attachment") {
+            // claude keeps much of its own there; only a line of the conversation's tree with a message may be a part of the talk.
+            if (line.has("parentUuid") && line.obj("message") != null) unknown("line/$type", line)
+            return
+        }
         val uuid = line.required("uuid")
         if (!seenLines.add(uuid)) return
         val time = Instant.parse(line.required("timestamp"))
@@ -122,14 +130,16 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         }
         when (type) {
             "assistant" -> assistant(line, uuid, time)
-            "system" -> when (line.string("subtype")) {
+            "system" -> when (val subtype = line.required("subtype")) {
                 "local_command" -> userText(UserText.of(line.required("content")), 0, uuid, uuid, time)
-                "compact_boundary", "informational" -> systemNotice(line, uuid, time)
+                "compact_boundary", "informational", "model_refusal_fallback" -> systemNotice(line, uuid, time)
+                !in KNOWN_SYSTEM -> unknownSystem(subtype, line)
             }
             "attachment" -> {
                 val command = checkNotNull(line.obj("attachment")) { "attachment line without one: $uuid" }
                 if (command.string("type") != "queued_command" || command.string("commandMode") != "prompt" || command.flag("isMeta")) return
                 val content = checkNotNull(command["prompt"]) { "queued command without a prompt: $uuid" }
+                reportUnknownBlocks(content)
                 val text = UserText.ofContent(content, typed = true) as? UserText.Typed ?: return
                 val id = command.string("source_uuid") ?: uuid
                 takeUp(id, Prompt.of(text.text, UserText.imageCount(content), time), time)
@@ -141,6 +151,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
                 if (!typed) wakeOf(line)?.let { return woken(it, uuid, time) }
                 if (line.flag("isMeta")) return
                 val content = checkNotNull(line.obj("message")?.get("content")) { "no content in user line $uuid" }
+                reportUnknownBlocks(content)
                 val text = UserText.ofContent(content, typed) ?: return
                 val joined = line["mergedSendUuids"]?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty() + uuid
                 joined.drop(1).forEach { merged[it] = joined.first() }
@@ -212,7 +223,11 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             "conversation_reset" -> cleared()
             "result" -> result(line)
             "system" -> when (val subtype = line.required("subtype")) {
-                "compact_boundary", "informational" -> systemNotice(line, line.required("uuid"), time(line))
+                "compact_boundary", "informational", "model_refusal_fallback" -> systemNotice(line, line.required("uuid"), time(line))
+                "local_command_output" -> output(UserText.Output(line.required("content")), line.required("uuid"), time(line))
+                "session_writes_lost" -> if (line["lost"]?.asJsonArray?.any { it.asString == "transcript" } == true) {
+                    addNotice(line.required("uuid"), NoticeLevel.ERROR, "The disk is full: Claude could not save a part of this session", time(line))
+                }
                 "task_started" -> line.string("description")?.let { taskNames[line.required("task_id")] = it }
                 "background_tasks_changed" -> line.objects("tasks").forEach { backgroundTasks += it.required("task_id") }
                 "task_notification" -> {
@@ -220,7 +235,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
                     val task = line.required("task_id")
                     if (backgroundTasks.remove(task)) finished += FinishedTask(taskWake(line, taskNames[task]))
                 }
-                !in KNOWN_SYSTEM -> unknown("system/$subtype", line)
+                !in KNOWN_SYSTEM -> unknownSystem(subtype, line)
             }
             !in KNOWN_TYPES -> unknown(type, line)
         }
@@ -345,6 +360,8 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
                     ending = null
                 }
                 "thinking", "redacted_thinking" -> ending = if (stop == null || stop == "tool_use") null else TurnState.DONE
+                // The marks of a changed model and of a compaction, which `system` lines tell of.
+                "fallback", "compaction" -> {}
                 else -> if (type.endsWith("_tool_result")) toolResult(block, null, false) else unknown("content/$type", block)
             }
         }
@@ -436,6 +453,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
             null -> {}
         }
         val content = checkNotNull(line.obj("message")?.get("content")) { "no content in user line $uuid" }
+        if (!line.flag("isSynthetic")) reportUnknownBlocks(content)
         when (val text = UserText.ofContent(content, typed)) {
             is UserText.Output -> if (seenLines.add(uuid)) {
                 if (line.obj("local_command_run")?.string("command") == "model") modelNotice(text, uuid)?.let { modelNotices += it } else output(text, uuid, time)
@@ -590,7 +608,16 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         }
     }
 
-    /** A kind this build does not know, as a new claude brings, is told once and shows nothing. */
+    private fun reportUnknownBlocks(content: JsonElement) {
+        if (!content.isJsonArray) return
+        for (block in content.asJsonArray.map { it.asJsonObject }) block.required("type").let { if (it !in USER_BLOCKS) unknown("content/$it", block) }
+    }
+
+    private fun unknownSystem(subtype: String, line: JsonObject) {
+        if (reportedKinds.add("system/$subtype")) onProblem("unknown claude stream message system/$subtype", UnknownNews(line.toString().take(500)))
+    }
+
+    /** A kind this build does not know, as a new claude brings, is told once and shows nothing: it may be a part of the conversation. */
     private fun unknown(kind: String, line: JsonObject) {
         if (reportedKinds.add(kind)) onProblem("unknown claude stream message $kind", IllegalStateException(line.toString().take(500)))
     }
@@ -608,12 +635,18 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         /** Stream messages with nothing for the thread; the `control_` ones are the process's. */
         private val KNOWN_TYPES = setOf(
             "control_request", "control_response", "control_cancel_request", "keep_alive", "rate_limit_event", "tool_progress",
-            "tool_use_summary", "auth_status", "prompt_suggestion",
+            "tool_use_summary", "auth_status", "prompt_suggestion", "active_goal",
         )
+        private val USER_BLOCKS = setOf("text", "image", "tool_result")
+
+        /** The last two rows are those of the transcript alone. */
         private val KNOWN_SYSTEM = setOf(
             "init", "status", "thinking_tokens", "commands_changed", "hook_started", "hook_progress", "hook_response", "task_progress",
             "task_updated", "api_retry", "session_state_changed", "session_title_changed", "files_persisted",
+            "vcs_state_changed", "task_list_status", "shell_cwd", "per_turn_effort_changed", "permission_denied", "memory_recall", "notification",
+            "model_refusal_no_fallback", "control_request_progress", "elicitation_complete", "plugin_install", "worker_shutting_down", "mirror_error",
             "stop_hook_summary", "turn_duration", "local_command", "away_summary",
+            "api_error", "agents_killed", "scheduled_task_fire", "voice_call_talk",
         )
 
         /**
