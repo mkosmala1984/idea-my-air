@@ -112,7 +112,7 @@ private fun SessionHeader.showSession(file: ClaudeSessionVirtualFile) {
     val session = service.listed.firstOrNull { it.id == file.sessionId }
     val status = service.live[file.sessionId]?.status
     val text = if (session != null) headerText(session, service.branchOf(session))
-    else HeaderText(file.title, file.project, file.cwd, service.heads[file.cwd]?.branch, null, null, file.profile.name.takeIf { it != DEFAULT_PROFILE })
+    else HeaderText(file.title, file.project, file.cwd, service.heads[file.cwd]?.branch, file.profile.name.takeIf { it != DEFAULT_PROFILE })
     show(text, sign = session to status)
     val working = status == SessionStatus.WORKING
     val model = SessionTerminals.getInstance().viewModel(file)

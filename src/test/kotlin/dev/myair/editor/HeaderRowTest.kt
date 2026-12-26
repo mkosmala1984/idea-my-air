@@ -75,26 +75,26 @@ class HeaderRowTest {
         assertEquals("This folder is gone", directoryTooltip(dir, dir, WorkTree(exists = false)).last())
     }
 
-    private val parts = HeaderWidths(title = 200, branch = 100, lines = 50, worktree = 60, path = 150, shorterPath = 80, rest = 40)
+    private val parts = HeaderWidths(title = 200, branch = 100, lines = 50, worktree = 60, path = 150, shorterPath = 80, profile = 40)
 
     private fun fit(available: Int) = fitHeader(available, parts, minTitle = 120, minBranch = 40)
 
     @Test
     fun `where there is room everything is whole`() =
-        assertEquals(HeaderFit(200, 100, lines = true, worktree = true, PathFit.FULL, rest = true), fit(600))
+        assertEquals(HeaderFit(200, 100, lines = true, worktree = true, PathFit.FULL, profile = true), fit(600))
 
     @Test
     fun `the path gives way first, then the title down to its least, the branch last, which takes the title's place too`() {
-        assertEquals(HeaderFit(200, 100, lines = true, worktree = true, PathFit.SHORTER, rest = true), fit(599))
-        assertEquals(HeaderFit(120, 100, lines = true, worktree = true, PathFit.SHORTER, rest = true), fit(450))
-        assertEquals(HeaderFit(199, 100, lines = true, worktree = true, PathFit.NONE, rest = true), fit(449))
-        assertEquals(HeaderFit(159, 100, lines = true, worktree = true, PathFit.NONE, rest = false), fit(369))
-        assertEquals(HeaderFit(179, 100, lines = true, worktree = false, PathFit.NONE, rest = false), fit(329))
-        assertEquals(HeaderFit(169, 100, lines = false, worktree = false, PathFit.NONE, rest = false), fit(269))
-        assertEquals(HeaderFit(120, 80, lines = false, worktree = false, PathFit.NONE, rest = false), fit(200))
-        assertEquals(HeaderFit(120, 40, lines = false, worktree = false, PathFit.NONE, rest = false), fit(160))
-        assertEquals(HeaderFit(0, 100, lines = false, worktree = false, PathFit.NONE, rest = false), fit(159))
-        assertEquals(HeaderFit(0, 90, lines = false, worktree = false, PathFit.NONE, rest = false), fit(90))
+        assertEquals(HeaderFit(200, 100, lines = true, worktree = true, PathFit.SHORTER, profile = true), fit(599))
+        assertEquals(HeaderFit(120, 100, lines = true, worktree = true, PathFit.SHORTER, profile = true), fit(450))
+        assertEquals(HeaderFit(199, 100, lines = true, worktree = true, PathFit.NONE, profile = true), fit(449))
+        assertEquals(HeaderFit(159, 100, lines = true, worktree = true, PathFit.NONE, profile = false), fit(369))
+        assertEquals(HeaderFit(179, 100, lines = true, worktree = false, PathFit.NONE, profile = false), fit(329))
+        assertEquals(HeaderFit(169, 100, lines = false, worktree = false, PathFit.NONE, profile = false), fit(269))
+        assertEquals(HeaderFit(120, 80, lines = false, worktree = false, PathFit.NONE, profile = false), fit(200))
+        assertEquals(HeaderFit(120, 40, lines = false, worktree = false, PathFit.NONE, profile = false), fit(160))
+        assertEquals(HeaderFit(0, 100, lines = false, worktree = false, PathFit.NONE, profile = false), fit(159))
+        assertEquals(HeaderFit(0, 90, lines = false, worktree = false, PathFit.NONE, profile = false), fit(90))
         assertEquals(0, fit(0).title)
     }
 
@@ -102,7 +102,7 @@ class HeaderRowTest {
     private val opened = ArrayList<Path>()
 
     private fun row(tree: WorkTree?, title: String = "Title", branch: String? = null) = HeaderRow(copied::add, opened::add).apply {
-        show(HeaderText(title, dir, dir, branch, null, "1/3", null), tree, Color.BLUE)
+        show(HeaderText(title, dir, dir, branch, "work"), tree, Color.BLUE)
         size = preferredSize
         doLayout()
     }
@@ -114,7 +114,7 @@ class HeaderRowTest {
     @Test
     fun `a click on the branch copies its name and one on the directory opens it`() {
         val row = row(main)
-        row.show(HeaderText("Title", dir, dir, null, null, null, null), main, Color.BLUE)
+        row.show(HeaderText("Title", dir, dir, null, null), main, Color.BLUE)
         click(row.label("main"))
         click(row.label("…${sep}personal${sep}my-air"))
         assertEquals(listOf("main"), copied)
