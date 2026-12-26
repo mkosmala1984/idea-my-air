@@ -33,6 +33,7 @@ import com.intellij.ui.dsl.builder.COLUMNS_MEDIUM
 import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
 import dev.myair.editor.ClaudeSessionOpener
+import dev.myair.editor.SessionLook
 import dev.myair.editor.SessionTerminals
 import dev.myair.planview.PlanFiles
 import dev.myair.planview.shownSessionFiles
@@ -110,7 +111,8 @@ class ProfilesEditor {
                 thisLogger().info("Created profile ${profile.name}, copied from default: $copied")
                 reload()
                 ClaudeSessionsService.getInstance().refresh()
-                ClaudeSessionOpener.startNew(project, profile = profile)
+                // Only the terminal can sign in.
+                ClaudeSessionOpener.startNew(project, profile = profile, look = SessionLook.TERMINAL)
                 val server = ideServer(store.defaultDir.resolveSibling(".claude.json"))
                 if (server == null) Messages.showInfoMessage(project, "No http MCP server named idea in ~/.claude.json", "Profile ${profile.name}")
                 else McpCommandDialog(mcpAddCommand(profile, server)).show()
