@@ -207,7 +207,7 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
         }
         row("Open sessions in:") {
             comboBox(SessionLook.entries).bindItem(MyAirSettings.getInstance().state::sessionLook.toNullableProperty())
-                .comment("For new and resumed sessions; a tab already open keeps what it shows, and its header switches it. The session view draws the conversation itself. The managers in plan, review, canvas and bot tabs follow this too, until you switch one in its header. A new profile's sign-in and a background job in such a tab show in the terminal.")
+                .comment("For new and resumed sessions, and for the managers in plan, review, canvas and bot tabs until you switch one in its header. A tab already open keeps what it shows. The session view draws the conversation itself. A new profile's first tab is always a terminal, for signing in.")
         }
         group("Session View") {
             val settings = MyAirSettings.getInstance()
