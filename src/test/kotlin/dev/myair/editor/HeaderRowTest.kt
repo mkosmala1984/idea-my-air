@@ -84,7 +84,7 @@ class HeaderRowTest {
         assertEquals(HeaderFit(200, 100, lines = true, worktree = true, PathFit.FULL, rest = true), fit(600))
 
     @Test
-    fun `the path gives way first, then the title down to its least, the branch last`() {
+    fun `the path gives way first, then the title down to its least, the branch last, which takes the title's place too`() {
         assertEquals(HeaderFit(200, 100, lines = true, worktree = true, PathFit.SHORTER, rest = true), fit(599))
         assertEquals(HeaderFit(120, 100, lines = true, worktree = true, PathFit.SHORTER, rest = true), fit(450))
         assertEquals(HeaderFit(199, 100, lines = true, worktree = true, PathFit.NONE, rest = true), fit(449))
@@ -92,7 +92,9 @@ class HeaderRowTest {
         assertEquals(HeaderFit(179, 100, lines = true, worktree = false, PathFit.NONE, rest = false), fit(329))
         assertEquals(HeaderFit(169, 100, lines = false, worktree = false, PathFit.NONE, rest = false), fit(269))
         assertEquals(HeaderFit(120, 80, lines = false, worktree = false, PathFit.NONE, rest = false), fit(200))
-        assertEquals(HeaderFit(60, 40, lines = false, worktree = false, PathFit.NONE, rest = false), fit(100))
+        assertEquals(HeaderFit(120, 40, lines = false, worktree = false, PathFit.NONE, rest = false), fit(160))
+        assertEquals(HeaderFit(0, 100, lines = false, worktree = false, PathFit.NONE, rest = false), fit(159))
+        assertEquals(HeaderFit(0, 90, lines = false, worktree = false, PathFit.NONE, rest = false), fit(90))
         assertEquals(0, fit(0).title)
     }
 

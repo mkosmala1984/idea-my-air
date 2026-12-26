@@ -87,7 +87,8 @@ data class HeaderFit(val title: Int, val branch: Int, val lines: Boolean, val wo
 
 /**
  * Fits [parts] into [available]. The path gets shorter first, then the title is cut down to [minTitle]; then go the path,
- * the count and the profile, the worktree mark and the changed lines, and only then is the branch cut, down to [minBranch].
+ * the count and the profile, the worktree mark and the changed lines, and only then is the branch
+ * cut. With less than [minBranch] left for it beside the title, the title goes too.
  */
 fun fitHeader(available: Int, parts: HeaderWidths, minTitle: Int, minBranch: Int): HeaderFit {
     val title = minOf(parts.title, minTitle)
@@ -107,8 +108,9 @@ fun fitHeader(available: Int, parts: HeaderWidths, minTitle: Int, minBranch: Int
         ?: fit(PathFit.NONE, rest = false, worktree = true, lines = true, titleAtLeast = title)
         ?: fit(PathFit.NONE, rest = false, worktree = false, lines = true, titleAtLeast = title)
         ?: fit(PathFit.NONE, rest = false, worktree = false, lines = false, titleAtLeast = title)
-        ?: minOf(parts.branch, maxOf(available - title, minBranch)).let { branch ->
-            HeaderFit((available - branch).coerceIn(0, title), branch, lines = false, worktree = false, PathFit.NONE, rest = false)
+        ?: (available - title).let { beside ->
+            val fits = beside >= minOf(parts.branch, minBranch)
+            HeaderFit(if (fits) title else 0, minOf(parts.branch, if (fits) beside else available), lines = false, worktree = false, PathFit.NONE, rest = false)
         }
 }
 
@@ -243,7 +245,7 @@ internal class HeaderRow(private val copy: (String) -> Unit, private val openFol
         const val GAP = 12
         /** Little, as the tab says the title too. */
         const val MIN_TITLE = 80
-        const val MIN_BRANCH = 40
+        const val MIN_BRANCH = 100
         val ADDED = JBColor(0x2E8B57, 0x57B87A)
         val REMOVED = JBColor(0xC75450, 0xDB5C5C)
 
