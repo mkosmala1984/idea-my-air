@@ -77,44 +77,44 @@ fun directoryTooltip(dir: Path, project: Path, tree: WorkTree?): List<String> = 
     if (tree?.exists == false) "This folder is gone" else "Click to open the folder",
 )
 
-/** What each part of the header's first line takes, the gap before it included; 0 for a part there is nothing of. */
-data class HeaderWidths(val title: Int, val branch: Int, val lines: Int, val worktree: Int, val path: Int, val shorterPath: Int, val rest: Int)
+/** What each part of the header's line takes, the gap before it included; 0 for a part there is nothing of. */
+data class HeaderWidths(val title: Int, val branch: Int, val lines: Int, val worktree: Int, val path: Int, val shorterPath: Int, val profile: Int)
 
 enum class PathFit { FULL, SHORTER, NONE }
 
 /** What of [HeaderWidths] shows: the widths of the title and the branch, which are cut with an ellipsis, and which other parts. */
-data class HeaderFit(val title: Int, val branch: Int, val lines: Boolean, val worktree: Boolean, val path: PathFit, val rest: Boolean)
+data class HeaderFit(val title: Int, val branch: Int, val lines: Boolean, val worktree: Boolean, val path: PathFit, val profile: Boolean)
 
 /**
  * Fits [parts] into [available]. The path gets shorter first, then the title is cut down to [minTitle]; then go the path,
- * the count and the profile, the worktree mark and the changed lines, and only then is the branch
+ * the profile, the worktree mark and the changed lines, and only then is the branch
  * cut. With less than [minBranch] left for it beside the title, the title goes too.
  */
 fun fitHeader(available: Int, parts: HeaderWidths, minTitle: Int, minBranch: Int): HeaderFit {
     val title = minOf(parts.title, minTitle)
-    fun fit(path: PathFit, rest: Boolean, worktree: Boolean, lines: Boolean, titleAtLeast: Int): HeaderFit? {
+    fun fit(path: PathFit, profile: Boolean, worktree: Boolean, lines: Boolean, titleAtLeast: Int): HeaderFit? {
         val pathWidth = when (path) {
             PathFit.FULL -> parts.path
             PathFit.SHORTER -> parts.shorterPath
             PathFit.NONE -> 0
         }
         val left = available - parts.branch - pathWidth -
-            (if (rest) parts.rest else 0) - (if (worktree) parts.worktree else 0) - (if (lines) parts.lines else 0)
-        return if (left < titleAtLeast) null else HeaderFit(minOf(parts.title, left), parts.branch, lines, worktree, path, rest)
+            (if (profile) parts.profile else 0) - (if (worktree) parts.worktree else 0) - (if (lines) parts.lines else 0)
+        return if (left < titleAtLeast) null else HeaderFit(minOf(parts.title, left), parts.branch, lines, worktree, path, profile)
     }
-    return fit(PathFit.FULL, rest = true, worktree = true, lines = true, titleAtLeast = parts.title)
-        ?: fit(PathFit.SHORTER, rest = true, worktree = true, lines = true, titleAtLeast = title)
-        ?: fit(PathFit.NONE, rest = true, worktree = true, lines = true, titleAtLeast = title)
-        ?: fit(PathFit.NONE, rest = false, worktree = true, lines = true, titleAtLeast = title)
-        ?: fit(PathFit.NONE, rest = false, worktree = false, lines = true, titleAtLeast = title)
-        ?: fit(PathFit.NONE, rest = false, worktree = false, lines = false, titleAtLeast = title)
+    return fit(PathFit.FULL, profile = true, worktree = true, lines = true, titleAtLeast = parts.title)
+        ?: fit(PathFit.SHORTER, profile = true, worktree = true, lines = true, titleAtLeast = title)
+        ?: fit(PathFit.NONE, profile = true, worktree = true, lines = true, titleAtLeast = title)
+        ?: fit(PathFit.NONE, profile = false, worktree = true, lines = true, titleAtLeast = title)
+        ?: fit(PathFit.NONE, profile = false, worktree = false, lines = true, titleAtLeast = title)
+        ?: fit(PathFit.NONE, profile = false, worktree = false, lines = false, titleAtLeast = title)
         ?: (available - title).let { beside ->
             val fits = beside >= minOf(parts.branch, minBranch)
-            HeaderFit(if (fits) title else 0, minOf(parts.branch, if (fits) beside else available), lines = false, worktree = false, PathFit.NONE, rest = false)
+            HeaderFit(if (fits) title else 0, minOf(parts.branch, if (fits) beside else available), lines = false, worktree = false, PathFit.NONE, profile = false)
         }
 }
 
-/** The first line of [SessionHeader]: the title, the branch, the uncommitted lines, the worktree mark, the directory, then the count and the profile. */
+/** What [SessionHeader] says beside its badges and buttons: the title, the branch, the uncommitted lines, the worktree mark, the directory, then the profile. */
 internal class HeaderRow(private val copy: (String) -> Unit, private val openFolder: (Path) -> Unit) : JPanel(null) {
     private val title = label()
     private val branch = label().apply { icon = AllIcons.Vcs.Branch }
@@ -124,20 +124,20 @@ internal class HeaderRow(private val copy: (String) -> Unit, private val openFol
     }
     private val worktree = WorktreePill()
     private val path = label()
-    private val rest = label()
+    private val profile = label()
 
     /** The two texts [path] has, the shorter for a narrow tab. */
     private var paths = "" to ""
 
     init {
         isOpaque = false
-        listOf(title, branch, lines, worktree, path, rest).forEach(::add)
+        listOf(title, branch, lines, worktree, path, profile).forEach(::add)
     }
 
     fun show(text: HeaderText, tree: WorkTree?, projectColor: Color) {
         title.font = JBFont.label().biggerOn(1f).asBold()
         title.text = text.title
-        title.toolTipText = html(listOfNotNull(text.title, text.about))
+        title.toolTipText = html(listOf(text.title))
 
         val on = headerBranch(text.branch, tree)
         branch.text = on?.part?.text.orEmpty()
@@ -164,8 +164,8 @@ internal class HeaderRow(private val copy: (String) -> Unit, private val openFol
         path.toolTipText = html(directoryTooltip(text.dir, text.project, tree))
         path.onClick(if (tree?.exists == false) null else { { openFolder(text.dir) } })
 
-        rest.text = listOfNotNull(text.count, text.profile).joinToString(" · ")
-        rest.foreground = SimpleTextAttributes.GRAYED_ATTRIBUTES.fgColor
+        profile.text = text.profile.orEmpty()
+        profile.foreground = SimpleTextAttributes.GRAYED_ATTRIBUTES.fgColor
         revalidate()
         repaint()
     }
@@ -183,7 +183,7 @@ internal class HeaderRow(private val copy: (String) -> Unit, private val openFol
         // Measured apart from the label: a text set during a layout asks for another layout.
         fun pathWidth(text: String) = path.getFontMetrics(path.font).stringWidth(text) + 1 + JBUI.scale(GAP)
         return HeaderWidths(
-            title.preferredSize.width, width(branch), width(lines), width(worktree), pathWidth(paths.first), pathWidth(paths.second), width(rest),
+            title.preferredSize.width, width(branch), width(lines), width(worktree), pathWidth(paths.first), pathWidth(paths.second), width(profile),
         )
     }
 
@@ -198,7 +198,8 @@ internal class HeaderRow(private val copy: (String) -> Unit, private val openFol
         val fit = fitHeader(width, parts, JBUI.scale(MIN_TITLE), JBUI.scale(MIN_BRANCH))
         path.text = if (fit.path == PathFit.FULL) paths.first else paths.second
         val gap = JBUI.scale(GAP)
-        val line = above()
+        // In the middle of the height, which the badges and buttons beside it give.
+        val line = above() + (height - rowHeight()) / 2
         fun place(part: JComponent, x: Int, width: Int) =
             if (width <= 0) part.setBounds(x, 0, 0, 0) else part.setBounds(x, line - baseline(part), width, part.preferredSize.height)
         place(title, 0, if (says(title)) fit.title else 0)
@@ -216,13 +217,15 @@ internal class HeaderRow(private val copy: (String) -> Unit, private val openFol
             PathFit.SHORTER -> parts.shorterPath
             PathFit.NONE -> 0
         })
-        next(rest, if (fit.rest) parts.rest else 0)
+        next(profile, if (fit.profile) parts.profile else 0)
     }
 
     /** The height above the line all parts stand on. */
     private fun above() = saying().maxOf(::baseline)
 
-    private fun saying() = listOf(title, branch, lines, worktree, path, rest).filter(::says)
+    private fun rowHeight() = above() + saying().maxOf { it.preferredSize.height - baseline(it) }
+
+    private fun saying() = listOf(title, branch, lines, worktree, path, profile).filter(::says)
 
     private fun baseline(part: JComponent): Int {
         val size = part.preferredSize
@@ -234,8 +237,8 @@ internal class HeaderRow(private val copy: (String) -> Unit, private val openFol
         // Before anything is shown.
         if (saying().isEmpty()) return Dimension()
         return Dimension(
-            parts.title + parts.branch + parts.lines + parts.worktree + parts.path + parts.rest,
-            above() + saying().maxOf { it.preferredSize.height - baseline(it) },
+            parts.title + parts.branch + parts.lines + parts.worktree + parts.path + parts.profile,
+            rowHeight(),
         )
     }
 

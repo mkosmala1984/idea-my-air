@@ -1,12 +1,9 @@
 package dev.myair.editor
 
-import dev.myair.claude.Brief
-import dev.myair.claude.BriefTask
 import dev.myair.claude.ClaudeSession
 import dev.myair.claude.ContextLevel
 import dev.myair.claude.PromptCache
 import dev.myair.claude.SessionUsage
-import dev.myair.claude.TaskStatus
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Path
@@ -17,39 +14,28 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class SessionHeaderTest {
-    private val tasks = listOf(BriefTask("a", TaskStatus.COMPLETED), BriefTask("b", TaskStatus.IN_PROGRESS), BriefTask("c", TaskStatus.PENDING))
     private val project = Path.of("/my-air")
     private val workDir = Path.of("/my-air/.claude/worktrees/x")
 
-    private fun session(brief: Brief?) =
-        ClaudeSession("s1", workDir, "Title", Instant.EPOCH, emptyList(), emptyList(), brief, project = project)
+    private fun session() =
+        ClaudeSession("s1", workDir, "Title", Instant.EPOCH, emptyList(), emptyList(), project = project)
 
     @Test
-    fun `the header names the title, the project, where the session works, the branch, the goal and the task count`() {
-        assertEquals(HeaderText("Title", project, workDir, "main", "Goal", "1/3", null), headerText(session(Brief("Goal", tasks)), "main"))
-    }
-
-    @Test
-    fun `a plan without a goal says its task in progress`() {
-        assertEquals(HeaderText("Title", project, workDir, null, "b", "1/3", null), headerText(session(Brief(null, tasks)), null))
-    }
-
-    @Test
-    fun `a session without a brief says only where it works`() {
-        assertEquals(HeaderText("Title", project, workDir, "main", null, null, null), headerText(session(null), "main"))
+    fun `the header names the title, the project, where the session works and the branch`() {
+        assertEquals(HeaderText("Title", project, workDir, "main", null), headerText(session(), "main"))
     }
 
     @Test
     fun `header carries the profile`() {
-        assertEquals("work", headerText(session(null).copy(profile = "work"), null).profile)
-        assertNull(headerText(session(null), null).profile)
+        assertEquals("work", headerText(session().copy(profile = "work"), null).profile)
+        assertNull(headerText(session(), null).profile)
     }
 
     @Test
     fun `header meter formats fill percentage, warning levels and compacted state`() {
-        assertNull(headerMeter(session(null)))
+        assertNull(headerMeter(session()))
 
-        val normal = session(null).copy(
+        val normal = session().copy(
             model = "claude-opus-4-6",
             usage = dev.myair.claude.SessionUsage(inputTokens = 10_000, cacheReadTokens = 80_000, outputTokens = 2_000, apiCalls = 3, contextTokens = 90_000),
         )
@@ -73,7 +59,7 @@ class SessionHeaderTest {
     private fun cacheAfter(time: Duration, working: Boolean = false, change: (SessionUsage) -> SessionUsage = { it }): HeaderCache? {
         val renewed = Instant.parse("2026-12-24T10:00:00Z")
         val usage = SessionUsage(apiCalls = 1, contextTokens = 196_000, cache = PromptCache(renewed, 60))
-        return headerCache(session(null).copy(model = "claude-opus-5-6", usage = change(usage)), working, null, renewed + time, ZoneOffset.UTC)
+        return headerCache(session().copy(model = "claude-opus-5-6", usage = change(usage)), working, null, renewed + time, ZoneOffset.UTC)
     }
 
     @Test
@@ -84,7 +70,7 @@ class SessionHeaderTest {
         assertEquals("⚠ Cache 10m" to ContextLevel.HIGH, shown(50 * 60))
         assertEquals("⚠ Cache <1m" to ContextLevel.HIGH, shown(3599))
         assertEquals("Cache cold" to ContextLevel.NORMAL, shown(3600))
-        assertNull(headerCache(session(null), true, null, Instant.EPOCH))
+        assertNull(headerCache(session(), true, null, Instant.EPOCH))
     }
 
     @Test

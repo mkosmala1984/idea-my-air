@@ -5,7 +5,6 @@ import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.impl.ActionButton
 import com.intellij.ui.JBColor
-import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.util.ui.JBUI
 import dev.myair.claude.CacheLevel
@@ -17,7 +16,6 @@ import dev.myair.claude.contextMeter
 import dev.myair.claude.formatTokens
 import dev.myair.claude.formatUsd
 import dev.myair.claude.subagentTokens
-import dev.myair.toolwindow.briefCount
 import com.intellij.ide.actions.RevealFileAction
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.text.StringUtil
@@ -44,7 +42,7 @@ data class HeaderMeter(val text: String, val level: ContextLevel, val tooltip: S
 
 /**
  * What the bar above a session tab's content says: the session's [title], the [dir] it works in now, coloured as its
- * [project], the [branch] the last refresh found there, what it is for ([about]), its brief's [count], its [profile] (null
+ * [project], the [branch] the last refresh found there, its [profile] (null
  * for default), and its context [meter].
  */
 data class HeaderText(
@@ -52,8 +50,6 @@ data class HeaderText(
     val project: Path,
     val dir: Path,
     val branch: String?,
-    val about: String?,
-    val count: String?,
     val profile: String?,
     val meter: HeaderMeter? = null,
 )
@@ -146,9 +142,8 @@ private val DAY_AND_CLOCK = DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.E
 
 internal fun html(lines: List<String>) = lines.joinToString("<br>", "<html>", "</html>") { StringUtil.escapeXmlEntities(it) }
 
-/** [about] is the brief's goal, else its task in progress (a Desktop plan has no goal). */
 fun headerText(session: ClaudeSession, branch: String?) = HeaderText(
-    session.title, session.project, session.workDir, branch, session.brief?.let { it.goal ?: it.current?.content }, briefCount(session.brief),
+    session.title, session.project, session.workDir, branch,
     session.profile.takeIf { it != DEFAULT_PROFILE }, headerMeter(session),
 )
 
@@ -213,8 +208,8 @@ private class MeterBadge : JBLabel() {
 }
 
 /**
- * The bar above a session tab's content, so the tab says which session it shows, where that session works and what it is
- * for; [actions] are buttons at its right. A click on the branch gives its name to [copy], one on the directory gives that to [openFolder].
+ * The bar above a session tab's content, so the tab says which session it shows, and where that session works;
+ * [actions] are buttons at its right. A click on the branch gives its name to [copy], one on the directory gives that to [openFolder].
  */
 class SessionHeader(
     actions: List<AnAction>,
@@ -222,10 +217,9 @@ class SessionHeader(
     openFolder: (Path) -> Unit = { RevealFileAction.openDirectory(it) },
     private val repaintLater: () -> Unit,
 ) : JPanel(BorderLayout()) {
-    private val first = HeaderRow(copy, openFolder)
-    private val watch = WorkTreeWatch { showFirst() }
+    private val row = HeaderRow(copy, openFolder)
+    private val watch = WorkTreeWatch { showRow() }
     private var text: HeaderText? = null
-    private val second = SimpleColoredComponent()
     private val meterBadge = MeterBadge()
     private val cacheBadge = MeterBadge()
     private var cacheAt: (Instant) -> HeaderCache? = { null }
@@ -236,21 +230,13 @@ class SessionHeader(
 
     init {
         border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(6, 12))
-        second.isOpaque = false
-        second.ipad = JBUI.emptyInsets()
-        add(JPanel(BorderLayout()).apply {
-            isOpaque = false
-            add(first, BorderLayout.NORTH)
-            add(second, BorderLayout.CENTER)
-        }, BorderLayout.CENTER)
-        val buttons = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(GAP), 0)).apply {
+        add(row, BorderLayout.CENTER)
+        add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(GAP), 0)).apply {
             isOpaque = false
             add(cacheBadge)
             add(meterBadge)
             actionButtons.forEach { add(it) }
-        }
-        // Kept at the top, beside the title, when the goal adds a second line.
-        add(JPanel(BorderLayout()).apply { isOpaque = false; add(buttons, BorderLayout.NORTH) }, BorderLayout.EAST)
+        }, BorderLayout.EAST)
         addHierarchyListener { e ->
             if (e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L) {
                 updateCache()
@@ -298,19 +284,15 @@ class SessionHeader(
     fun show(text: HeaderText, sign: Any?) {
         this.text = text
         watch.follow(text.dir, sign)
-        showFirst()
-        second.clear()
-        second.isVisible = text.about != null
-        text.about?.let { second.append(it, SimpleTextAttributes.GRAYED_ATTRIBUTES) }
-        toolTipText = text.about
+        showRow()
         meterBadge.show(text.meter)
         actionButtons.forEach { it.update() }
         revalidate()
         repaint()
     }
 
-    private fun showFirst() {
+    private fun showRow() {
         val text = checkNotNull(text) { "nothing shown yet" }
-        first.show(text, watch.of(text.dir), projectColor(text.project, repaintLater) ?: SimpleTextAttributes.GRAYED_ATTRIBUTES.fgColor)
+        row.show(text, watch.of(text.dir), projectColor(text.project, repaintLater) ?: SimpleTextAttributes.GRAYED_ATTRIBUTES.fgColor)
     }
 }
