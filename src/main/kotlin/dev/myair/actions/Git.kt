@@ -311,6 +311,12 @@ object Git {
         return gitDir to (common ?: gitDir)
     }
 
+    /** The main checkout (or the bare repository) the work tree of [dir] is linked to; null in a main checkout. Read from files. */
+    fun linkedTo(dir: Path): Path? {
+        val (gitDir, common) = gitDirs(dir) ?: return null
+        return if (gitDir == common) null else if (common.fileName.toString() == ".git") common.parent else common
+    }
+
     /** The git dir of a `.git`: itself, or the one a linked worktree's `.git` file names. */
     private fun gitDirOf(dotGit: Path): Path = if (dotGit.isDirectory()) dotGit else dotGit.readText().trim().let {
         check(it.startsWith(GITDIR)) { "$dotGit does not name a git dir: $it" }
@@ -483,7 +489,8 @@ object Git {
 
     /** The files `git diff` of [revisions] names, with their kinds and line counts, as [tracked] reads them. */
     private fun diffed(root: Path, revisions: List<String>, stage: (String) -> FileChange.Stage): List<FileChange> {
-        val entries = nulSeparated(run(root, "--no-optional-locks", "diff", "--no-renames", "--raw", "--numstat", "-z", *revisions.toTypedArray()))
+        // --no-optional-locks does not keep `diff` from writing a refreshed index, which claude's git may be about to lock.
+        val entries = nulSeparated(run(root, "--no-optional-locks", "-c", "diff.autoRefreshIndex=false", "diff", "--no-renames", "--raw", "--numstat", "-z", *revisions.toTypedArray()))
         // Raw entries take two fields each, a meta line and a path that may itself start with ':'.
         var raw = 0
         while (raw < entries.size && entries[raw].startsWith(":")) raw += 2
@@ -530,6 +537,19 @@ object Git {
     /** The files [commit] changed against its first parent; [stage] for each of them. */
     fun commitChanges(root: Path, commit: String, stage: FileChange.Stage): List<FileChange> = diffed(root, listOf("$commit^", commit)) { stage }
 
+    /** What the work tree changed since HEAD in its tracked [files]: the lines [added] and [removed]. */
+    data class UncommittedLines(val files: Int, val added: Int, val removed: Int)
+
+    /** The [UncommittedLines] of the work tree [root], untracked files left out; null before the first commit. */
+    fun uncommittedLines(root: Path): UncommittedLines? {
+        if (!isCommit(root, "HEAD")) return null
+        val changes = diffed(root, listOf("HEAD")) { FileChange.Stage.UNCOMMITTED }
+        return UncommittedLines(changes.size, changes.sumOf { it.added }, changes.sumOf { it.removed })
+    }
+
+    /** The short name of the commit checked out in [dir]. */
+    fun shortHead(dir: Path): String = run(dir, "rev-parse", "--short=7", "HEAD").trim()
+
     private fun kindOf(status: String) = when (status) {
         "A" -> FileChange.Kind.ADDED
         "M", "T", "U" -> FileChange.Kind.MODIFIED
@@ -548,7 +568,7 @@ object Git {
     private fun nulSeparated(output: String) = output.split('\u0000').dropLast(1)
 
     /** The checked-out branch of [dir], or `detached at <sha7>`. */
-    fun currentBranch(dir: Path) = run(dir, "branch", "--show-current").trim().ifEmpty { "detached at " + run(dir, "rev-parse", "--short=7", "HEAD").trim() }
+    fun currentBranch(dir: Path) = run(dir, "branch", "--show-current").trim().ifEmpty { "detached at " + shortHead(dir) }
 
     /** A `--numstat` count; a binary file has `-` for both. */
     private fun lines(count: String) = if (count == "-") 0 else count.toInt()

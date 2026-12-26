@@ -19,23 +19,24 @@ import kotlin.test.assertNull
 class SessionHeaderTest {
     private val tasks = listOf(BriefTask("a", TaskStatus.COMPLETED), BriefTask("b", TaskStatus.IN_PROGRESS), BriefTask("c", TaskStatus.PENDING))
     private val project = Path.of("/my-air")
+    private val workDir = Path.of("/my-air/.claude/worktrees/x")
 
     private fun session(brief: Brief?) =
-        ClaudeSession("s1", Path.of("/my-air/.claude/worktrees/x"), "Title", Instant.EPOCH, emptyList(), emptyList(), brief, project = project)
+        ClaudeSession("s1", workDir, "Title", Instant.EPOCH, emptyList(), emptyList(), brief, project = project)
 
     @Test
-    fun `the header names the title, the project, the branch, the goal and the task count`() {
-        assertEquals(HeaderText("Title", project, "main", "Goal", "1/3", null), headerText(session(Brief("Goal", tasks)), "main"))
+    fun `the header names the title, the project, where the session works, the branch, the goal and the task count`() {
+        assertEquals(HeaderText("Title", project, workDir, "main", "Goal", "1/3", null), headerText(session(Brief("Goal", tasks)), "main"))
     }
 
     @Test
     fun `a plan without a goal says its task in progress`() {
-        assertEquals(HeaderText("Title", project, null, "b", "1/3", null), headerText(session(Brief(null, tasks)), null))
+        assertEquals(HeaderText("Title", project, workDir, null, "b", "1/3", null), headerText(session(Brief(null, tasks)), null))
     }
 
     @Test
     fun `a session without a brief says only where it works`() {
-        assertEquals(HeaderText("Title", project, "main", null, null, null), headerText(session(null), "main"))
+        assertEquals(HeaderText("Title", project, workDir, "main", null, null, null), headerText(session(null), "main"))
     }
 
     @Test

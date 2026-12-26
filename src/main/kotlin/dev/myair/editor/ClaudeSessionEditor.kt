@@ -59,7 +59,10 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
         file,
         // A tab closed and opened again finds its own process running, which is no reason to ask.
         checkFirst = file.restored && !SessionTerminals.getInstance().runs(file),
-        onCwdChanged = { FileEditorManagerEx.getInstanceEx(project).updateFilePresentation(file) },
+        onCwdChanged = {
+            FileEditorManagerEx.getInstanceEx(project).updateFilePresentation(file)
+            updateHeader()
+        },
         onModelChanged = { updateHeader() },
     ).also { Disposer.register(this, it) }
     private val header = SessionHeader(
@@ -103,12 +106,15 @@ class ClaudeSessionEditor(project: Project, private val file: ClaudeSessionVirtu
     override fun dispose() {}
 }
 
-/** The session [file] shows now ([ClaudeSessionVirtualFile.sessionId] follows `/clear`); before the first scan only the file's title. */
+/** The session [file] shows now ([ClaudeSessionVirtualFile.sessionId] follows `/clear`); before the first scan the file's title and the directory it started in. */
 private fun SessionHeader.showSession(file: ClaudeSessionVirtualFile) {
     val service = ClaudeSessionsService.getInstance()
     val session = service.listed.firstOrNull { it.id == file.sessionId }
-    show(if (session == null) HeaderText(file.title, file.project, null, null, null, file.profile.name.takeIf { it != DEFAULT_PROFILE }) else headerText(session, service.branchOf(session)))
-    val working = service.live[file.sessionId]?.status == SessionStatus.WORKING
+    val status = service.live[file.sessionId]?.status
+    val text = if (session != null) headerText(session, service.branchOf(session))
+    else HeaderText(file.title, file.project, file.cwd, service.heads[file.cwd]?.branch, null, null, file.profile.name.takeIf { it != DEFAULT_PROFILE })
+    show(text, sign = session to status)
+    val working = status == SessionStatus.WORKING
     val model = SessionTerminals.getInstance().viewModel(file)
     showCache { now -> session?.let { headerCache(it, working, model, now) } }
 }

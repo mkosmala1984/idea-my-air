@@ -187,7 +187,7 @@ abstract class ManagerTabEditor(protected val project: Project, private val file
         // Filing a new manager notifies the service's listeners, this editor among them, now: content shows already, so it renders.
         val manager = startManager().also { manager = it }
         // Checked whenever a process is about to start, not only for a restored tab; a detached one here is bound as it is.
-        val pane = SessionPane(project, manager, checkFirst = !SessionTerminals.getInstance().runs(manager), onCwdChanged = ::updateManagerCwd, onModelChanged = { session?.update() }).also { pane = it }
+        val pane = SessionPane(project, manager, checkFirst = !SessionTerminals.getInstance().runs(manager), onCwdChanged = { updateManagerCwd(it); session?.update() }, onModelChanged = { session?.update() }).also { pane = it }
         Disposer.register(this, pane)
         splitter.secondComponent = ManagerSession(pane).also { session = it }
         render()
