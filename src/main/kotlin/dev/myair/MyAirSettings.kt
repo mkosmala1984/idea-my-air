@@ -67,8 +67,8 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
         /** Width of the terminal in session tabs, centered in a wider tab; 0 fills the tab. */
         var terminalColumns by property(0)
 
-        /** What new and resumed sessions open as. */
-        var sessionLook by enum(SessionLook.TERMINAL)
+        /** What new and resumed sessions, and the managers of folders whose look nobody chose, open as. */
+        var sessionLook by enum(SessionLook.VIEW)
 
         /** How session views look, as [SessionAppearance.stored] writes it; null for the defaults. */
         var sessionAppearance by string(null)
@@ -207,7 +207,7 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
         }
         row("Open sessions in:") {
             comboBox(SessionLook.entries).bindItem(MyAirSettings.getInstance().state::sessionLook.toNullableProperty())
-                .comment("For new and resumed sessions; a tab already open keeps what it shows, and its header switches it. The session view draws the conversation itself. Plan, review, canvas and bot tabs always start in the terminal.")
+                .comment("For new and resumed sessions, and for the managers in plan, review, canvas and bot tabs until you switch one in its header. A tab already open keeps what it shows. The session view draws the conversation itself. A new profile's first tab is always a terminal, for signing in.")
         }
         group("Session View") {
             val settings = MyAirSettings.getInstance()

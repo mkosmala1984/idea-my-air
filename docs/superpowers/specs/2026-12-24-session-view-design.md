@@ -5,7 +5,7 @@
 - **Goal:** a session tab that renders the conversation itself, with its own prompt field, instead of claude's terminal UI.
 - **Approach:** My Air hosts `claude -p` over stream-json, a web page (JCEF) draws the thread, a native Swing composer takes the prompt.
 - **Mockup:** `2026-12-24-session-view-mockup.html` (same folder), with three thread styles.
-- **Decided 2026-12-24:** stream-json; thread style A Document; `mermaid` and `chart` blocks in answers, no full OpenUI. The terminal stays one click away and stays the default until the view proves itself.
+- **Decided 2026-12-24:** stream-json; thread style A Document; `mermaid` and `chart` blocks in answers, no full OpenUI. The terminal stays one click away. The view is the default since 2026-12-26 (D9); until then the terminal was.
 - **Decisions needed:** none.
 - **Risks:** the control protocol is claude's SDK wire format and may change between releases; `/doctor`, `/color`, `/focus` and `/reload-plugins` work only in the terminal.
 - **Out of scope:** plan, review, canvas and bot tabs in the first version, sessions of other programs, the phone app.

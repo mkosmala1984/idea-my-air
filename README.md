@@ -93,6 +93,7 @@ The taskbar app needs .NET 10; `pwsh taskbar/build.ps1` runs its tests, builds i
 - **Worktrees directory** — where new worktrees go, default `.claude/worktrees`, relative to the main checkout.
 - **Session briefs** — offer `my_air_set_brief` to agents and show what they write.
 - **Agents file and title their sessions** — let `my_air_set_brief` set the session's folder and title (only with briefs on).
+- **Open sessions in** — the session view (default) or the terminal, for new and resumed sessions and for folders' managers; a tab's header switches it.
 - **Session tab width** — columns of the `claude` terminal, centered in a wider tab (0 fills it).
 - **Keep sessions running after their tab closes** — `claude` goes on without the tab until it is idle (default on).
 - **Jira tools for branch names** — MCP tools Haiku may call to read a Jira issue when it suggests a branch name.

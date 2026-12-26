@@ -115,7 +115,9 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         summary = "How myair-session:// tabs, status icons, restore, and detached processes work.",
         keywords = listOf("tab", "status", "icon", "restore", "detach", "settle", "close", "resume"),
         bodyHtml = """
-            <p>Each session opens as an editor tab (<code>myair-session://&lt;id&gt;?cwd=...&amp;project=...</code>) running <code>claude --resume &lt;id&gt;</code> or <code>claude --session-id &lt;id&gt;</code> inside an embedded terminal.</p>
+            <p>Each session opens as an editor tab (<code>myair-session://&lt;id&gt;?cwd=...&amp;project=...</code>) running <code>claude --resume &lt;id&gt;</code> or <code>claude --session-id &lt;id&gt;</code>.</p>
+            <h2>Session View and Terminal</h2>
+            <p>A session shows in the <strong>session view</strong>, which draws the conversation itself. <strong>Open in Terminal</strong> in the tab's header goes on with it in <code>claude</code>'s own terminal, and <strong>Open in Session View</strong> goes back. <strong>Open sessions in</strong> under <code>Settings › Tools › My Air</code> chooses what new and resumed sessions open as; a tab restored after a restart stays as it was. A new profile's sign-in tab opens in the terminal, as only the terminal can sign in.</p>
             <h2>Tab Icons &amp; Badges</h2>
             <ul>
               <li><strong>Session status</strong> — reflects current state: offline (no process), working (animated icon), needs input (amber), unread reply (blue).</li>
@@ -401,7 +403,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         summary = "Milestones, tasks, requirements, questions, decisions, and a dedicated plan manager session.",
         keywords = listOf("plan", "milestone", "task", "requirement", "question", "decision", "constraint", "manager", "turn into plan", "codeshape"),
         bodyHtml = """
-            <p>Any folder in <strong>Folders</strong> mode can become a plan folder. <strong>Open Plan</strong> opens a dedicated <code>myair-plan://&lt;folderId&gt;</code> tab with the interactive plan on the left and its <strong>manager session</strong> terminal on the right.</p>
+            <p>Any folder in <strong>Folders</strong> mode can become a plan folder. <strong>Open Plan</strong> opens a dedicated <code>myair-plan://&lt;folderId&gt;</code> tab with the interactive plan on the left and its <strong>manager session</strong> on the right.</p>
             <p>The tab lists, from the top: what <strong>needs you</strong>, open questions, the tasks, and then the other sections. The icon of the plan, on its tab, in the tree and in its header, turns while its manager or a task's session works.</p>
             <h2>Plan Sections</h2>
             <ul>
@@ -435,7 +437,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
             <p>Or ask a session for one: it makes the project with <code>my_air_project_create</code> and may become its coordinator. A session that runs already hears of finished threads only after <strong>Restart Coordinator</strong> on the Threads card.</p>
             <h2>From Goal to Result</h2>
             <ol>
-              <li>Tell the coordinator, in the terminal beside the plan, what you want done. It writes the tasks into the plan and starts threads on them, or leaves them under <strong>Suggested</strong> when the project is set to propose.</li>
+              <li>Tell the coordinator, in its session beside the plan, what you want done. It writes the tasks into the plan and starts threads on them, or leaves them under <strong>Suggested</strong> when the project is set to propose.</li>
               <li>Go on with something else; the tab may be closed. Each report wakes the coordinator, which updates the task and tells you the outcome in a few lines. Its session is then unread; the threads' sessions are not.</li>
               <li>When a thread needs a permission, only you can answer: click it under <strong>Needs you</strong>.</li>
               <li>Look at the result under <strong>Ready for review</strong>. Tell the coordinator what to correct; the same thread goes on with it.</li>
@@ -497,7 +499,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         summary = "Embedded JCEF OpenUI board with CodePeek, ELK C4 layouts, code-linked diagrams, and semantic diff folding.",
         keywords = listOf("canvas", "openui", "jcef", "webview", "board", "read-only", "stack", "add canvas", "codepeek", "stale", "selection toolbar", "contents rail", "elk", "c4", "sequence", "callstackdiff", "databaselens", "flowtour", "diff", "hide noise"),
         bodyHtml = """
-            <p>A canvas folder (<code>myair-canvas://&lt;folderId&gt;</code>, created via <strong>New Canvas...</strong> or <strong>Add Canvas...</strong> on a session) pairs an interactive JCEF webview board with a manager terminal.</p>
+            <p>A canvas folder (<code>myair-canvas://&lt;folderId&gt;</code>, created via <strong>New Canvas...</strong> or <strong>Add Canvas...</strong> on a session) pairs an interactive JCEF webview board with a manager session.</p>
             <h2>Frames &amp; Code-Linked UX</h2>
             <ul>
               <li>Agents create and update frames (keeping the newest 50) using OpenUI via <code>my_air_canvas_show</code> and <code>my_air_canvas_patch</code> (with revision checks via <code>openUiRev</code>).</li>
@@ -676,6 +678,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <tr><td><strong>Worktrees directory</strong></td><td>Directory where new worktrees are created (default <code>.claude/worktrees</code>, relative to main checkout).</td></tr>
               <tr><td><strong>Session briefs</strong></td><td>Offers <code>my_air_set_brief</code> to agents and displays briefs (MCP tool list updates after restart).</td></tr>
               <tr><td><strong>Agents file and title their sessions</strong></td><td>Lets <code>my_air_set_brief</code> set a session's folder and title (requires briefs enabled).</td></tr>
+              <tr><td><strong>Open sessions in</strong></td><td>Session View (default) or Terminal, for new and resumed sessions and for the managers in plan, review, canvas and bot tabs until you switch one in its header.</td></tr>
               <tr><td><strong>Session tab width</strong></td><td>Terminal column width centered inside wider tabs (<code>0</code> fills the tab).</td></tr>
               <tr><td><strong>Keep sessions running after their tab closes</strong></td><td>Keeps <code>claude</code> running detached after tab close (retires after 60 s idle).</td></tr>
               <tr><td><strong>Jira tools for branch names</strong></td><td>Space-separated MCP tools Haiku may call to read Jira issues when naming branches.</td></tr>

@@ -66,6 +66,11 @@ class SessionTabUrlTest {
     }
 
     @Test
+    fun `a restored tab without a mark was a terminal and stays one, whatever new sessions open as`() {
+        assertEquals(SessionLook.TERMINAL, parseSessionTabPath("$id?cwd=E%3A%2Fa&project=E%3A%2Fa").look)
+    }
+
+    @Test
     fun `an unknown key throws`() {
         for (bad in listOf("$id?cwd=E%3A%2Fa&project=E%3A%2Fa&look=chat", "$id?cwd=E%3A%2Fa&project=E%3A%2Fa&other=x", "$id?cwd=E%3A%2Fa&project=E%3A%2Fa&profile=p&profile=q", "$id?cwd=E%3A%2Fa&profile=p"))
             assertThrows<IllegalArgumentException>(bad) { parseSessionTabPath(bad) }

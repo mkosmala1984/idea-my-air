@@ -130,25 +130,23 @@ class FolderTabs<F : FolderTabFile>(private val create: (String) -> F) {
     }
 
     /**
-     * Keeps for folder [folderId], which gets another manager, what its tab shows it as: a process taken over ([running])
-     * goes on as it is, a session the tab starts takes the folder's look, else the one chosen for sessions.
+     * Keeps for folder [folderId], which gets another manager, the look of the process taken over ([running]) when the tab
+     * would start it as another; a session the tab starts takes what [managerLook] says.
      */
     fun keepLook(folderId: String, running: ClaudeSessionVirtualFile?) {
-        val looks = FolderLookStore.getInstance()
-        looks.keep(folderId, running?.look ?: managerLook(looks.read()[folderId], first = true, MyAirSettings.getInstance().sessionLook))
+        if (running != null && running.look != lookOf(folderId)) FolderLookStore.getInstance().keep(folderId, running.look)
     }
+
+    private fun lookOf(folderId: String) = managerLook(FolderLookStore.getInstance().read()[folderId], MyAirSettings.getInstance().sessionLook)
 
     /**
      * The file of [manager], the manager of folder [folderId] as just stored, started with [args]; a new session ([newId])
-     * is first filed in the folder, so the tree shows it there. It shows as [managerLook] says; without a conversation
-     * to resume, the start counts as the manager's first.
+     * is first filed in the folder, so the tree shows it there. It shows as [managerLook] says, which is
+     * not kept: a folder nobody chose a look for goes on following the settings.
      */
     fun managerFile(folderId: String, manager: PlanManager, newId: String, args: List<String>, planStart: PlanStart? = null): ClaudeSessionVirtualFile {
         if (manager.session == newId) ClaudeSessionsService.getInstance().updateFolders(ChangeSource.AUTO) { it.assign(newId, folderId) }
-        val looks = FolderLookStore.getInstance()
-        val look = managerLook(looks.read()[folderId], first = args.first() == "--session-id", MyAirSettings.getInstance().sessionLook)
-        looks.keep(folderId, look)
-        return ClaudeSessionVirtualFile(manager.session, manager.cwd, manager.project, ProfileStore.getInstance().byName(manager.profile), NEW_SESSION_TITLE, args, planStart = planStart, look = look).also { setManager(folderId, it) }
+        return ClaudeSessionVirtualFile(manager.session, manager.cwd, manager.project, ProfileStore.getInstance().byName(manager.profile), NEW_SESSION_TITLE, args, planStart = planStart, look = lookOf(folderId)).also { setManager(folderId, it) }
     }
 
     /**
