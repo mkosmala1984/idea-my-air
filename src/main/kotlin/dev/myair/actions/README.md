@@ -42,6 +42,7 @@ there by class name, so moving or renaming one means updating that file too.
   - `rangeSize(root, range)`: `RangeSize(commits, files)` of `<start>..<end>`.
   - `branchFate(root, branch): BranchFate?`: commits its upstream (else its base) lacks and the first-parent merge into its base holding its tip; null when the branch is missing or is its own base.
   - `uncommitted(root)`: absolute paths of the files differing from HEAD, untracked ones included.
+  - `uncommittedLines(root)`: `UncommittedLines(files, added, removed)` of the tracked files against HEAD; null before the first commit. `shortHead(dir)`: the short commit checked out. `linkedTo(dir)`: the main checkout of a linked worktree, read from files; null in a main checkout.
   - `show(root, commit, path)`: file bytes at a commit.
   - `addWorktree(mainRoot, path, pick, fallback, inUse): Path`: the worktree the pick's branch is checked out in, a new one or the one that holds it; `addBranchWorktree(mainRoot, path, branch, base[, startPoint])`.
   - `removeWorktree(mainRoot, tree, accepted, inUse)`: removes a linked worktree; throws, removing nothing, when `removalBlock` names a reason or it holds more than `accepted` that is kept nowhere else (`worktreeLosses`).

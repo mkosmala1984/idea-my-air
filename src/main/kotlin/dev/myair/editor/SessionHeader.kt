@@ -7,7 +7,6 @@ import com.intellij.openapi.actionSystem.impl.ActionButton
 import com.intellij.ui.JBColor
 import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.SimpleTextAttributes
-import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.myair.claude.CacheLevel
 import dev.myair.claude.ClaudeSession
@@ -19,7 +18,8 @@ import dev.myair.claude.formatTokens
 import dev.myair.claude.formatUsd
 import dev.myair.claude.subagentTokens
 import dev.myair.toolwindow.briefCount
-import dev.myair.toolwindow.projectName
+import com.intellij.ide.actions.RevealFileAction
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.GraphicsUtil
@@ -28,6 +28,7 @@ import java.awt.Color
 import java.awt.FlowLayout
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.datatransfer.StringSelection
 import java.awt.event.HierarchyEvent
 import java.nio.file.Path
 import java.time.Duration
@@ -41,10 +42,15 @@ import javax.swing.Timer
 /** Compact context-window meter shown in [SessionHeader]: short label [text], warning [level], and HTML [tooltip]. */
 data class HeaderMeter(val text: String, val level: ContextLevel, val tooltip: String)
 
-/** What the bar above a session tab's terminal says: the session's [title], [project] and [branch], what it is for ([about]), its brief's [count], its [profile] (null for default), and its context [meter]. */
+/**
+ * What the bar above a session tab's content says: the session's [title], the [dir] it works in now, coloured as its
+ * [project], the [branch] the last refresh found there, what it is for ([about]), its brief's [count], its [profile] (null
+ * for default), and its context [meter].
+ */
 data class HeaderText(
     val title: String,
     val project: Path,
+    val dir: Path,
     val branch: String?,
     val about: String?,
     val count: String?,
@@ -138,11 +144,11 @@ fun headerCache(session: ClaudeSession, working: Boolean, chosenModel: String?, 
 private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
 private val DAY_AND_CLOCK = DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.ENGLISH)
 
-private fun html(lines: List<String>) = lines.joinToString("<br>", "<html>", "</html>") { StringUtil.escapeXmlEntities(it) }
+internal fun html(lines: List<String>) = lines.joinToString("<br>", "<html>", "</html>") { StringUtil.escapeXmlEntities(it) }
 
 /** [about] is the brief's goal, else its task in progress (a Desktop plan has no goal). */
 fun headerText(session: ClaudeSession, branch: String?) = HeaderText(
-    session.title, session.project, branch, session.brief?.let { it.goal ?: it.current?.content }, briefCount(session.brief),
+    session.title, session.project, session.workDir, branch, session.brief?.let { it.goal ?: it.current?.content }, briefCount(session.brief),
     session.profile.takeIf { it != DEFAULT_PROFILE }, headerMeter(session),
 )
 
@@ -206,9 +212,19 @@ private class MeterBadge : JBLabel() {
     }
 }
 
-/** The bar above a session tab's terminal, so the tab says which session it shows and what that session is for; [actions] are buttons at its right. */
-class SessionHeader(actions: List<AnAction>, private val repaintLater: () -> Unit) : JPanel(BorderLayout()) {
-    private val first = SimpleColoredComponent()
+/**
+ * The bar above a session tab's content, so the tab says which session it shows, where that session works and what it is
+ * for; [actions] are buttons at its right. A click on the branch gives its name to [copy], one on the directory gives that to [openFolder].
+ */
+class SessionHeader(
+    actions: List<AnAction>,
+    copy: (String) -> Unit = { CopyPasteManager.getInstance().setContents(StringSelection(it)) },
+    openFolder: (Path) -> Unit = { RevealFileAction.openDirectory(it) },
+    private val repaintLater: () -> Unit,
+) : JPanel(BorderLayout()) {
+    private val first = HeaderRow(copy, openFolder)
+    private val watch = WorkTreeWatch { showFirst() }
+    private var text: HeaderText? = null
     private val second = SimpleColoredComponent()
     private val meterBadge = MeterBadge()
     private val cacheBadge = MeterBadge()
@@ -220,10 +236,8 @@ class SessionHeader(actions: List<AnAction>, private val repaintLater: () -> Uni
 
     init {
         border = JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(6, 12))
-        listOf(first, second).forEach {
-            it.isOpaque = false
-            it.ipad = JBUI.emptyInsets()
-        }
+        second.isOpaque = false
+        second.ipad = JBUI.emptyInsets()
         add(JPanel(BorderLayout()).apply {
             isOpaque = false
             add(first, BorderLayout.NORTH)
@@ -238,7 +252,10 @@ class SessionHeader(actions: List<AnAction>, private val repaintLater: () -> Uni
         // Kept at the top, beside the title, when the goal adds a second line.
         add(JPanel(BorderLayout()).apply { isOpaque = false; add(buttons, BorderLayout.NORTH) }, BorderLayout.EAST)
         addHierarchyListener { e ->
-            if (e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L) updateCache()
+            if (e.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L) {
+                updateCache()
+                watch.showing(isShowing)
+            }
         }
     }
 
@@ -277,13 +294,11 @@ class SessionHeader(actions: List<AnAction>, private val repaintLater: () -> Uni
         cacheTimer.start()
     }
 
-    fun show(text: HeaderText) {
-        first.clear()
-        first.font = JBFont.label().biggerOn(1f).asBold()
-        first.append(text.title)
-        val color = projectColor(text.project, repaintLater) ?: SimpleTextAttributes.GRAYED_ATTRIBUTES.fgColor
-        first.append("   " + projectName(text.project), SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, color))
-        listOfNotNull(text.branch, text.count, text.profile).forEach { first.append(" · $it", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
+    /** Shows [text]; [sign] is another whenever the session did something, after which its work tree is read again. */
+    fun show(text: HeaderText, sign: Any?) {
+        this.text = text
+        watch.follow(text.dir, sign)
+        showFirst()
         second.clear()
         second.isVisible = text.about != null
         text.about?.let { second.append(it, SimpleTextAttributes.GRAYED_ATTRIBUTES) }
@@ -292,5 +307,10 @@ class SessionHeader(actions: List<AnAction>, private val repaintLater: () -> Uni
         actionButtons.forEach { it.update() }
         revalidate()
         repaint()
+    }
+
+    private fun showFirst() {
+        val text = checkNotNull(text) { "nothing shown yet" }
+        first.show(text, watch.of(text.dir), projectColor(text.project, repaintLater) ?: SimpleTextAttributes.GRAYED_ATTRIBUTES.fgColor)
     }
 }
