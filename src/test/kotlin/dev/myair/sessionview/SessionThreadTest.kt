@@ -413,6 +413,11 @@ class SessionThreadTest {
         assertEquals(live, problemsOf { it.load(file) })
     }
 
+    @Test fun `a permission check of a tool changes nothing and is no problem`() {
+        val check = """{"type":"system","subtype":"permission_check_status","tool_use_id":"toolu_1","status":"checking","uuid":"u","session_id":"s"}"""
+        assertEquals(emptyList(), problemsOf { thread -> assertEquals(emptyList(), thread.eventOf(check)) })
+    }
+
     @Test fun `what may be something said is a lost part of the conversation`() {
         val assistant = """{"type":"assistant","uuid":"a","timestamp":"2026-12-24T10:00:00Z","message":{"id":"m","content":[{"type":"hologram"}]}"""
         val user = """{"type":"user","uuid":"b","timestamp":"2026-12-24T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"see"},{"type":"document"}]}"""

@@ -771,7 +771,7 @@ class SessionThread(private val onProblem: OnProblem, private val now: () -> Ins
         private val KNOWN_SYSTEM = setOf(
             "init", "status", "thinking_tokens", "commands_changed", "hook_started", "hook_progress", "hook_response", "task_progress",
             "task_updated", "api_retry", "session_state_changed", "session_title_changed", "files_persisted",
-            "vcs_state_changed", "task_list_status", "shell_cwd", "per_turn_effort_changed", "permission_denied", "memory_recall", "notification",
+            "vcs_state_changed", "task_list_status", "shell_cwd", "per_turn_effort_changed", "permission_check_status", "permission_denied", "memory_recall", "notification",
             "model_refusal_no_fallback", "control_request_progress", "elicitation_complete", "plugin_install", "worker_shutting_down", "mirror_error",
             "stop_hook_summary", "turn_duration", "local_command", "away_summary",
             "api_error", "agents_killed", "scheduled_task_fire", "voice_call_talk",
