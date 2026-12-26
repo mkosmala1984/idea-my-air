@@ -8,7 +8,8 @@ Settings › Tools › My Air, which also hosts the Claude Profiles group (its e
 ## Interface
 
 - `MyAirSettings` (`@Service`, `@State(name = "MyAirSettings", storages = [Storage("myAir.xml")])`): `worktreesDir`,
-  `briefs`, `fileSessions`, `terminalColumns`, `keepDetached`, `jiraTools`, `jiraBaseBranchRules`, `MyAirSettings.getInstance()`.
+  `briefs`, `fileSessions`, `terminalColumns`, `keepDetached`, `jiraTools`, `jiraBaseBranchRules`, `MyAirSettings.getInstance()`;
+  the look of session views: `appearance`, `appearanceProblem`, `saveAppearance(looks)`, `tryAppearance(looks)`.
 - `MyAirSettings.Options` (`BaseState`): defaults `worktreesDir = ".claude/worktrees"`, `briefs = true`,
   `fileSessions = true`, `terminalColumns = 0`, `keepDetached = true`,
   `jiraTools = "mcp__atlassian__getJiraIssue mcp__atlassian__getAccessibleAtlassianResources"`,
@@ -35,6 +36,8 @@ Settings › Tools › My Air, which also hosts the Claude Profiles group (its e
   - [schedule](./schedule/README.md): scheduled tasks (store, slots, run records, `ScheduledRuns`, the registry tab).
   - [search](./search/README.md): the conversation index `SessionIndex` (`~/.my-air/search.db`).
   - [service](./service/README.md): `ClaudeSessionsService`, `ActiveSession`, tab re-targeting, the taskbar board.
+  - [sessionpage](./sessionpage/README.md): the thread of a hosted session in a tab: its JCEF page and the bar above it.
+  - [sessionview](./sessionview/README.md): a session run over stream-json: its process and its thread of turns.
   - [store](./store/README.md): files under `~/.my-air` and `writeAtomically`.
   - [tabs](./tabs/README.md): finding tabs and windows, cross-IDE sync (`SessionHosts`, `TabsSync`).
   - [toolwindow](./toolwindow/README.md): the Claude Sessions and Session Context tool windows.
@@ -43,6 +46,7 @@ Settings › Tools › My Air, which also hosts the Claude Profiles group (its e
 
 - `worktreesDir` throws (`checkNotNull`) when unset; the page refuses a blank directory on apply.
 - `fileSessions` is true only while `briefs` is on; the page disables its checkbox while briefs are off.
+- A stored look that cannot be read is an IDE error, shows on the page and is replaced only by a choice of the user's.
 - `jiraTools` splits the stored string on whitespace and drops empty parts.
 - Presets are edited only when `presets.json` parsed at reset (`saved != null`); a broken file is named in red and left
   to be fixed by hand, never overwritten.

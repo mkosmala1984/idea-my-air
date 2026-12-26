@@ -177,7 +177,8 @@ class PromptPanel(
             message.set(switchedMessage(prompt.text, choice.preset, it))
             selectedVariants.clear()
             selectedVariants.addAll(it.variants)
-            selectPreset(choiceOf(it).copy(plan = choice.plan))
+            val picked = choiceOf(it).copy(plan = choice.plan)
+            selectPreset(if (continueOrigin == null) picked else inPlaceOf(choice, picked))
         }
     }
     private val variantsChip = Chip(AllIcons.Vcs.Branch) { chip -> chooseVariants(chip) }

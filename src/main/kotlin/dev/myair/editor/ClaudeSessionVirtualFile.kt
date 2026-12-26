@@ -33,6 +33,8 @@ import javax.swing.SwingConstants
  * [project] is the session's [dev.myair.claude.ClaudeSession.project], whose icon and colour the tab takes outside that project's window.
  * [profile]: the Claude Code configuration directory the process runs with and whose registry it is read from.
  * [restored]: the platform reopened the tab on startup through [ClaudeSessionFileSystem]; nobody checked it may start yet.
+ * [look]: what the tab shows the session as; changed by [SessionTerminals.choose], which keeps a folder's. [openAnyway]: the user chose to
+ * start it although another process runs the session.
  * [planStart]: a new session started from a plan's row, for [sessionPlan] before a scan has seen it; a restored tab has none.
  */
 class ClaudeSessionVirtualFile(
@@ -46,9 +48,14 @@ class ClaudeSessionVirtualFile(
     val planStart: PlanStart? = null,
     val disabledMcpServers: List<String> = emptyList(),
     val startImmediately: Boolean = false,
+    @Volatile var look: SessionLook = SessionLook.TERMINAL,
+    @Volatile var openAnyway: Boolean = false,
 ) : LightVirtualFile(title, FileTypes.PLAIN_TEXT, ""), EditorHistoryManager.OptionallyIncluded {
     @Volatile
     var pid: Long? = null
+
+    /** A process was started for this tab before, so the next one goes on with the conversation ([relaunch]). */
+    var launched = false
 
     /** The background job [pid] attached to (`claude attach`), whose session and status the tab shows; null for a process of its own. */
     @Volatile
@@ -77,7 +84,7 @@ class ClaudeSessionVirtualFile(
     override fun getFileSystem() = ClaudeSessionFileSystem.instance
 
     /** Read when the platform saves the open tabs, so a tab `/clear` switched restores the session it shows now. */
-    override fun getPath() = sessionTabPath(sessionId, cwd, project, profile.name)
+    override fun getPath() = sessionTabPath(sessionId, cwd, project, profile.name, look)
 
     // Recent Files would hold this object, its URL and claudeArgs from when it was opened, and reopen it unchecked.
     override fun isIncludedInEditorHistory(project: Project) = false

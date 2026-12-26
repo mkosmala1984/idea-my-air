@@ -28,6 +28,8 @@ dependencies {
         bundledModule("intellij.libraries.jcef")
         bundledModule("intellij.platform.vcs.impl")
         bundledModule("intellij.platform.vcs.core")
+        // The gutter, inlays and text field of code reviews, which remarks in a diff use (remarks/).
+        bundledModule("intellij.platform.collaborationTools.shared")
         bundledPlugin("com.intellij.platform.vcs")
         // Optional at runtime (my-air-branch-diff.xml); build it first with idea-branch-diff's buildPlugin.
         localPlugin("E:/dev/projects/personal/idea-branch-diff/build/distributions/branch-diff-tree-0.1.0.zip")
@@ -55,11 +57,15 @@ tasks.test {
     environment("CLAUDE_CONFIG_DIR", "E:/inherited-claude-config")
     // CanvasProtocolTest reads the contract it shares with canvas-web's tests from there (tests run in the project dir).
     inputs.file("canvas-web/src/protocol.json")
+    // SessionPageProtocolTest, likewise.
+    inputs.file("session-web/src/protocol.json")
     // OpenUiMergeTest checks the Kotlin merge against the cases lang-core merged (canvas-web/src/merge/cases.mjs).
     inputs.file("canvas-web/src/merge/merge-cases.json")
 }
 
 // A sandbox with a home of its own reads and writes no ~/.my-air and lists no session of ~/.claude: ./gradlew runIde -PsandboxHome=C:/tmp/home
 tasks.named<JavaExec>("runIde") {
+    // Tools that only a check needs, such as Try Session Input, exist only with it (sessioninput/SandboxSessionInput.kt).
+    jvmArgs("-Dmyair.sandbox=true")
     providers.gradleProperty("sandboxHome").orNull?.let { jvmArgs("-Duser.home=$it") }
 }

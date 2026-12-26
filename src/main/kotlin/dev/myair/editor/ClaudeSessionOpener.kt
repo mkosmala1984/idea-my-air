@@ -8,6 +8,7 @@ import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.vfs.LocalFileSystem
+import dev.myair.MyAirSettings
 import dev.myair.bots.BotService
 import dev.myair.bots.managedBotFolder
 import dev.myair.botview.BotOpener
@@ -28,6 +29,7 @@ import dev.myair.reviewview.ReviewOpener
 import dev.myair.reviewview.ReviewTabs
 import dev.myair.service.ClaudeSessionsService
 import dev.myair.service.NEW_SESSION_TITLE
+import dev.myair.sessionview.SessionStart
 import dev.myair.store.Profile
 import dev.myair.store.ProfileStore
 import dev.myair.tabs.HostWindow
@@ -109,18 +111,27 @@ object ClaudeSessionOpener {
             return BotOpener.open(project, botFolder)
         }
         val live = service.live[session.id]
+        var openAnyway = false
         // A background job runs without a window of its own; the tab attaches to it rather than starting a second process.
         if (live != null && live.job == null) {
             val running = RunningElsewhere(session.title, live, session.cwd)
             if (switchToWindow && running.host != null) return SessionHosts.bringToFront(running.host)
             if (!confirm(project, running)) return
+            openAnyway = true
         }
         val cwd = cwdOverride ?: session.cwd.takeIf { it.isDirectory() } ?: chooseMissingDirectory(project, session) ?: return
         if (!cwd.isDirectory()) {
             Messages.showErrorDialog(project, "Session directory no longer exists:\n$cwd", "Cannot Resume Session")
             return
         }
-        openTab(project, ClaudeSessionVirtualFile(session.id, cwd, session.project, ProfileStore.getInstance().byName(session.profile), session.title, listOf("--resume", session.id)))
+        val profile = ProfileStore.getInstance().byName(session.profile)
+        openTab(
+            project,
+            ClaudeSessionVirtualFile(
+                session.id, cwd, session.project, profile, session.title, listOf("--resume", session.id),
+                look = MyAirSettings.getInstance().sessionLook, openAnyway = openAnyway,
+            ),
+        )
     }
 
     /** Prompts the user to pick an existing directory and opens [session] there. */
@@ -173,11 +184,15 @@ object ClaudeSessionOpener {
         title: String = NEW_SESSION_TITLE,
         focus: Boolean = true,
         startImmediately: Boolean = false,
+        look: SessionLook = MyAirSettings.getInstance().sessionLook,
+        start: SessionStart = SessionStart.New(id),
     ) {
+        require(start.sessionId == id) { "session $id to start as ${start.sessionId}" }
         folderId?.let { ClaudeSessionsService.getInstance().updateFolders(ChangeSource.UI) { folders -> folders.assign(id, it) } }
         val file = ClaudeSessionVirtualFile(
-            id, cwd, sessionProject, profile, title, listOf("--session-id", id) + args,
+            id, cwd, sessionProject, profile, title, start.args + args,
             planStart = plan, disabledMcpServers = disabledMcpServers, startImmediately = startImmediately,
+            look = look,
         )
         openTab(project, file, focus)
         val mgr = FileEditorManagerEx.getInstanceEx(project)

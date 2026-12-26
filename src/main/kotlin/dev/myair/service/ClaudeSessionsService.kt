@@ -38,6 +38,7 @@ import dev.myair.store.OnProblem
 import dev.myair.store.PinStore
 import dev.myair.store.Pins
 import dev.myair.store.ProfileStore
+import dev.myair.store.SessionSettingsStore
 import dev.myair.store.isDefault
 import dev.myair.store.pinnedSessions
 import java.nio.file.Path
@@ -222,7 +223,9 @@ class ClaudeSessionsService : Disposable {
         val byProfile = readers.scanners.mapValues { (profile, scanner) -> if (profile.isDefault) scanner.scan(desktop.read()) else scanner.scan() }
         val sessions = mergeSessions(byProfile).map { if (briefs) it else it.copy(brief = null) }
         indexConversations(sessions.mapNotNull { it.transcript })
-        val live = mergeLive(readers.registries.mapValues { it.value.read() })
+        // A process that has the session after all counts more than the question whether to start one.
+        val live = ApplicationManager.getApplication().getServiceIfCreated(SessionTerminals::class.java)?.waitingForTrust().orEmpty() +
+            mergeLive(readers.registries.mapValues { it.value.read() })
         val ids = sessions.mapTo(HashSet()) { it.id }
         // Together, so a new session in a worktree finds its project among the directories the others ran in.
         val (scanned, unscanned) = inProjects(sessions + unscannedSessions(sessions, live), ::report).partition { it.id in ids }
@@ -414,6 +417,7 @@ class ClaudeSessionsService : Disposable {
         if (switched.isNotEmpty() && foldersError == null) {
             updateFolders(ChangeSource.AUTO) { switched.fold(it) { folders, (from, to) -> folders.carryOver(from, to, titles.keys) } }
         }
+        switched.forEach { (from, to) -> SessionSettingsStore.getInstance().carryOver(from, to) }
         // After carryOver, which a failing review write must not skip.
         if (switched.isNotEmpty()) ReviewService.getInstance().moveManagers(switched)
         if (switched.isNotEmpty()) CanvasService.getInstance().moveManagers(switched)

@@ -63,12 +63,10 @@ class CanvasEditor(project: Project, private val file: CanvasVirtualFile) : Mana
 
     override fun updateManagerCwd(cwd: Path) = CanvasTabs.getInstance().updateManagerCwd(file.folderId, cwd)
 
-    /** Submits [text] to the manager's terminal; false while no process of it runs here, or it still starts. */
+    /** Submits [text] to the manager; false while no process of it runs here, or its terminal still starts. */
     private fun send(text: String): Boolean {
         val manager = manager ?: return false
-        val terminals = SessionTerminals.getInstance()
-        if (!terminals.runs(manager) || terminals.starting(manager)) return false
-        return pane?.send(text) == true
+        return SessionTerminals.getInstance().runs(manager) && pane?.send(text) == true
     }
 
     /** Where a canvas may open files ([canvasFileTarget]): the folder's start directory, then the manager's working directory. */
@@ -78,8 +76,8 @@ class CanvasEditor(project: Project, private val file: CanvasVirtualFile) : Mana
     ).distinct()
 }
 
-/** Show Canvas Panel on a canvas tab's menu: hides the canvas page so the manager's terminal fills the tab, or shows it again. */
-class ToggleCanvasPanelAction : DumbAwareToggleAction("Show Canvas Panel", "Show or hide the canvas page beside the manager's terminal", null) {
+/** Show Canvas Panel on a canvas tab's menu: hides the canvas page so the manager's session fills the tab, or shows it again. */
+class ToggleCanvasPanelAction : DumbAwareToggleAction("Show Canvas Panel", "Show or hide the canvas page beside the manager's session", null) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
@@ -94,8 +92,8 @@ class ToggleCanvasPanelAction : DumbAwareToggleAction("Show Canvas Panel", "Show
     }
 }
 
-/** Canvas Above Terminal on a canvas tab's menu: stacks the canvas page over the manager's terminal, its divider dragging the height, or puts them side by side again. */
-class StackCanvasPanelAction : DumbAwareToggleAction("Canvas Above Terminal", "Show the canvas page above the manager's terminal instead of beside it", null) {
+/** Canvas Above Session on a canvas tab's menu: stacks the canvas page over the manager's session, its divider dragging the height, or puts them side by side again. */
+class StackCanvasPanelAction : DumbAwareToggleAction("Canvas Above Session", "Show the canvas page above the manager's session instead of beside it", null) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {

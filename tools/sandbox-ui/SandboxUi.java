@@ -9,6 +9,7 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JSpinner;
 import javax.swing.JTree;
+import javax.swing.TransferHandler;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import java.awt.Component;
@@ -18,6 +19,8 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.Window;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.Transferable;
 import java.awt.event.FocusEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -71,9 +74,23 @@ public class SandboxUi {
         serve(server, "/tree", args -> onEdt(() -> tree(window(args))));
         serve(server, "/shot", args -> onEdt(() -> shot(window(args), args.get("file"))));
         serve(server, "/click", SandboxUi::click);
-        serve(server, "/key", args -> onEdt(() -> key(window(args), args.get("key"))));
+        serve(server, "/tip", args -> onEdt(() -> tip(find(window(args), args))));
+        serve(server, "/key", args -> onEdt(() -> key(window(args), args.get("key"), args.getOrDefault("mods", ""))));
+        serve(server, "/wheel", args -> onEdt(() -> wheel(window(args), args)));
+        serve(server, "/hover", SandboxUi::hover);
         serve(server, "/type", args -> onEdt(() -> type(window(args), args.get("text"))));
+        serve(server, "/drop", args -> onEdt(() -> drop(window(args), args)));
+        serve(server, "/action", args -> onEdt(() -> action(window(args), args.get("id"))));
+        serve(server, "/edit", SandboxUi::edit);
+        serve(server, "/size", args -> onEdt(() -> {
+            window(args).setSize(Integer.parseInt(args.get("width")), Integer.parseInt(args.get("height")));
+            return "sized";
+        }));
+        serve(server, "/theme", args -> onEdt(() -> theme(args.get("name"))));
         serve(server, "/say", SandboxUi::say);
+        serve(server, "/js", args -> onEdt(() -> js(window(args), Integer.parseInt(args.getOrDefault("nth", "0")), args.get("code"))));
+        serve(server, "/folder", args -> onEdt(() -> folder(args.get("kind"), args.get("id"))));
+        serve(server, "/cost", args -> cost(Double.parseDouble(args.getOrDefault("seconds", "5"))));
         serve(server, "/set", args -> onEdt(() -> set(window(args), args)));
         server.start();
         System.getProperties().put("sandbox-ui", server);
@@ -108,6 +125,25 @@ public class SandboxUi {
             result.put(parts[0], URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
         }
         return result;
+    }
+
+    /** What the IDE costs for some seconds: the processor time of the event thread and of the process, in shares of one core, and how long the event thread kept an event waiting. */
+    private static String cost(double seconds) throws Exception {
+        var threads = java.lang.management.ManagementFactory.getThreadMXBean();
+        var process = (com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+        long edt = onEdt(() -> Thread.currentThread().threadId());
+        long begin = System.nanoTime(), edtBefore = threads.getThreadCpuTime(edt), processBefore = process.getProcessCpuTime();
+        var waits = java.util.Collections.synchronizedList(new ArrayList<Long>());
+        while (System.nanoTime() - begin < seconds * 1e9) {
+            long posted = System.nanoTime();
+            SwingUtilities.invokeLater(() -> waits.add(System.nanoTime() - posted));
+            Thread.sleep(5);
+        }
+        double wall = System.nanoTime() - begin, edtShare = (threads.getThreadCpuTime(edt) - edtBefore) / wall, share = (process.getProcessCpuTime() - processBefore) / wall;
+        onEdt(() -> null);
+        var sorted = waits.stream().sorted().toList();
+        return String.format(java.util.Locale.ROOT, "event thread %.1f%%, process %.1f%% of a core; an event waited %.1f ms (median), %.1f ms (99 of 100), %.1f ms (longest)",
+            edtShare * 100, share * 100, sorted.get(sorted.size() / 2) / 1e6, sorted.get(sorted.size() * 99 / 100) / 1e6, sorted.getLast() / 1e6);
     }
 
     private static <T> T onEdt(Callable<T> work) throws Exception {
@@ -219,7 +255,21 @@ public class SandboxUi {
         return image.getWidth() + "x" + image.getHeight();
     }
 
-    /** text=<exact, else contained> [nth=0] or x=,y= in the window; button=right, count=2, drag=<pixels to the right between press and release>. The click is posted: a dialog it opens does not block the answer. */
+    /** text=<exact, else contained> [nth=0] or x=,y= in the window; button=right, count=2, drag=<pixels to the right between press and release>, dragDown=<pixels down>. The click is posted: a dialog it opens does not block the answer. */
+    /** The tooltip of a component, a line per line of it. */
+    private static String tip(Target target) {
+        var text = target.component() instanceof javax.swing.JComponent c ? c.getToolTipText() : null;
+        return text == null ? "no tooltip" : text.replace("<br>", "\n").replaceAll("<[^>]+>", "");
+    }
+
+    /** x=, y= in the window, or text= as for a click: the mouse comes there and stays, without a press. */
+    private static String hover(Map<String, String> args) throws Exception {
+        var target = onEdt(() -> listening(find(window(args), args)));
+        var screen = onEdt(target.component::getLocationOnScreen);
+        for (int type : new int[]{MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_MOVED}) Toolkit.getDefaultToolkit().getSystemEventQueue().postEvent(event(target, screen, type, 0, 0, MouseEvent.NOBUTTON, false));
+        return "over " + target.component.getClass().getSimpleName() + " '" + target.text + "'";
+    }
+
     private static String click(Map<String, String> args) throws Exception {
         var first = onEdt(() -> listening(find(window(args), args)));
         var window = SwingUtilities.getWindowAncestor(first.component);
@@ -229,6 +279,7 @@ public class SandboxUi {
         var queue = Toolkit.getDefaultToolkit().getSystemEventQueue();
         int button = right ? MouseEvent.BUTTON3 : MouseEvent.BUTTON1;
         int drag = Integer.parseInt(args.getOrDefault("drag", "0"));
+        int down = Integer.parseInt(args.getOrDefault("dragDown", "0"));
         int mask = right ? InputEvent.BUTTON3_DOWN_MASK : InputEvent.BUTTON1_DOWN_MASK;
         for (int n = 1; n <= count; n++) {
             // The click before may have put another component there, which a real mouse hits next.
@@ -243,11 +294,11 @@ public class SandboxUi {
             });
             if (n == 1) for (int type : new int[]{MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_MOVED}) queue.postEvent(event(target, screen, type, 0, 0, MouseEvent.NOBUTTON, false));
             queue.postEvent(event(target, screen, MouseEvent.MOUSE_PRESSED, mask, n, button, false));
-            var end = new Target(target.component, new Point(target.at.x + drag, target.at.y), target.text);
-            if (drag != 0) queue.postEvent(event(end, screen, MouseEvent.MOUSE_DRAGGED, mask, n, MouseEvent.NOBUTTON, false));
+            var end = new Target(target.component, new Point(target.at.x + drag, target.at.y + down), target.text);
+            if (drag != 0 || down != 0) queue.postEvent(event(end, screen, MouseEvent.MOUSE_DRAGGED, mask, n, MouseEvent.NOBUTTON, false));
             queue.postEvent(event(end, screen, MouseEvent.MOUSE_RELEASED, 0, n, button, right));
             // As on Windows, where a press that moved further than the system's drag distance is no click.
-            if (Math.abs(drag) <= 4) queue.postEvent(event(end, screen, MouseEvent.MOUSE_CLICKED, 0, n, button, false));
+            if (Math.abs(drag) <= 4 && Math.abs(down) <= 4) queue.postEvent(event(end, screen, MouseEvent.MOUSE_CLICKED, 0, n, button, false));
         }
         return "clicked " + first.component.getClass().getSimpleName() + " '" + first.text + "'";
     }
@@ -255,8 +306,14 @@ public class SandboxUi {
     /** The component a real click there reaches: the nearest one up that listens to the mouse. */
     private static Target listening(Target t) {
         Component c = t.component;
-        while (c.getMouseListeners().length == 0 && c.getParent() != null && !(c.getParent() instanceof Window)) c = c.getParent();
+        while (c.getMouseListeners().length == 0 && !handlesMouseItself(c) && c.getParent() != null && !(c.getParent() instanceof Window)) c = c.getParent();
         return new Target(c, SwingUtilities.convertPoint(t.component, t.at, c), t.text);
+    }
+
+    /** The platform's link takes the mouse without a listener. */
+    private static boolean handlesMouseItself(Component c) {
+        for (Class<?> type = c.getClass(); type != null; type = type.getSuperclass()) if (type.getName().equals("com.intellij.ui.HyperlinkLabel")) return true;
+        return false;
     }
 
     private static MouseEvent event(Target t, Point screen, int type, int modifiers, int count, int button, boolean popup) {
@@ -280,11 +337,150 @@ public class SandboxUi {
         return hit;
     }
 
-    /** key=<VK_ name without the prefix>, such as ESCAPE or ENTER, to what has the window's focus. */
-    private static String key(Window window, String name) throws Exception {
+    /** key=<VK_ name without the prefix>, such as ESCAPE or ENTER, mods=<alt, ctrl, shift joined by +>, to what has the window's focus. */
+    private static String key(Window window, String name, String mods) throws Exception {
+        int held = 0;
+        for (var mod : mods.split("\\+")) held |= switch (mod) {
+            case "" -> 0;
+            case "alt" -> InputEvent.ALT_DOWN_MASK;
+            case "ctrl" -> InputEvent.CTRL_DOWN_MASK;
+            case "shift" -> InputEvent.SHIFT_DOWN_MASK;
+            default -> throw new IllegalArgumentException("no modifier " + mod);
+        };
+        int modifiers = held;
+        // Past the IDE's shortcuts Swing pastes by itself, and that reads the clipboard of the machine, whatever stands in for it.
+        if (held == InputEvent.CTRL_DOWN_MASK && name.equals("V") && !(window.getMostRecentFocusOwner() instanceof Component c && c.isFocusOwner()))
+            throw new IllegalStateException("the window is not active, so Ctrl+V would paste the clipboard of the machine");
         int code = KeyEvent.class.getField("VK_" + name).getInt(null);
         char typed = code == KeyEvent.VK_ENTER || code == KeyEvent.VK_ESCAPE || code == KeyEvent.VK_DELETE ? (char) code : KeyEvent.CHAR_UNDEFINED;
-        return keys(window, to -> List.of(keyEvent(to, KeyEvent.KEY_PRESSED, code, typed), keyEvent(to, KeyEvent.KEY_RELEASED, code, typed)));
+        return keys(window, to -> List.of(
+            scanned(new KeyEvent(to, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers, code, typed)),
+            scanned(new KeyEvent(to, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), modifiers, code, typed))));
+    }
+
+    /** turns=<notches, up below 0> of the wheel over x, y of the window, mods as for a key; it goes the way of the real one, through the IDE's queue. */
+    private static String wheel(Window window, Map<String, String> args) {
+        int held = args.getOrDefault("mods", "").equals("ctrl") ? InputEvent.CTRL_DOWN_MASK : 0;
+        int turns = Integer.parseInt(args.get("turns"));
+        Toolkit.getDefaultToolkit().getSystemEventQueue().postEvent(new java.awt.event.MouseWheelEvent(window, MouseEvent.MOUSE_WHEEL, System.currentTimeMillis(), held,
+            Integer.parseInt(args.get("x")), Integer.parseInt(args.get("y")), 0, false, java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, turns));
+        return "turned " + turns;
+    }
+
+    /** A page in JCEF knows a key by the codes Windows gave it, which only events of the keyboard carry. */
+    private static KeyEvent scanned(KeyEvent event) {
+        int[] codes = Map.of(KeyEvent.VK_ESCAPE, new int[]{27, 1}, KeyEvent.VK_TAB, new int[]{9, 15}, KeyEvent.VK_ENTER, new int[]{13, 28},
+            KeyEvent.VK_UP, new int[]{38, 72}, KeyEvent.VK_DOWN, new int[]{40, 80}, KeyEvent.VK_PAGE_UP, new int[]{33, 73}, KeyEvent.VK_PAGE_DOWN, new int[]{34, 81}).get(event.getKeyCode());
+        if (codes == null) return event;
+        set(event, "rawCode", codes[0]);
+        set(event, "scancode", codes[1]);
+        return event;
+    }
+
+    private static void set(KeyEvent event, String name, long value) {
+        try {
+            var field = KeyEvent.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.setLong(event, value);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** file=<path> dropped on the text field nth, as from a file manager; with as=text its text, which goes the way a paste does. The data only, no mouse and no clipboard. */
+    private static String drop(Window window, Map<String, String> args) throws Exception {
+        var fields = new ArrayList<Component>();
+        fields(window, fields);
+        var target = (javax.swing.JComponent) fields.get(Integer.parseInt(args.getOrDefault("nth", "0")));
+        var file = new File(args.get("file"));
+        if (!file.exists()) throw new IllegalArgumentException("no file " + file);
+        Transferable data = "text".equals(args.get("as")) ? new java.awt.datatransfer.StringSelection(java.nio.file.Files.readString(file.toPath())) : new Transferable() {
+            public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[]{DataFlavor.javaFileListFlavor}; }
+            public boolean isDataFlavorSupported(DataFlavor flavor) { return DataFlavor.javaFileListFlavor.equals(flavor); }
+            public Object getTransferData(DataFlavor flavor) { return List.of(file); }
+        };
+        var support = new TransferHandler.TransferSupport(target, data);
+        var handler = target.getTransferHandler();
+        if (!handler.canImport(support)) throw new IllegalStateException(target.getClass().getSimpleName() + " does not take files");
+        return "dropped: " + handler.importData(support);
+    }
+
+    /** id=<of an action of the IDE or a plugin>, run as if chosen in a menu of the window. */
+    private static String action(Window window, String id) throws Exception {
+        var type = Class.forName("com.intellij.openapi.actionSystem.ActionManager", true, ideLoader());
+        var actionType = Class.forName("com.intellij.openapi.actionSystem.AnAction", true, ideLoader());
+        var manager = type.getMethod("getInstance").invoke(null);
+        var action = type.getMethod("getAction", String.class).invoke(manager, id);
+        if (action == null) throw new IllegalArgumentException("no action " + id);
+        Component from = window.getMostRecentFocusOwner() == null ? window : window.getMostRecentFocusOwner();
+        type.getMethod("tryToExecute", actionType, InputEvent.class, Component.class, String.class, boolean.class).invoke(manager, action, null, from, "MainMenu", false);
+        return "ran " + id;
+    }
+
+    /** file=<path, or a jar:// address> opened in a code editor with lines=<first-last> selected up to the start of the line after them; without lines the selection goes. project=<number> of the open project, 0 without it. */
+    private static String edit(Map<String, String> args) throws Exception {
+        var address = args.get("file").contains("://") ? args.get("file") : "file://" + args.get("file").replace('\\', '/');
+        var files = ide("vfs.VirtualFileManager");
+        // Off the EDT, where the IDE would log it as a slow operation.
+        var file = files.getMethod("refreshAndFindFileByUrl", String.class).invoke(files.getMethod("getInstance").invoke(null), address);
+        if (file == null) throw new IllegalArgumentException("no file " + address);
+        return onEdt(() -> "opened " + address + edit(file, args));
+    }
+
+    private static String edit(Object file, Map<String, String> args) throws Exception {
+        var managerType = ide("project.ProjectManager");
+        var project = ((Object[]) managerType.getMethod("getOpenProjects").invoke(managerType.getMethod("getInstance").invoke(null)))[Integer.parseInt(args.getOrDefault("project", "0"))];
+        var place = ide("fileEditor.OpenFileDescriptor").getConstructor(ide("project.Project"), ide("vfs.VirtualFile"), int.class, int.class).newInstance(project, file, 0, 0);
+        var editors = ide("fileEditor.FileEditorManager");
+        var editor = editors.getMethod("openTextEditor", ide("fileEditor.OpenFileDescriptor"), boolean.class).invoke(editors.getMethod("getInstance", ide("project.Project")).invoke(null, project), place, true);
+        var selection = ide("editor.Editor").getMethod("getSelectionModel").invoke(editor);
+        var selections = ide("editor.SelectionModel");
+        if (!args.containsKey("lines")) {
+            selections.getMethod("removeSelection").invoke(selection);
+            return "";
+        }
+        var lines = args.get("lines").split("-");
+        var document = ide("editor.Editor").getMethod("getDocument").invoke(editor);
+        var start = ide("editor.Document").getMethod("getLineStartOffset", int.class);
+        selections.getMethod("setSelection", int.class, int.class).invoke(selection, start.invoke(document, Integer.parseInt(lines[0]) - 1), start.invoke(document, Integer.parseInt(lines[lines.length - 1])));
+        return ", selected: " + selections.getMethod("getSelectedText").invoke(selection);
+    }
+
+    private static Class<?> ide(String name) throws ClassNotFoundException {
+        return Class.forName("com.intellij.openapi." + name, true, ideLoader());
+    }
+
+    /** name=<a theme as Settings lists it>, such as Light or Dark; an unknown one answers with the names. */
+    private static String theme(String name) throws Exception {
+        var type = Class.forName("com.intellij.ide.ui.LafManager", true, ideLoader());
+        var manager = type.getMethod("getInstance").invoke(null);
+        var themes = (Iterable<?>) ((kotlinSequence(type.getMethod("getInstalledThemes").invoke(manager))));
+        var names = new ArrayList<String>();
+        for (var theme : themes) {
+            var info = Class.forName("com.intellij.ide.ui.laf.UIThemeLookAndFeelInfo", true, ideLoader());
+            var called = (String) info.getMethod("getName").invoke(theme);
+            names.add(called);
+            if (!called.equals(name)) continue;
+            type.getMethod("setCurrentLookAndFeel", info, boolean.class).invoke(manager, theme, false);
+            type.getMethod("updateUI").invoke(manager);
+            return "theme " + called;
+        }
+        throw new IllegalArgumentException("no theme '" + name + "', there are " + names);
+    }
+
+    private static ClassLoader ideLoader() {
+        return shown().getFirst().getClass().getClassLoader();
+    }
+
+    private static Iterable<?> kotlinSequence(Object sequence) throws Exception {
+        if (sequence instanceof Iterable<?> list) return list;
+        var iterator = (java.util.Iterator<?>) Class.forName("kotlin.sequences.Sequence", true, ideLoader()).getMethod("iterator").invoke(sequence);
+        return () -> cast(iterator);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> java.util.Iterator<T> cast(java.util.Iterator<?> iterator) {
+        return (java.util.Iterator<T>) iterator;
     }
 
     /** Types text into what has the window's focus, such as a session's terminal clicked before. */
@@ -305,6 +501,12 @@ public class SandboxUi {
     private static String keys(Window window, Function<Component, List<KeyEvent>> events) {
         Component to = window.getMostRecentFocusOwner() == null ? window : window.getMostRecentFocusOwner();
         boolean inactive = !to.isFocusOwner();
+        if (inactive && !to.getClass().getName().contains("erminal")) {
+            // Swing's own components take keys only past the focus manager; the IDE's shortcuts do not see these.
+            var focus = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager();
+            events.apply(to).forEach(e -> focus.redispatchEvent(to, e));
+            return "sent to " + to.getClass().getSimpleName() + ", window inactive: IDE shortcuts do not work";
+        }
         if (inactive) for (var l : to.getFocusListeners()) l.focusGained(new FocusEvent(to, FocusEvent.FOCUS_GAINED));
         var queue = Toolkit.getDefaultToolkit().getSystemEventQueue();
         events.apply(to).forEach(queue::postEvent);
@@ -314,14 +516,65 @@ public class SandboxUi {
         return "sent to " + to.getClass().getSimpleName() + (inactive ? ", window inactive" : "");
     }
 
-    /** session=<id> of a session open in a tab, text=<a prompt>; with no text it presses Enter there. Goes the way of My Air's remote access. */
+    /** session=<id> of a session open in a tab, text=<a prompt>; with no text it presses Enter there, or the terminal's keys=<down, up, enter, joined by +>. Goes the way of My Air's remote access. */
     private static String say(Map<String, String> args) throws Exception {
         var ofPlugin = onEdt(() -> shown().stream().map(SandboxUi::myAir).filter(Objects::nonNull).findFirst().orElseThrow(() -> new IllegalStateException("no window shows a part of My Air")));
         var type = ofPlugin.getClass().getClassLoader().loadClass("dev.myair.remote.RemoteService");
         var companion = type.getField("Companion").get(null);
         var service = companion.getClass().getMethod("getInstance").invoke(companion);
         var text = args.get("text");
-        return String.valueOf(type.getMethod(text == null ? "sendKeys" : "reply", String.class, String.class).invoke(service, args.get("session"), text == null ? "\r" : text));
+        if (text != null) return String.valueOf(type.getMethod("reply", String.class, String.class).invoke(service, args.get("session"), text));
+        var keys = Stream.of(args.getOrDefault("keys", "enter").split("\\+")).map(k -> switch (k) {
+            case "down" -> "\u001b[B";
+            case "up" -> "\u001b[A";
+            case "enter" -> "\r";
+            default -> throw new IllegalArgumentException("no key " + k);
+        }).toList();
+        var answers = new ArrayList<String>();
+        for (var key : keys) {
+            answers.add(String.valueOf(type.getMethod("sendKeys", String.class, String.class).invoke(service, args.get("session"), key)));
+            // claude takes keys that come together for pasted text.
+            Thread.sleep(300);
+        }
+        return String.join("\n", answers);
+    }
+
+    /** Runs code in the shown thread's page; the text it gives comes as a script error in the IDE's log, the page's only way to say something to it. */
+    private static String js(Window window, int nth, String code) throws Exception {
+        var views = new ArrayList<Component>();
+        views(window, views);
+        if (nth >= views.size()) throw new IllegalStateException("session views shown: " + views.size());
+        var view = views.get(nth);
+        var page = field(view, "page");
+        var browser = field(page, "browser");
+        var cef = browser.getClass().getMethod("getCefBrowser").invoke(browser);
+        var run = cef.getClass().getMethod("executeJavaScript", String.class, String.class, int.class);
+        run.setAccessible(true);
+        run.invoke(cef, "mySessionPost(JSON.stringify({ type: 'scriptError', message: 'js: ' + (() => { return " + code + " })() }))", "", 0);
+        return "ran, see idea.log";
+    }
+
+    private static void views(Component c, List<Component> into) {
+        if (!c.isShowing()) return;
+        if (c.getClass().getName().equals("dev.myair.sessionpage.SessionView")) into.add(c);
+        else if (c instanceof Container box) for (var child : box.getComponents()) views(child, into);
+    }
+
+    private static Object field(Object owner, String name) throws Exception {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+
+    /** Opens the tab of folder id, a kind=Plan, Review, Canvas or Bot: the tree's menu does not stay open in a window that is not active. */
+    private static String folder(String kind, String id) throws Exception {
+        var loader = shown().stream().map(SandboxUi::myAir).filter(Objects::nonNull).findFirst().orElseThrow(() -> new IllegalStateException("no window shows a part of My Air")).getClass().getClassLoader();
+        var opener = loader.loadClass("dev.myair." + Map.of("Plan", "planview", "Review", "reviewview", "Canvas", "canvasview", "Bot", "botview").get(kind) + "." + kind + "Opener");
+        var projectType = Class.forName("com.intellij.openapi.project.Project", true, ideLoader());
+        var managerType = Class.forName("com.intellij.openapi.project.ProjectManager", true, ideLoader());
+        var project = ((Object[]) managerType.getMethod("getOpenProjects").invoke(managerType.getMethod("getInstance").invoke(null)))[0];
+        opener.getMethod("open", projectType, String.class).invoke(opener.getField("INSTANCE").get(null), project, id);
+        return "opened " + kind + " " + id;
     }
 
     private static Component myAir(Component c) {

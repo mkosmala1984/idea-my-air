@@ -10,6 +10,8 @@
   <dependencies>
     <module name="intellij.platform.vcs.impl"/>
     <module name="intellij.terminal.frontend"/>
+    <!-- Remarks in the diff of a turn (dev.myair.remarks). -->
+    <module name="intellij.platform.collaborationTools.shared"/>
     <!-- The canvas tab's webview (dev.myair.canvasview). -->
     <module name="intellij.platform.ui.jcef"/>
   </dependencies>
@@ -19,6 +21,7 @@
   <depends optional="true" config-file="my-air-branch-diff.xml">dev.kosmala.branch-diff-tree</depends>
 
   <extensions defaultExtensionNs="com.intellij">
+    <diff.DiffExtension implementation="dev.myair.remarks.RemarksDiffExtension"/>
     <projectCloseHandler implementation="dev.myair.editor.ProjectCloseConfirmation"/>
     <toolWindow id="Claude Sessions" anchor="right" icon="AllIcons.Toolwindows.ToolWindowMessages"
                 factoryClass="dev.myair.toolwindow.SessionsToolWindowFactory"/>
@@ -64,6 +67,7 @@
     <postStartupActivity implementation="dev.myair.bots.BotServiceStartup"/>
     <postStartupActivity implementation="dev.myair.projects.ProjectsServiceStartup"/>
     <postStartupActivity implementation="dev.myair.remote.RemoteStartup"/>
+    <postStartupActivity implementation="dev.myair.sessioninput.SandboxStartup"/>
     <editorEmptyStateComponentProvider implementation="dev.myair.prompt.PromptEmptyState"/>
     <notificationGroup id="My Air" displayType="BALLOON"/>
     <notificationGroup id="My Air Scheduled Tasks" displayType="STICKY_BALLOON"/>
@@ -136,6 +140,11 @@
       <add-to-group group-id="ToolsMenu" anchor="last"/>
       <keyboard-shortcut keymap="$default" first-keystroke="alt shift K"/>
     </action>
+    <action id="dev.myair.AddToSession" class="dev.myair.actions.AddToSessionAction" text="Add to Claude Session"
+            description="Put a reference to this file and the selected lines into the message field of an open Claude session">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+      <keyboard-shortcut keymap="$default" first-keystroke="alt K"/>
+    </action>
     <action id="dev.myair.InstallMyAirBuild" class="dev.myair.actions.InstallMyAirBuildAction" text="Install My Air Build and Restart"
             description="Install build/distributions/my-air-*.zip of this project over the running My Air and restart the IDE">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
@@ -155,13 +164,29 @@
       <add-to-group group-id="ToolsMenu" anchor="last"/>
       <keyboard-shortcut keymap="$default" first-keystroke="alt shift R"/>
     </action>
+    <action id="dev.myair.SwitchSessionLook" class="dev.myair.editor.SwitchSessionLookAction" text="Open in Session View"
+            description="Go on with this conversation as a rendered thread, or back in claude's terminal">
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
     <action id="dev.myair.SessionFont" class="dev.myair.editor.SessionFontPopupAction" text="Terminal Font..."
             description="Change terminal font family and size with live preview" icon="AllIcons.Actions.MatchCase">
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
+    <action id="dev.myair.ShowWork" class="dev.myair.editor.ShowWorkAction" text="Show Claude's Work"
+            description="Show commands, other tool calls and finished background tasks in every session view, or hide them">
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+    <action id="dev.myair.SessionMessages" class="dev.myair.editor.SessionMessagesAction" text="Go to Your Message..."
+            description="List your messages in this session and go to one of them (session view)">
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+      <keyboard-shortcut keymap="$default" first-keystroke="alt shift Y"/>
+    </action>
     <action id="dev.myair.ToggleCanvasPanel" class="dev.myair.canvasview.ToggleCanvasPanelAction" text="Show Canvas Panel"
-            description="Show or hide the canvas page beside the manager's terminal">
+            description="Show or hide the canvas page beside the manager's session">
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
@@ -170,8 +195,8 @@
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>
-    <action id="dev.myair.StackCanvasPanel" class="dev.myair.canvasview.StackCanvasPanelAction" text="Canvas Above Terminal"
-            description="Show the canvas page above the manager's terminal instead of beside it">
+    <action id="dev.myair.StackCanvasPanel" class="dev.myair.canvasview.StackCanvasPanelAction" text="Canvas Above Session"
+            description="Show the canvas page above the manager's session instead of beside it">
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ToolsMenu" anchor="last"/>
     </action>

@@ -2,7 +2,7 @@
 
 ## Overview
 
-The review tab and New Review. A review folder opens as an editor tab, the review on the left (`ReviewPanel`) and the terminal of its manager session on the right, on the plan tab's shared `FolderTabs` and `ManagerTabEditor` (`dev.myair.planview`). The tab's file is a `ReviewVirtualFile` under the `myair-review://<folderId>` file system. The model and `review.json` are in `dev.myair.store`; the service, operations and prompts are in `dev.myair.review`.
+The review tab and New Review. A review folder opens as an editor tab, the review on the left (`ReviewPanel`) and its manager session on the right, on the plan tab's shared `FolderTabs` and `ManagerTabEditor` (`dev.myair.planview`). The tab's file is a `ReviewVirtualFile` under the `myair-review://<folderId>` file system. The model and `review.json` are in `dev.myair.store`; the service, operations and prompts are in `dev.myair.review`.
 
 ## Interface
 

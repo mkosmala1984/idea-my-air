@@ -822,13 +822,95 @@ class ClaudeSessionScannerTest {
         sidechain: Boolean = false,
         apiError: Boolean = false,
         at: String = "2026-10-24T10:01:00Z",
+        request: String? = null,
     ): String {
         val idPart = msgId?.let { """"id":"$it",""" }.orEmpty()
         val cacheBreakdown = cache1h?.let {
             ""","cache_creation":{"ephemeral_5m_input_tokens":${(cacheCreate - it).coerceAtLeast(0L)},"ephemeral_1h_input_tokens":$it}"""
         }.orEmpty()
         val errPart = if (apiError) """"isApiErrorMessage":true,""" else ""
-        return """{"parentUuid":"p","isSidechain":$sidechain,$errPart"type":"assistant","message":{${idPart}"model":"$model","role":"assistant","content":[],"usage":{"input_tokens":$input,"cache_creation_input_tokens":$cacheCreate,"cache_read_input_tokens":$cacheRead,"output_tokens":$output$cacheBreakdown}},$cwdLine,"sessionId":"s1","timestamp":"$at"}"""
+        return """{"parentUuid":"p","isSidechain":$sidechain,$errPart${request?.let { """"requestRef":"$it",""" }.orEmpty()}"type":"assistant","message":{${idPart}"model":"$model","role":"assistant","content":[],"usage":{"input_tokens":$input,"cache_creation_input_tokens":$cacheCreate,"cache_read_input_tokens":$cacheRead,"output_tokens":$output$cacheBreakdown}},$cwdLine,"sessionId":"s1","timestamp":"$at"}"""
+    }
+
+    private fun request(id: String, at: String) = """{"type":"api-request","sessionId":"s1","id":"$id","timestamp":"$at","version":"2.1.358","params":{"model":"m"}}"""
+
+    private fun userAt(text: String, at: String) = """{"type":"user","isSidechain":false,"message":{"role":"user","content":"$text"},$cwdLine,"timestamp":"$at"}"""
+
+    private fun cacheOf(vararg lines: String): PromptCache? {
+        write("s1", userAt("hello", "2026-10-24T10:00:00Z"), *lines)
+        return ClaudeSessionScanner(dir).scan().single().usage?.cache
+    }
+
+    private fun hourly(id: String, at: String, request: String? = null) = assistantUsage(id, cacheCreate = 100, cache1h = 100, at = at, request = request)
+
+    @Test
+    fun `the cache's lifetime runs from the start of the request a reply answers`() {
+        assertEquals(
+            PromptCache(Instant.parse("2026-10-24T11:00:00Z"), 60),
+            cacheOf(request("r1", "2026-10-24T11:00:00Z"), hourly("m1", "2026-10-24T11:04:00Z", "r1"), hourly("m1", "2026-10-24T11:05:00Z", "r1")),
+        )
+    }
+
+    @Test
+    fun `without a noted request the message before the reply counts, for all lines of the reply`() {
+        assertEquals(
+            PromptCache(Instant.parse("2026-10-24T10:00:00Z"), 60),
+            cacheOf(hourly("m1", "2026-10-24T10:04:00Z"), hourly("m1", "2026-10-24T10:05:00Z")),
+        )
+    }
+
+    @Test
+    fun `the last write decides the cache's lifetime and a read renews it`() {
+        val read = assistantUsage("m3", cacheRead = 500, cacheCreate = 0, cache1h = 0, at = "2026-10-24T10:30:00Z", request = "r3")
+        assertEquals(
+            PromptCache(Instant.parse("2026-10-24T10:29:00Z"), 5),
+            cacheOf(
+                hourly("m1", "2026-10-24T10:01:00Z"), assistantUsage("m2", cacheCreate = 100, cache1h = 0, at = "2026-10-24T10:20:00Z"),
+                request("r3", "2026-10-24T10:29:00Z"), read,
+            ),
+        )
+    }
+
+    @Test
+    fun `subagents, claude's own replies and replies without a cache do not renew it`() {
+        assertEquals(
+            PromptCache(Instant.parse("2026-10-24T10:00:00Z"), 60),
+            cacheOf(
+                hourly("m1", "2026-10-24T10:01:00Z"),
+                assistantUsage("sub", cacheCreate = 100, cache1h = 0, sidechain = true, at = "2026-10-24T10:50:00Z"),
+                assistantUsage("syn", model = "<synthetic>", at = "2026-10-24T10:51:00Z"),
+                assistantUsage("none", input = 10, at = "2026-10-24T10:52:00Z"),
+            ),
+        )
+        assertNull(cacheOf(assistantUsage("m1", input = 10)))
+    }
+
+    @Test
+    fun `a model command counts until the next reply`() {
+        val set = userAt("<local-command-stdout>Set model to `Sonnet 5.6` for this session only</local-command-stdout>", "2026-10-24T10:10:00Z")
+        val quoted = userAt("see <local-command-stdout>Set model to `Haiku 5.5`</local-command-stdout>", "2026-10-24T10:11:00Z")
+        fun modelSet(vararg lines: String): String? {
+            write("s1", userAt("hello", "2026-10-24T10:00:00Z"), *lines)
+            return ClaudeSessionScanner(dir).scan().single().usage!!.modelSet
+        }
+        assertEquals("sonnet-5-6", modelVersion(modelSet(hourly("m1", "2026-10-24T10:01:00Z"), set, quoted)!!))
+        assertNull(modelSet(hourly("m1", "2026-10-24T10:01:00Z"), set, hourly("m2", "2026-10-24T10:12:00Z")))
+    }
+
+    @Test
+    fun `a rewind brings the context back to what it was before the message, and its question waits for nobody`() {
+        fun prompt(uuid: String) = """{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"$uuid"},"uuid":"$uuid",$cwdLine,"timestamp":"2026-10-24T10:00:00Z"}"""
+        fun back(cut: String) = """{"type":"last-prompt","lastPrompt":"x","leafUuid":null,"explicit":true,"rewound":true,"cutUuid":"$cut","sessionId":"s1"}"""
+        fun context(vararg lines: String) = ClaudeSessionScanner(dir).also { write("s1", *lines) }.scan().single().let { it.usage!!.contextTokens to it.usage!!.cache }
+        val first = assistantUsage("m1", input = 1000, cacheCreate = 4000, cacheRead = 0, output = 10, cache1h = 1000)
+        val second = assistantUsage("m2", input = 10, cacheCreate = 0, cacheRead = 90_000, output = 10)
+        val talk = arrayOf(prompt("a"), first, prompt("b"), second)
+        val (whole, cache) = context(*talk)
+        assertEquals(90_010L, whole)
+        // Its lifetime runs from the last request, which read what is left as well.
+        assertEquals(5_000L to cache, context(*talk, back("b")))
+        assertEquals(0L, context(*talk, back("b"), back("a")).first)
+        assertEquals(90_010L, context(*talk, back("b"), prompt("c"), second).first)
     }
 
     @Test

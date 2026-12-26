@@ -316,7 +316,7 @@ class RemoteService : Disposable, RemoteBackend {
                 available = false,
                 lines = emptyList(),
                 status = status,
-                reason = "Terminal view is still starting…",
+                reason = "The session is still starting…",
             )
         ScreenSnapshotResponse(available = true, lines = lines, status = status)
     }
@@ -350,7 +350,7 @@ class RemoteService : Disposable, RemoteBackend {
             val readyState = runOnEdt {
                 val pane = findOpenPane(sessionId)
                 val live = ClaudeSessionsService.getInstance().live[sessionId]
-                (pane?.isReady == true) to (live != null)
+                (pane?.isReady == true || pane?.waitsForTrust == true || pane?.followsJob == true) to (live != null)
             }
             val (paneReady, isLive) = readyState
             if (paneReady) {
@@ -365,10 +365,12 @@ class RemoteService : Disposable, RemoteBackend {
         val sent = runOnEdt {
             val pane = findOpenPane(sessionId)
                 ?: throw RemoteApiException(504, "session_not_ready", "Session tab did not become ready in time.")
+            if (pane.waitsForTrust) throw RemoteApiException(409, "needs_trust", "The session waits for you to trust its folder. Answer it in the session's tab in the IDE.")
+            if (pane.followsJob) throw RemoteApiException(409, "background_job", "The session runs in the background and shows in the session view, which only follows it. Open it in the terminal in the IDE to write to it.")
             pane.send(text)
         }
         if (!sent) {
-            throw RemoteApiException(504, "session_not_ready", "Terminal view is not ready to accept input yet.")
+            throw RemoteApiException(504, "session_not_ready", "The session does not take input: its Claude is still starting or has ended.")
         }
         broadcastStateChanged()
         return RemoteActionResponse(ok = true, sessionId = sessionId, message = "Reply sent")
@@ -378,6 +380,7 @@ class RemoteService : Disposable, RemoteBackend {
         val pane = findOpenPane(sessionId)
             ?: throw RemoteApiException(409, "session_not_open", "Session is not open in this IDE. Tap IDE first.")
         if (!pane.sendKeys(sequence)) {
+            if (pane.showsThread) throw RemoteApiException(409, "session_view", "This session shows in the session view, which takes messages, and Esc or Ctrl+C while Claude works. Open it in the terminal to press other keys.")
             throw RemoteApiException(504, "session_not_ready", "Terminal view is not ready.")
         }
         RemoteActionResponse(ok = true, sessionId = sessionId, message = "Key sent")
@@ -657,7 +660,9 @@ class RemoteService : Disposable, RemoteBackend {
     private fun findOpenPane(sessionId: String): SessionPane? {
         val tab = SessionHosts.findTab(sessionId) ?: return null
         val editors = FileEditorManager.getInstance(tab.project).getEditors(tab.file)
-        return editors.filterIsInstance<SessionPaneHost>().firstNotNullOfOrNull { it.pane }
+        val panes = editors.filterIsInstance<SessionPaneHost>().mapNotNull { it.pane }
+        // Of a split tab only one pane shows the session.
+        return panes.firstOrNull { it.isReady } ?: panes.firstOrNull()
     }
 
     private fun <T> runOnEdt(block: () -> T): T {

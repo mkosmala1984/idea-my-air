@@ -2,6 +2,7 @@ package dev.myair.prompt
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.util.IconLoader
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.dsl.listCellRenderer.LcrInitParams
 import com.intellij.ui.dsl.listCellRenderer.listCellRenderer
@@ -10,6 +11,7 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.BasicStroke
+import java.awt.Color
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Graphics
@@ -36,7 +38,7 @@ internal fun row(vararg chips: JComponent) = JPanel(FlowLayout(FlowLayout.LEFT, 
 
 /** A flat dropdown: icon, text and chevron, with a hover background, or a toggle with a background while [selected]; a click runs [click]. */
 internal class Chip(icon: Icon?, private val click: (Chip) -> Unit) : JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)) {
-    private val label = JBLabel(icon)
+    private val label = JBLabel(icon).apply { disabledIcon = icon?.let(IconLoader::getDisabledIcon) }
     private val down = JBLabel(AllIcons.General.ChevronDown)
     private var hover = false
     var text: String
@@ -44,7 +46,10 @@ internal class Chip(icon: Icon?, private val click: (Chip) -> Unit) : JPanel(Flo
         set(value) { label.text = value }
     var icon: Icon?
         get() = label.icon
-        set(value) { label.icon = value }
+        set(value) {
+            label.icon = value
+            label.disabledIcon = value?.let(IconLoader::getDisabledIcon)
+        }
     var chevron: Boolean
         get() = down.isVisible
         set(value) { down.isVisible = value }
@@ -80,7 +85,10 @@ internal class Chip(icon: Icon?, private val click: (Chip) -> Unit) : JPanel(Flo
 }
 
 /** A panel filled with [fill] and rounded, at the bottom only when [squareTop]. */
-internal class Rounded(private val fill: JBColor, private val arc: Int, private val squareTop: Boolean) : JPanel() {
+internal open class Rounded(private val fill: JBColor, private val arc: Int, private val squareTop: Boolean, line: Color = JBColor.border()) : JPanel() {
+    var line: Color = line
+        set(value) { field = value; repaint() }
+
     init {
         isOpaque = false
     }
@@ -92,7 +100,7 @@ internal class Rounded(private val fill: JBColor, private val arc: Int, private 
         val y = if (squareTop) -arc else 0
         g2.color = fill
         g2.fillRoundRect(0, y, width - 1, height - 1 - y, arc, arc)
-        g2.color = JBColor.border()
+        g2.color = line
         g2.drawRoundRect(0, y, width - 1, height - 1 - y, arc, arc)
         g2.dispose()
     }
@@ -126,10 +134,10 @@ internal class SendButton(tooltip: String, click: () -> Unit) : JButton() {
     }
 }
 
-/** A popup under [chip] listing [items], [selected] marked, each with its [tag] on the right; picking one runs [chosen]. */
+/** A popup under [chip], or over it when [above], listing [items], [selected] marked, each with its [tag] on the right; picking one runs [chosen]. */
 internal fun <T> choose(
     chip: Chip, items: List<T>, selected: T?, text: (T) -> String, tag: (T) -> String? = { null },
-    title: String? = null, search: Boolean = false, chosen: (T) -> Unit,
+    title: String? = null, search: Boolean = false, above: Boolean = false, chosen: (T) -> Unit,
 ) {
     val builder = JBPopupFactory.getInstance().createPopupChooserBuilder(items)
         .setRenderer(listCellRenderer {
@@ -140,5 +148,6 @@ internal fun <T> choose(
     if (selected != null) builder.setSelectedValue(selected, true)
     if (title != null) builder.setTitle(title)
     if (search) builder.setNamerForFiltering(text).setFilterAlwaysVisible(true).setVisibleRowCount(12)
-    builder.createPopup().show(RelativePoint(chip, Point(0, chip.height)))
+    val popup = builder.createPopup()
+    popup.show(RelativePoint(chip, Point(0, if (above) -popup.content.preferredSize.height else chip.height)))
 }

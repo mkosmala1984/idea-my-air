@@ -270,7 +270,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         category = HelpCategory.LAUNCHING,
         title = "Starting New Sessions",
         summary = "All launch flows: plain session, worktree, prompt composer, and branch finder.",
-        keywords = listOf("new session", "prompt", "composer", "worktree", "paste", "image", "find branch", "effort"),
+        keywords = listOf("new session", "prompt", "composer", "worktree", "paste", "image", "find branch", "effort", "find", "search", "ctrl+f", "messages", "alt+shift+y"),
         bodyHtml = """
             <p>New sessions can be started from the main toolbar, the <strong>Claude Sessions</strong> toolbar, the <code>Tools</code> menu, or the empty editor state.</p>
             <ul>
@@ -280,6 +280,12 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li><strong>Pasting images &amp; files</strong> — pasted screenshots or copied files are saved under <code>~/.my-air/images/</code> and inserted as <code>@path</code> mentions.</li>
               <li><strong>Find Claude Session Branch and Worktree...</strong> — extracts branch names and worktrees from clipboard text, offering <code>Start Here</code>, <code>New Worktree</code>, and <code>Recreate Worktree</code>.</li>
               <li><strong>New Session Here</strong> — opens a new session in the target session's directory and folder with a quick effort choice (<code>low</code>, <code>medium</code>, <code>high</code>).</li>
+              <li><strong>Images Claude looked at</strong> — in the session view, a tool call whose result holds images, such as a screenshot, says how many at the end of its line. Click the count, or <code>[image]</code> in the unfolded result, to open one in the IDE's image viewer.</li>
+              <li><strong>Rewind to here / New session from here</strong> — in the session view, beside the time of each of your messages and in its context menu. The first takes the conversation back to before the message and puts it into the message field; the second opens a new session with the conversation up to there, with a model and effort of its own, and leaves this one as it is.</li>
+              <li><strong>Find in the conversation</strong> — <code>Ctrl+F</code> in the session view, from the thread or the message field, searches the whole conversation: your messages, Claude's answers, and the commands and outputs in folded or hidden work. <code>Enter</code> or <code>F3</code> goes to the next match, <code>Shift+Enter</code> or <code>Shift+F3</code> to the previous one, and <code>Escape</code> closes the search and folds again what it opened.</li>
+              <li><strong>Go to Your Message...</strong> — <code>Alt+Shift+Y</code> in the session view, or the button at the left edge of the thread, lists the messages you wrote in the whole conversation, with the one you are reading marked. Type to narrow the list, choose with the arrows and <code>Enter</code> or with a click, and the thread goes to that message. <code>Escape</code> closes the list.</li>
+              <li><strong>Files changed in a turn</strong> — in the session view, a line under Claude's answer counts the files the turn changed and opens to their list. A file shows its content before and after that turn in the IDE's diff, whatever changed later; <code>Open file</code> opens the file as it is now, <code>Open all diffs</code> goes through all of them. Files changed only by commands, subagents or MCP tools may be missing, and the list says so when any ran.</li>
+              <li><strong>Remarks on changed lines</strong> — in the diff of a turn, click the mark in the gutter or press <kbd>Ctrl+Shift+X</kbd> on a line or a selection, on either side, and write a remark. <code>Put ... Remarks into Message</code> in the diff's toolbar, or <code>Put into Message</code> above the message field, writes those of all files below your draft, with file, lines and quote; you check and send it. Until then they are kept, also when the diff, the tab or the IDE closes.</li>
             </ul>
         """.trimIndent(),
     ),
@@ -515,7 +521,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
             <ul>
               <li><strong>Show Canvas Panel</strong> — show or hide the board beside the terminal.</li>
               <li><strong>Read-Only Board</strong> — lock editing and dragging while keeping clicks active.</li>
-              <li><strong>Canvas Above Terminal</strong> — stack the board above the terminal instead of side by side.</li>
+              <li><strong>Canvas Above Session</strong> — stack the board above the session instead of side by side.</li>
             </ul>
         """.trimIndent(),
     ),
@@ -686,13 +692,15 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
         category = HelpCategory.REFERENCE,
         title = "Keyboard Shortcuts & Actions",
         summary = "Default shortcuts and full list of Tools menu actions.",
-        keywords = listOf("shortcuts", "keyboard", "tools", "menu", "actions", "alt+shift+k", "alt+shift+r"),
+        keywords = listOf("shortcuts", "keyboard", "tools", "menu", "actions", "alt+k", "alt+shift+k", "alt+shift+r", "alt+shift+y"),
         bodyHtml = """
             <h2>Default Keyboard Shortcuts</h2>
             <table>
               <tr><th>Shortcut</th><th>Action</th></tr>
+              <tr><td><code>Alt+K</code></td><td><strong>Add to Claude Session</strong> — in a code editor (also in its context menu): put <code>@file#L10-L25</code> for the selected lines, or <code>@file</code>, into the message field of the session you looked at last in the file's work tree. Nothing is sent. When no session is the obvious one, a list asks. Change the shortcut in <code>Settings › Keymap</code>.</td></tr>
               <tr><td><code>Alt+Shift+K</code></td><td><strong>Next Claude Session Needing Me</strong> — cycle to the next session waiting for input or unread.</td></tr>
               <tr><td><code>Alt+Shift+R</code></td><td><strong>Show Replies Panel</strong> — toggle the assistant replies panel beside the terminal.</td></tr>
+              <tr><td><code>Alt+Shift+Y</code></td><td><strong>Go to Your Message...</strong> — list your messages in a session view and go to one of them.</td></tr>
               <tr><td><code>Ctrl+F</code></td><td>Search inside <strong>Claude Sessions</strong>.</td></tr>
               <tr><td><code>A</code></td><td>Run Haiku analysis on the selected session in <strong>Sessions Dashboard</strong>.</td></tr>
             </table>
@@ -708,8 +716,8 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <li><code>New Bot...</code> — create an autonomous bot folder.</li>
               <li><code>Focus Claude Session...</code> — switch to a session open in any IDE window.</li>
               <li><code>Next Claude Session Needing Me</code> — jump to the next session needing attention.</li>
-              <li><code>Show Replies Panel</code> / <code>Terminal Font...</code> — session tab view controls.</li>
-              <li><code>Show Canvas Panel</code> / <code>Read-Only Board</code> / <code>Canvas Above Terminal</code> — canvas tab controls.</li>
+              <li><code>Show Replies Panel</code> / <code>Terminal Font...</code> / <code>Go to Your Message...</code> — session tab view controls.</li>
+              <li><code>Show Canvas Panel</code> / <code>Read-Only Board</code> / <code>Canvas Above Session</code> — canvas tab controls.</li>
               <li><code>Install My Air Build and Restart</code> — install <code>build/distributions/my-air-*.zip</code> and restart the IDE.</li>
               <li><code>My Air Help</code> — open this help guide.</li>
             </ul>

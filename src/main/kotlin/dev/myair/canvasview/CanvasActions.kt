@@ -8,7 +8,7 @@ import java.net.URI
 
 /** What the canvas tab does with a click on a frame ([commandOf]). */
 sealed interface CanvasCommand {
-    /** Submit [text] to the manager's terminal (`@ToAssistant`). */
+    /** Submit [text] to the manager's session (`@ToAssistant`). */
     data class Send(val text: String) : CanvasCommand
 
     /** Open [url], an http or https URL, in the browser (`@OpenUrl`). */

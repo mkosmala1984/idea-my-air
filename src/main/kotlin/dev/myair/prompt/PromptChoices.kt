@@ -57,6 +57,14 @@ fun choiceOf(preset: Preset) = preset.firstVariant().let {
     Choice(preset, it.model ?: DEFAULT_MODEL, it.effort ?: DEFAULT_EFFORT, preset.worktree, profile = preset.profile ?: DEFAULT_PROFILE)
 }
 
+/**
+ * [new], picked in a composer opened for a place, such as an existing worktree: the session stays in the place of
+ * [before] unless the configuration brings a directory or a worktree of its own.
+ */
+fun inPlaceOf(before: Choice, new: Choice): Choice =
+    if (new.preset.project != null || new.preset.worktree) new
+    else new.copy(worktree = before.worktree, newBranch = before.newBranch, existing = before.existing, project = before.project)
+
 /** The choices of the last start, each null when never made; the configuration is kept by name. */
 data class LastChoice(
     val preset: String?, val model: String?, val effort: String?, val worktree: Boolean?, val newBranch: Boolean? = null,

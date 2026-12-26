@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Session view mockup</title>
+<style>
+:root{--bg:#fff;--side:#f7f8fa;--line:#dfe1e5;--ink:#1f2024;--mut:#6c707e;--acc:#3574f0;--soft:#edf3ff;--code:#f5f6f8;--ok:#208a3c;--bad:#c7303a;--add:#e3f6e6;--del:#fde7e8;--warn:#fff6e0;--warnl:#e5b34a;--s1:#257de0}
+[data-theme=dark]{--bg:#1e1f22;--side:#2b2d30;--line:#393b40;--ink:#dfe1e5;--mut:#9da0a8;--acc:#6b9bfa;--soft:#25324d;--code:#27282c;--ok:#6aab73;--bad:#f0757d;--add:#20372a;--del:#452a2d;--warn:#3a3221;--warnl:#a57f34;--s1:#338ced}
+*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px/1.6 Inter,"Segoe UI",sans-serif}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:6px;padding:3px 11px;cursor:pointer}button:hover{border-color:var(--acc)}button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button.on{background:var(--soft);border-color:var(--acc)}button.pri{background:#3574f0;border-color:#3574f0;color:#fff}
+code,pre,.mono{font-family:"JetBrains Mono",Consolas,monospace;font-size:12.5px}code{background:var(--code);padding:1px 5px;border-radius:4px}
+.mock{display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:8px 16px;background:var(--side);border-bottom:1px solid var(--line)}.mock b{margin-right:4px}.gap{flex:1}
+.head{display:flex;gap:12px;align-items:center;padding:7px 18px;border-bottom:1px solid var(--line);color:var(--mut);flex-wrap:wrap}.head strong{color:var(--ink)}
+main{flex:1;overflow:auto;min-height:0}.th{max-width:800px;margin:0 auto;padding:24px 22px 34px}
+.who{display:none}.p{white-space:pre-wrap}.turn{margin-bottom:34px}p{margin:0 0 12px}h3{font-size:16px;margin:20px 0 6px}
+details.w{margin:12px 0;color:var(--mut)}details.w>summary{cursor:pointer}details.w>div{border-left:2px solid var(--line);margin:6px 0 0 5px;padding-left:14px}
+.st{display:flex;gap:10px;padding:2px 0;min-width:0}.st b{font-weight:500;color:var(--ink);min-width:48px}.st span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fig{border:1px solid var(--line);border-radius:8px;margin:14px 0;overflow:hidden}.fh{display:flex;gap:8px;align-items:center;padding:6px 12px;border-bottom:1px solid var(--line);color:var(--mut);font-size:13px}.fh b{color:var(--ink);font-weight:600}.fh button{padding:0 8px;font-size:12px}.fb{padding:14px;overflow:auto}
+.fig pre{margin:0;padding:8px 0;overflow:auto}.fig pre i{display:block;font-style:normal;padding:0 12px;white-space:pre}.a{background:var(--add)}.d{background:var(--del)}
+svg{display:block;width:100%;max-width:720px;margin:auto}svg text{fill:var(--ink);font:12.5px Inter,"Segoe UI",sans-serif}svg .m{fill:var(--mut)}.bx{fill:var(--side);stroke:var(--mut)}.hl{fill:var(--soft);stroke:var(--acc)}.ln{stroke:var(--mut);fill:none;stroke-width:1.5}
+.bar:hover rect.v{opacity:.75}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:4px 10px;border-bottom:1px solid var(--line)}
+/* A document */
+[data-style=a] .p{background:var(--soft);border-left:3px solid var(--acc);padding:9px 14px;border-radius:0 6px 6px 0;margin-bottom:16px;font-weight:500}
+/* B chat */
+[data-style=b] .p{background:var(--soft);padding:10px 15px;border-radius:14px 14px 3px 14px;margin:0 0 14px auto;max-width:76%;width:fit-content}
+[data-style=b] .r{border:1px solid var(--line);background:var(--side);border-radius:14px 14px 14px 3px;padding:14px 18px;max-width:94%}[data-style=b] .fig{background:var(--bg)}
+/* C log */
+[data-style=c] .th{max-width:1080px;font-size:13px}[data-style=c] .turn{margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+[data-style=c] .row{display:grid;grid-template-columns:76px minmax(0,1fr);gap:12px}[data-style=c] .who{display:block;color:var(--mut);font-size:12px;padding-top:2px;text-align:right}[data-style=c] .p{font-weight:600;margin-bottom:8px}[data-style=c] .fig{margin:8px 0}[data-style=c] p{margin-bottom:7px}
+.dock{border-top:1px solid var(--line);padding:12px 22px 14px}.in{max-width:800px;margin:auto}[data-style=c] .in{max-width:1080px}
+.ask{border:1px solid var(--warnl);background:var(--warn);border-radius:9px;padding:12px 15px;margin-bottom:10px}.ask .o{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.ask .o button{background:var(--bg)}.ask .o button.pri{background:#3574f0}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--side);padding:9px 12px;position:relative}.card:focus-within{border-color:var(--acc)}textarea{width:100%;border:0;background:none;color:inherit;font:inherit;resize:none;outline:0!important;height:46px}
+.chips{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12.5px}.chips button{padding:1px 9px}
+.menu{position:absolute;bottom:100%;left:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 22px #0003;padding:6px;min-width:330px;margin-bottom:6px}.menu div{padding:3px 9px;border-radius:5px}.menu div:first-child{background:var(--soft)}.menu span{color:var(--mut);margin-left:8px}
+[hidden]{display:none!important}
+</style></head><body data-theme="light" data-style="a">
+<div class="mock"><b>Makieta</b><span>Styl wątku:</span><button data-s="a">A Dokument</button><button data-s="b">B Czat</button><button data-s="c">C Dziennik</button><span class="gap"></span><span>Pole na dole:</span><button data-k="none">Prompt</button><button data-k="perm">Zgoda</button><button data-k="q">Pytanie</button><button id="theme">Jasny / ciemny</button></div>
+<div class="head"><strong>Wolny start listy sesji</strong><span>my-air</span><span>main</span><span class="gap"></span><span>kontekst 31%</span><button title="Ta sama sesja w konsoli">Otwórz w terminalu</button></div>
+<main><div class="th">
+<section class="turn"><div class="row"><span class="who">14:02 Ty</span><div class="p">Dlaczego lista sesji ładuje się tak długo po starcie IDE?</div></div>
+<div class="row"><span class="who">14:03 Claude</span><div class="r">
+<details class="w"><summary>Pracował 48 s: 6 odczytów, 2 komendy</summary><div><div class="st"><b>Read</b><span class="mono">ClaudeSessionScanner.kt</span></div><div class="st"><b>Grep</b><span class="mono">forEachCompleteLine</span></div><div class="st"><b>Bash</b><span class="mono">./gradlew test --tests '*ScannerTest'</span></div></div></details>
+<p>Prawie cały czas zajmuje pierwszy skan transkryptów. Pamięć podręczna jest czytana dopiero <strong>po</strong> nim, więc nie pomaga przy starcie.</p>
+<div class="fig"><div class="fh"><b>Czas startu listy, ms</b><span>dane przykładowe</span><span class="gap"></span><button id="tab">Tabela</button></div><div class="fb" id="chart"></div></div>
+<h3>Przepływ dzisiaj</h3>
+<div class="fig"><div class="fh"><b>Diagram</b><span>mermaid</span><span class="gap"></span><button>Źródło</button><button>Powiększ</button></div><div class="fb"><svg viewBox="0 0 700 92" role="img" aria-label="Start IDE, skan, cache, lista"><defs><marker id="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--mut)"/></marker></defs>
+<g text-anchor="middle"><rect class="bx" x="4" y="24" width="120" height="44" rx="6"/><text x="64" y="51">Start IDE</text><rect class="hl" x="194" y="24" width="130" height="44" rx="6"/><text x="259" y="51">Pełny skan</text><rect class="bx" x="394" y="24" width="120" height="44" rx="6"/><text x="454" y="51">Odczyt cache</text><rect class="bx" x="584" y="24" width="112" height="44" rx="6"/><text x="640" y="51">Lista</text></g>
+<g class="ln" marker-end="url(#m)"><path d="M124 46H192" marker-end="url(#m)"/><path d="M324 46H392" marker-end="url(#m)"/><path d="M514 46H582" marker-end="url(#m)"/></g></svg></div></div>
+</div></div></section>
+<section class="turn"><div class="row"><span class="who">14:06 Ty</span><div class="p">Popraw to: najpierw cache, potem skan w tle.</div></div>
+<div class="row"><span class="who">14:07 Claude</span><div class="r">
+<details class="w"><summary>Pracuje od 21 s: edytuje ClaudeSessionScanner.kt</summary><div><div class="st"><b>Edit</b><span class="mono">ClaudeSessionScanner.kt</span></div></div></details>
+<p>Lista pokaże się od razu z cache, a skan uzupełni ją w tle.</p>
+<div class="fig"><div class="fh"><b class="mono">ClaudeSessionScanner.kt</b><span>+2 −1</span><span class="gap"></span><button>Otwórz diff w IDE</button></div><pre><i>  fun start() {</i><i class="d">-   publish(scanAll())</i><i class="a">+   publish(readCache())</i><i class="a">+   scope.launch { publish(scanAll()) }</i><i>  }</i></pre></div>
+</div></div></section></div></main>
+<div class="dock"><div class="in">
+<div class="ask" id="perm" hidden><strong>Claude chce uruchomić komendę</strong><br><code>./gradlew test buildPlugin</code><div class="o"><button class="pri">Zezwól</button><button>Zawsze dla gradlew</button><button>Odmów i napisz dlaczego</button></div></div>
+<div class="ask" id="q" hidden><strong>Co pokazać, gdy cache jest uszkodzony?</strong><div class="o"><button>Błąd nad listą</button><button>Pustą listę i skan</button><button>Własna odpowiedź</button></div></div>
+<div class="card"><div class="menu" id="menu" hidden><div>/compact<span>skróć kontekst</span></div><div>/code-review<span>przejrzyj zmiany</span></div><div>/context<span>zużycie kontekstu</span></div></div><textarea id="ta" placeholder="Napisz wiadomość. / komendy, @ pliki, Ctrl+V obraz" aria-label="Wiadomość"></textarea>
+<div class="chips"><button>Opus</button><button>Wysiłek: średni</button><button>Tryb: auto</button><span class="gap"></span><button>Zatrzymaj</button><button class="pri">Wyślij do kolejki</button></div></div></div></div>
+<script>
+const $=s=>document.querySelector(s),B=document.body,all=s=>document.querySelectorAll(s);
+const data=[["Skan transkryptów",4200],["Rejestr sesji",310],["Odczyt cache",180],["Rysowanie listy",90]];let table=false;
+function chart(){$('#chart').innerHTML=table?'<table><tr><th>Etap</th><th>ms</th></tr>'+data.map(d=>`<tr><td>${d[0]}</td><td>${d[1]}</td></tr>`).join('')+'</table>':'<svg viewBox="0 0 700 124" role="img" aria-label="Czas etapów startu">'+data.map((d,i)=>{const w=Math.max(5,d[1]/4200*480),y=i*30+6;return`<g class="bar"><title>${d[0]}: ${d[1]} ms</title><rect x="0" y="${y-4}" width="700" height="28" fill="transparent"/><text x="140" y="${y+13}" text-anchor="end" class="m">${d[0]}</text><path d="M150 ${y}h${w-4}q4 0 4 4v10q0 4 -4 4h-${w-4}z" fill="var(--s1)"/><text x="${158+w}" y="${y+13}">${d[1]}</text></g>`}).join('')+'</svg>';$('#tab').textContent=table?'Wykres':'Tabela'}
+const style=s=>{B.dataset.style=s;all('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===s))};
+const dock=k=>{$('#perm').hidden=k!=='perm';$('#q').hidden=k!=='q';all('[data-k]').forEach(b=>b.classList.toggle('on',b.dataset.k===k))};
+all('[data-s]').forEach(b=>b.onclick=()=>style(b.dataset.s));all('[data-k]').forEach(b=>b.onclick=()=>dock(b.dataset.k));
+$('#theme').onclick=()=>B.dataset.theme=B.dataset.theme==='dark'?'light':'dark';$('#tab').onclick=()=>{table=!table;chart()};$('#ta').oninput=e=>$('#menu').hidden=!e.target.value.startsWith('/');
+const h=new URLSearchParams(location.hash.slice(1));if(h.get('t'))B.dataset.theme=h.get('t');style(h.get('s')||'a');dock(h.get('k')||'perm');chart();
+</script></body></html>

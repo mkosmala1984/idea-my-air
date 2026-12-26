@@ -1,5 +1,6 @@
 package dev.myair.schedule
 
+import dev.myair.MyAirSettings
 import dev.myair.store.DEFAULT_PROFILE
 import dev.myair.store.ProfileStore
 import com.intellij.execution.configurations.PathEnvironmentVariableUtil
@@ -48,6 +49,9 @@ class ScheduledRuns(private val scope: CoroutineScope) {
 
     /** This IDE's runs that have not written their first message yet. */
     private val pending = ConcurrentHashMap.newKeySet<String>()
+
+    /** When a run was last seen waiting for the user to trust its folder, by session id. */
+    private val waited = HashMap<String, Instant>()
 
     /** The broken files the user was told of, each once per error. */
     private val told = ConcurrentHashMap.newKeySet<String>()
@@ -109,8 +113,15 @@ class ScheduledRuns(private val scope: CoroutineScope) {
         for (record in active) {
             val own = record.ide == pid && record.ideStart == ideStart
             val file = files[record.session]
-            val verdict = verdict(record, own, ideAlive(record.ide, record.ideStart), record.session in written, file != null, service.readAt) ?: continue
+            // Nothing starts before the user trusts the folder, so the time to start counts from the answer.
+            if (file != null && terminals.waitsForTrust(file)) {
+                waited[record.session] = Instant.now()
+                continue
+            }
+            val since = waited[record.session]?.let { record.copy(startedAt = it) } ?: record
+            val verdict = verdict(since, own, ideAlive(record.ide, record.ideStart), record.session in written, file != null, service.readAt) ?: continue
             pending.remove(record.session)
+            waited.remove(record.session)
             when (verdict) {
                 Verdict.Ran -> records.update(record.copy(state = RunState.RAN))
                 is Verdict.Failed -> {
@@ -163,7 +174,7 @@ class ScheduledRuns(private val scope: CoroutineScope) {
             // Seen as of its start: the first refresh would otherwise mark it at its last message, maybe the reply itself.
             service.seenStore.mark(session, now.toEpochMilli())
             task.folder?.let { folder -> service.updateFolders(ChangeSource.AUTO) { it.assign(session, folder) } }
-            val file = ClaudeSessionVirtualFile(session, dir!!, dir, profile!!, task.name, task.claudeArgs(session))
+            val file = ClaudeSessionVirtualFile(session, dir!!, dir, profile!!, task.name, task.claudeArgs(session), look = MyAirSettings.getInstance().sessionLook)
             SessionTerminals.getInstance().startDetached(file, project!!)
             files[session] = file
             pending.add(session)

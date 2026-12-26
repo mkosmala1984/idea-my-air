@@ -7,6 +7,7 @@ import com.intellij.openapi.components.SimplePersistentStateComponent
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.options.BoundConfigurable
@@ -19,7 +20,9 @@ import com.intellij.ui.dsl.builder.Cell
 import com.intellij.ui.dsl.builder.selected
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBTextField
+import dev.myair.editor.SessionLook
 import dev.myair.editor.SessionPaneHost
+import com.intellij.ui.dsl.builder.bindItem
 import com.intellij.ui.dsl.builder.bindText
 import dev.myair.actions.PresetsEditor
 import dev.myair.actions.ProfilesEditor
@@ -31,6 +34,9 @@ import dev.myair.remote.detectLanAddresses
 import dev.myair.remote.detectTailscaleDnsName
 import dev.myair.store.ProfileStore
 import dev.myair.service.ClaudeSessionsService
+import dev.myair.sessioninput.AppearanceEditor
+import dev.myair.sessioninput.SessionAppearance
+import dev.myair.sessioninput.SessionAppearanceListener
 import dev.myair.store.Preset
 import dev.myair.store.PresetStore
 import com.intellij.ui.JBColor
@@ -42,6 +48,7 @@ import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.builder.rows
 import com.intellij.ui.dsl.builder.toNonNullableProperty
+import com.intellij.ui.dsl.builder.toNullableProperty
 
 /** Settings of this IDE, shared by all its projects. */
 @Service
@@ -59,6 +66,12 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
 
         /** Width of the terminal in session tabs, centered in a wider tab; 0 fills the tab. */
         var terminalColumns by property(0)
+
+        /** What new and resumed sessions open as. */
+        var sessionLook by enum(SessionLook.TERMINAL)
+
+        /** How session views look, as [SessionAppearance.stored] writes it; null for the defaults. */
+        var sessionAppearance by string(null)
 
         /** A session tab that closes leaves its `claude` running until it is idle ([dev.myair.editor.SessionTerminals]). */
         var keepDetached by property(true)
@@ -91,6 +104,38 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
         var remotePublicUrl by string(null)
     }
 
+    @Volatile private var savedAppearance = Result.success(SessionAppearance())
+    @Volatile private var triedAppearance: SessionAppearance? = null
+
+    override fun loadState(state: Options) {
+        super.loadState(state)
+        savedAppearance = runCatching { SessionAppearance.parse(state.sessionAppearance) }
+            .onFailure { thisLogger().error("Cannot read how session views look from ${state.sessionAppearance}", it) }
+    }
+
+    /** How session views look now: what is being tried in the settings, else what is saved, and the defaults while that cannot be read. */
+    val appearance: SessionAppearance get() = triedAppearance ?: savedAppearance.getOrDefault(SessionAppearance())
+
+    /** Why the saved look cannot be read; null when it can. */
+    val appearanceProblem: String? get() = savedAppearance.exceptionOrNull()?.message
+
+    /** Shows [looks] in every open session view from now on. On the EDT. */
+    fun saveAppearance(looks: SessionAppearance) {
+        state.sessionAppearance = looks.stored()
+        savedAppearance = Result.success(looks)
+        triedAppearance = null
+        appearanceChanged()
+    }
+
+    /** Shows [looks] without saving them; null goes back to the saved ones. On the EDT. */
+    fun tryAppearance(looks: SessionAppearance?) {
+        if (looks == triedAppearance) return
+        triedAppearance = looks
+        appearanceChanged()
+    }
+
+    private fun appearanceChanged() = ApplicationManager.getApplication().messageBus.syncPublisher(SessionAppearanceListener.TOPIC).appearanceChanged()
+
     val jiraTools: List<String> get() = state.jiraTools.orEmpty().split(Regex("\\s+")).filter { it.isNotEmpty() }
 
     val jiraBaseBranchRules: String get() = state.jiraBaseBranchRules.orEmpty()
@@ -102,6 +147,8 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
     val fileSessions: Boolean get() = state.briefs && state.fileSessions
 
     val terminalColumns: Int get() = state.terminalColumns
+
+    val sessionLook: SessionLook get() = state.sessionLook
 
     val keepDetached: Boolean get() = state.keepDetached
 
@@ -132,6 +179,12 @@ class MyAirSettings : SimplePersistentStateComponent<MyAirSettings.Options>(Opti
 
 /** Settings › Tools › My Air. */
 class MyAirConfigurable : BoundConfigurable("My Air") {
+    override fun disposeUIResources() {
+        super.disposeUIResources()
+        // Cancelled: what was tried goes.
+        MyAirSettings.getInstance().tryAppearance(null)
+    }
+
     override fun createPanel() = panel {
         row("Worktrees directory:") {
             textFieldWithBrowseButton(FileChooserDescriptorFactory.createSingleFolderDescriptor().withTitle("Worktrees Directory"))
@@ -151,6 +204,31 @@ class MyAirConfigurable : BoundConfigurable("My Air") {
                 .bindSelected(MyAirSettings.getInstance().state::fileSessions)
                 .enabledIf(briefs.selected)
                 .comment("An agent may create a folder one level below an existing one; undo it in the folder history. Your own filing and /rename win. Sessions already placed stay when this is turned off.")
+        }
+        row("Open sessions in:") {
+            comboBox(SessionLook.entries).bindItem(MyAirSettings.getInstance().state::sessionLook.toNullableProperty())
+                .comment("For new and resumed sessions; a tab already open keeps what it shows, and its header switches it. The session view draws the conversation itself. Plan, review, canvas and bot tabs always start in the terminal.")
+        }
+        group("Session View") {
+            val settings = MyAirSettings.getInstance()
+            var touched = false
+            var before = settings.appearance
+            val editor = AppearanceEditor { touched = true; settings.tryAppearance(it) }
+            row { cell(editor.component).comment("For every session view, shown in the open ones at once and kept with Apply.") }
+            onReset {
+                settings.tryAppearance(null)
+                editor.show(settings.appearance, settings.appearanceProblem)
+                touched = false
+                before = editor.value
+            }
+            // A look that cannot be read is replaced only by a choice of the user's.
+            onIsModified { touched && (settings.appearanceProblem != null || editor.value != before) }
+            onApply {
+                if (touched) settings.saveAppearance(editor.value)
+                editor.show(settings.appearance, settings.appearanceProblem)
+                touched = false
+                before = editor.value
+            }
         }
         row("Session tab width:") {
             spinner(0..1000).bindIntValue(MyAirSettings.getInstance().state::terminalColumns)

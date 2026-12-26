@@ -76,7 +76,7 @@ private const val EMPTY_DOCUMENT =
  * frame's OpenUI source. [show] selects the newest frame when a new one arrives and keeps the user's choice otherwise
  * ([selectedFrame]); a frame is pushed to the page only when its id, text or the theme changed, as the page keeps its
  * form state itself and reports it back ([CanvasMessage.State], stored in the frame). Clicks run here: [send] submits a
- * message to the manager's terminal (false while it cannot), and files open only under [roots] ([canvasFileTarget]).
+ * message to the manager's session (false while it cannot), and files open only under [roots] ([canvasFileTarget]).
  */
 class CanvasPanel(
     private val project: Project,

@@ -16,7 +16,10 @@ import dev.myair.actions.createWorktree
 import dev.myair.actions.runClaude
 import dev.myair.claude.ClaudeHomeWatcher
 import dev.myair.claude.LiveSession
+import dev.myair.claude.LiveSessionRegistry
+import dev.myair.claude.SessionProcesses
 import dev.myair.editor.SessionHook
+import dev.myair.editor.SessionTerminals
 import dev.myair.editor.appendedSystemPrompt
 import dev.myair.editor.claudeExecutable
 import dev.myair.editor.planPrompt
@@ -46,6 +49,7 @@ import dev.myair.store.writeAtomically
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -189,10 +193,13 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
     /** The sessions whose finished turns do not count as unread ([quietSessions]). */
     fun quiet(live: Map<String, LiveSession>): Set<String> = quietSessions(all.values.mapNotNull { it.getOrNull() }, live)
 
-    /** The hook through which session [sessionId], a thread opened in a tab after its job ended, goes on reporting; null for another session. */
-    fun threadHook(sessionId: String): SessionHook? = projects.entries.firstNotNullOfOrNull { (folderId, read) ->
-        read.getOrNull()?.threads?.firstOrNull { it.session == sessionId }?.let { reportHook(files.inbox(folderId), it.task) }
+    /** The thread whose session is [sessionId], null for a session that is none. EDT. */
+    fun threadOf(sessionId: String): ThreadSession? = projects.entries.firstNotNullOfOrNull { (folderId, read) ->
+        read.getOrNull()?.let { project -> project.threads.firstOrNull { it.runs(sessionId) }?.let { ThreadSession(files, folderId, it, project.project) } }
     }
+
+    /** Ends the running job of [thread], as [stop] of its task does. */
+    suspend fun stop(thread: ThreadSession) = stop(thread.folderId, thread.record.task)
 
     /** The project of the plan of [folderId]; throws when it is none or cannot be read. */
     fun project(folderId: String): ProjectSnapshot = requireNotNull(projects[folderId]) { "the plan of folder $folderId is not a Claude project" }.getOrThrow()
@@ -312,32 +319,60 @@ class ProjectsService(private val scope: CoroutineScope) : Disposable {
     suspend fun start(folderId: String, taskId: String, request: ThreadRequest): ThreadRecord {
         val prepared = withContext(Dispatchers.EDT) { prepare(folderId, taskId, request) }
         return scope.async(Dispatchers.IO) {
-            var wakes = false
-            val record = files.locked(folderId) {
-                val snapshot = files.snapshot(folderId)
-                val now = Instant.now()
-                val start = threadStart(prepared.path, snapshot.project, prepared.task, threadViews(snapshot, checkNotNull(prepared.folder.plan), prepared.live, now), request)
-                when (start) {
-                    is ThreadStart.Refused -> throw IllegalArgumentException(start.reason)
-                    is ThreadStart.Wake -> start.thread.copy(started = now, stopped = false, error = null).also { wakes = true }
-                    is ThreadStart.New -> newRecord(prepared, start.failed, request, now)
-                }.also { files.writeThread(folderId, it) }
-            }
+            val goOn = handOver(folderId, request, prepared)
             try {
-                val job = if (wakes) wake(folderId, record, request, prepared) else launch(folderId, record, request, prepared)
-                files.updateThread(folderId, taskId) { it.copy(job = job) }
-            } catch (e: Exception) {
-                files.updateThread(folderId, taskId) { it.copy(error = e.message?.ifBlank { null } ?: e.javaClass.name) }
-                refresh()
-                throw e
-            }.also {
-                thisLogger().info("Thread $taskId of project $folderId ${if (wakes) "woken" else "started"} as job ${it.job} in ${it.cwd}")
-                withContext(Dispatchers.EDT) {
-                    sessions.updateFolders(ChangeSource.AUTO) { folders -> folders.editTask(taskId) { task -> task.copy(status = PlanStatus.IN_PROGRESS) } }
-                }
-                refresh()
+                // Before the lock, for which others wait only 5 s.
+                files.thread(folderId, taskId)?.session?.let { session -> SessionProcesses.shared.free(session) { registry(prepared.profile)[session] } }
+                startLocked(folderId, taskId, request, prepared)
+            } finally {
+                // Shows the job, or goes on by itself when none started.
+                if (goOn != null) withContext(NonCancellable + Dispatchers.EDT) { goOn() }
             }
         }.await()
+    }
+
+    /**
+     * A thread that ended may show in a session view here, whose idle claude would refuse the wake: it is given up first,
+     * when nothing else stands in the way. Returns what lets the tab go on afterwards, null when there is nothing to give up.
+     */
+    private suspend fun handOver(folderId: String, request: ThreadRequest, prepared: Prepared): (() -> Unit)? {
+        val snapshot = files.snapshot(folderId)
+        val session = snapshot.threads.firstOrNull { it.task == prepared.task.id }?.session ?: return null
+        val views = threadViews(snapshot, checkNotNull(prepared.folder.plan), prepared.live - session, Instant.now())
+        if (threadStart(prepared.path, snapshot.project, prepared.task, views, request) !is ThreadStart.Wake) return null
+        return withContext(Dispatchers.EDT) { SessionTerminals.getInstance().handOver(session) }
+    }
+
+    private fun registry(profile: Profile) = LiveSessionRegistry(profile.dir.resolve("sessions")).read()
+
+    private suspend fun startLocked(folderId: String, taskId: String, request: ThreadRequest, prepared: Prepared): ThreadRecord {
+        var wakes = false
+        val record = files.locked(folderId) {
+            val snapshot = files.snapshot(folderId)
+            val now = Instant.now()
+            // As it is now: a tab may have started a claude on the thread's session since the last refresh, or given it up.
+            val live = prepared.live.filterValues { it.profile != prepared.profile.name } + registry(prepared.profile)
+            val start = threadStart(prepared.path, snapshot.project, prepared.task, threadViews(snapshot, checkNotNull(prepared.folder.plan), live, now), request)
+            when (start) {
+                is ThreadStart.Refused -> throw IllegalArgumentException(start.reason)
+                is ThreadStart.Wake -> start.thread.copy(started = now, stopped = false, error = null).also { wakes = true }
+                is ThreadStart.New -> newRecord(prepared, start.failed, request, now)
+            }.also { files.writeThread(folderId, it) }
+        }
+        return try {
+            val job = if (wakes) wake(folderId, record, request, prepared) else launch(folderId, record, request, prepared)
+            files.updateThread(folderId, taskId) { it.copy(job = job) }
+        } catch (e: Exception) {
+            files.updateThread(folderId, taskId) { it.copy(error = e.message?.ifBlank { null } ?: e.javaClass.name) }
+            refresh()
+            throw e
+        }.also {
+            thisLogger().info("Thread $taskId of project $folderId ${if (wakes) "woken" else "started"} as job ${it.job} in ${it.cwd}")
+            withContext(Dispatchers.EDT) {
+                sessions.updateFolders(ChangeSource.AUTO) { folders -> folders.editTask(taskId) { task -> task.copy(status = PlanStatus.IN_PROGRESS) } }
+            }
+            refresh()
+        }
     }
 
     private fun prepare(folderId: String, taskId: String, request: ThreadRequest): Prepared {

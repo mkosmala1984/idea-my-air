@@ -1,0 +1,51 @@
+{
+  "comment": "The session page's contract with the plugin (docs/superpowers/specs/2026-12-24-session-view-design.md). The page checks what it is given against these names, and the tests of both sides check their code against them; change both sides with it. Every document also has its type or kind.",
+  "pageCalls": ["apply"],
+  "toPage": {
+    "reset": ["turns", "dark", "look"],
+    "turn": ["turn"],
+    "delta": ["turn", "item", "text"],
+    "theme": ["dark", "look"],
+    "points": ["rewind", "newSession", "compacted"],
+    "closeEnlarged": [],
+    "find": ["step"],
+    "outline": []
+  },
+  "toPlugin": {
+    "ready": [],
+    "openUrl": ["url"],
+    "openFile": ["path", "line"],
+    "openDiff": ["turn", "item"],
+    "openTurnDiff": ["turn", "path"],
+    "openImage": ["turn", "item", "index"],
+    "copy": ["text"],
+    "enlarged": ["open"],
+    "finding": ["open"],
+    "outlining": ["open", "back"],
+    "jumped": [],
+    "interrupt": [],
+    "rewind": ["turn"],
+    "newSession": ["turn", "x", "y"],
+    "promptMenu": ["turn", "x", "y"],
+    "scriptError": ["message"],
+    "ended": ["message"]
+  },
+  "look": ["fontFamily", "fontSize", "textColor", "codeFamily", "codeColor", "promptStyle", "promptColor", "promptBold", "promptMarkdown", "width", "copySelection", "showWork"],
+  "promptStyles": ["block", "bubble", "plain"],
+  "turn": ["id", "prompt", "state", "started", "ended", "items", "changes"],
+  "prompt": ["text", "images", "time", "pastes"],
+  "paste": ["from", "to"],
+  "items": {
+    "text": ["id", "markdown", "streaming"],
+    "tool": ["id", "name", "summary", "state", "input", "result", "truncated", "patch", "images"],
+    "notice": ["id", "level", "text", "short"]
+  },
+  "changes": ["files", "partial"],
+  "changedFile": ["path", "shown", "state", "added", "removed"],
+  "fileStates": ["changed", "created", "deleted"],
+  "patch": ["file", "hunks"],
+  "hunk": ["oldStart", "newStart", "lines"],
+  "turnStates": ["working", "done", "interrupted", "failed"],
+  "toolStates": ["running", "done", "error", "denied"],
+  "noticeLevels": ["info", "wake", "task", "compact", "error"]
+}

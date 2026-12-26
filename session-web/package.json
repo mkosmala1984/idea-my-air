@@ -1,0 +1,34 @@
+{
+  "name": "my-air-session-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test": "tsc -p . && vitest run",
+    "drive": "node scripts/drive.mjs",
+    "drive:real": "node scripts/real.mjs"
+  },
+  "dependencies": {
+    "lowlight": "3.3.0",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "mermaid": "12.4.1",
+    "micromark-extension-gfm": "3.0.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "@types/hast": "3.0.4",
+    "@types/mdast": "4.0.4",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "@vitejs/plugin-react": "5.1.0",
+    "esbuild": "0.25.12",
+    "jsdom": "27.0.1",
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3",
+    "vite": "7.1.12",
+    "vite-plugin-singlefile": "2.3.0",
+    "vitest": "4.0.6"
+  }
+}

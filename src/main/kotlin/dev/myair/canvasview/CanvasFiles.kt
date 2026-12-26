@@ -97,6 +97,7 @@ class CanvasTabs {
         var previous: String? = null
         CanvasService.getInstance().update(folderId) { previous = it.manager?.session; it.copy(manager = manager) }
         ClaudeSessionsService.getInstance().updateFolders(ChangeSource.MCP) { it.assign(manager.session, folderId) }
+        tabs.keepLook(folderId, running)
         tabs.adopt(folderId, manager, running, firstArgs)
         tabs.editors<CanvasEditor>(folderId).forEach(CanvasEditor::showManager)
         return CanvasOpener.openHere(project, folderId) to previous
