@@ -13,14 +13,11 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 
-/**
- * What a folder's tab starts its manager as: as it was [kept] for the folder, else as the user chose for sessions
- * ([chosen]) when this is the manager's [first] start; one started before looks were kept stays in its terminal.
- */
-fun managerLook(kept: SessionLook?, first: Boolean, chosen: SessionLook): SessionLook = kept ?: if (first) chosen else SessionLook.TERMINAL
+/** What a folder's tab starts its manager as: the look [kept] for the folder, else the one [chosen] in the settings for sessions. */
+fun managerLook(kept: SessionLook?, chosen: SessionLook): SessionLook = kept ?: chosen
 
 /**
- * `~/.my-air/folder-looks.json`: what the tab of each folder shows its manager as, by folder id, shared by every IDE. A
+ * `~/.my-air/folder-looks.json`: what the tab of a folder shows its manager as where that was chosen, by folder id, shared by every IDE. A
  * file of its own, since the stores that name the managers throw at keys they do not know, in older installs too. The entry
  * of a folder gone stays: a history restore brings the folder back.
  */

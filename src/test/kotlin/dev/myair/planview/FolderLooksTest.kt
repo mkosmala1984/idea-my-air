@@ -12,18 +12,13 @@ import kotlin.test.assertTrue
 
 class FolderLooksTest {
     @Test
-    fun `a manager started for the first time shows as the user chose for sessions`() {
-        for (chosen in SessionLook.entries) assertEquals(chosen, managerLook(kept = null, first = true, chosen))
-    }
-
-    @Test
-    fun `a manager from before looks were kept stays in its terminal`() {
-        for (chosen in SessionLook.entries) assertEquals(SessionLook.TERMINAL, managerLook(kept = null, first = false, chosen))
+    fun `a manager nobody chose a look for shows as the user chose for sessions`() {
+        for (chosen in SessionLook.entries) assertEquals(chosen, managerLook(kept = null, chosen))
     }
 
     @Test
     fun `the look kept for the folder wins over the setting`() {
-        for (kept in SessionLook.entries) for (first in listOf(true, false)) assertEquals(kept, managerLook(kept, first, kept.other))
+        for (kept in SessionLook.entries) assertEquals(kept, managerLook(kept, kept.other))
     }
 
     @Test
