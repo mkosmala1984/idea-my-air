@@ -5,6 +5,7 @@ import dev.myair.claude.ClaudeSession
 import dev.myair.claude.LiveSession
 import dev.myair.claude.ReplyTurn
 import dev.myair.claude.isAtOrUnder
+import dev.myair.editor.ResumedSession
 import dev.myair.folders.Folder
 import dev.myair.folders.PlanChanges
 import dev.myair.folders.PlanStatus
@@ -28,6 +29,13 @@ private fun MutableMap<String, Any?>.putNonEmpty(key: String, list: List<*>) {
 /** What `my_air_session_start` returns. */
 fun startedJson(id: String, cwd: Path, project: Path): String =
     gson.toJson(linkedMapOf("id" to id, "cwd" to cwd.toString(), "project" to project.toString()))
+
+/** What `my_air_session_resume` returns. */
+fun resumedJson(id: String, resumed: ResumedSession): String = gson.toJson(
+    linkedMapOf("id" to id, "cwd" to resumed.cwd.toString(), "project" to resumed.project.toString()).apply {
+        if (resumed.waitsForTrust) put("waitsFor", "the user's trust in the directory, asked in the session's tab")
+    },
+)
 
 fun SessionPage.toJson(
     structure: SessionFolders, zone: ZoneId, live: Map<String, LiveSession> = emptyMap(), includePrompts: Boolean = false,

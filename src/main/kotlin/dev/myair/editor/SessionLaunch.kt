@@ -20,6 +20,17 @@ data class SessionLaunch(val start: SessionStart, val flags: List<String>, val p
     val args: List<String> get() = start.args + flags + (if (prompt == null) emptyList() else listOf("--", prompt))
 }
 
+/** How far the process of a session's tab is ([SessionTerminals.startOf]). */
+enum class StartState {
+    STARTING, WAITS_FOR_TRUST, RUNS,
+
+    /** No process of the tab: it shows a background job's session. */
+    FOLLOWS_JOB,
+
+    /** The process exited or did not start; the tab offers to start it again. */
+    ENDED,
+}
+
 /** Reads [ClaudeSessionVirtualFile.claudeArgs]: the [SessionStart.args], flags, and maybe `--` with one message. */
 fun sessionLaunch(claudeArgs: List<String>): SessionLaunch {
     require(claudeArgs.size >= 2) { "no session in $claudeArgs" }

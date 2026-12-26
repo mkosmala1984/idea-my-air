@@ -119,6 +119,7 @@
 - Accepts folder (files session)
 - Tab opens in IDE project the call came through
 - Errors returned to agent, not shown as dialogs
+- `my_air_session_resume` goes on with a finished session, in its own directory and profile, with a new message; an unknown or running session is refused
 
 ---
 

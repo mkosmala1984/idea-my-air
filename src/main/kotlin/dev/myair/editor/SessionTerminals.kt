@@ -192,6 +192,9 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
     private val log = thisLogger()
     private val listeners = ArrayList<() -> Unit>()
 
+    /** Messages by session id for processes no tab has started yet ([holdFirst]). EDT. */
+    private val firstMessages = HashMap<String, String>()
+
     /** By session id, the ends of processes told to end: the session starts again only after them. */
     private val ending = ConcurrentHashMap<String, CompletableFuture<*>>()
 
@@ -270,6 +273,34 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         // Other IDEs open a detached session here.
         TabsSync.getInstance().publish()
         changed()
+    }
+
+    /** How far the process of [file] is; null when it has none, as after a start that failed. */
+    fun startOf(file: ClaudeSessionVirtualFile): StartState? {
+        ThreadingAssertions.assertEventDispatchThread()
+        val runtime = runtimes[file] ?: return null
+        return when {
+            runtime.ended -> StartState.ENDED
+            runtime.trustAsked != null -> StartState.WAITS_FOR_TRUST
+            runtime.process == null -> StartState.STARTING
+            runtime.process is Followed -> StartState.FOLLOWS_JOB
+            else -> StartState.RUNS
+        }
+    }
+
+    /**
+     * The next process a tab starts for [sessionId] gets [message] as soon as it takes one, whichever tab that is; for a
+     * session without a process here, whose tab opens next. [withdrawFirst] takes back what no process got.
+     */
+    fun holdFirst(sessionId: String, message: String) {
+        ThreadingAssertions.assertEventDispatchThread()
+        check(firstMessages.putIfAbsent(sessionId, message) == null) { "a message waits for the start of session $sessionId already" }
+    }
+
+    /** Whether [holdFirst]'s message still waited for a start of [sessionId]; it is dropped then. */
+    fun withdrawFirst(sessionId: String): Boolean {
+        ThreadingAssertions.assertEventDispatchThread()
+        return firstMessages.remove(sessionId) != null
     }
 
     /** [file]'s process is still starting: no view of it exists yet. */
@@ -575,6 +606,7 @@ class SessionTerminals(private val scope: CoroutineScope) : Disposable {
         check(file.profile in ProfileStore.getInstance().all()) { "Profile ${file.profile.name} is gone" }
         val runtime = Runtime(project, pane)
         if (pane == null) runtime.detachedAt = Instant.now()
+        firstMessages.remove(file.sessionId)?.let { runtime.held += it }
         // Seed from the last refresh so Close and Settle sees a known background job even while IO preparation runs.
         if (file.job == null) file.job = ClaudeSessionsService.getInstance().live[file.sessionId]?.job
         runtimes[file] = runtime

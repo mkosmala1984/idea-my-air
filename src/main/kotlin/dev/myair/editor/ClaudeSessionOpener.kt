@@ -88,29 +88,8 @@ object ClaudeSessionOpener {
         val tab = SessionHosts.findTab(session.id)
         if (tab != null) return SessionHosts.focus(tab)
         if (TabsSync.getInstance().focusElsewhere(session.id)) return
-        val service = ClaudeSessionsService.getInstance()
-        // A manager has no tab of its own: its plan's, review's or canvas's tab shows its terminal.
-        val planFolder = managedPlanFolder(PlanFiles.getInstance().store.read(), service.folders, session.id)
-        if (planFolder != null) {
-            if (cwdOverride != null) PlanFiles.getInstance().updateManagerCwd(planFolder, cwdOverride)
-            return PlanOpener.open(project, planFolder)
-        }
-        val reviewFolder = managedReviewFolder(ReviewService.getInstance().reviews, session.id)
-        if (reviewFolder != null) {
-            if (cwdOverride != null) ReviewTabs.getInstance().updateManagerCwd(reviewFolder, cwdOverride)
-            return ReviewOpener.open(project, reviewFolder)
-        }
-        val canvasFolder = managedCanvasFolder(CanvasService.getInstance().canvases, session.id)
-        if (canvasFolder != null) {
-            if (cwdOverride != null) CanvasTabs.getInstance().updateManagerCwd(canvasFolder, cwdOverride)
-            return CanvasOpener.open(project, canvasFolder)
-        }
-        val botFolder = managedBotFolder(BotService.getInstance().bots, session.id)
-        if (botFolder != null) {
-            if (cwdOverride != null) BotTabs.getInstance().updateManagerCwd(botFolder, cwdOverride)
-            return BotOpener.open(project, botFolder)
-        }
-        val live = service.live[session.id]
+        if (openManaged(project, session, cwdOverride)) return
+        val live = ClaudeSessionsService.getInstance().live[session.id]
         var openAnyway = false
         // A background job runs without a window of its own; the tab attaches to it rather than starting a second process.
         if (live != null && live.job == null) {
@@ -124,6 +103,54 @@ object ClaudeSessionOpener {
             Messages.showErrorDialog(project, "Session directory no longer exists:\n$cwd", "Cannot Resume Session")
             return
         }
+        openResumed(project, session, cwd, openAnyway)
+    }
+
+    /**
+     * Shows [session], which the caller made sure no process runs, where a process of it starts or can be started again, and
+     * asks nothing: its tab here, else the tab of the folder it manages, else a new one. A session tab that has not started
+     * is replaced, as it may show why it did not.
+     */
+    fun openFinished(project: Project, session: ClaudeSession) {
+        val tab = SessionHosts.findTab(session.id)
+        val file = tab?.file as? ClaudeSessionVirtualFile
+        if (tab != null && (file == null || SessionTerminals.getInstance().runs(file))) return SessionHosts.focus(tab)
+        if (tab != null) FileEditorManager.getInstance(tab.project).closeFile(tab.file)
+        val target = tab?.project ?: project
+        if (!openManaged(target, session, null)) openResumed(target, session, session.cwd, openAnyway = false)
+    }
+
+    /** Opens the tab of the folder [session] manages, which shows it: a manager has no tab of its own. False when it manages none. */
+    private fun openManaged(project: Project, session: ClaudeSession, cwdOverride: Path?): Boolean {
+        val service = ClaudeSessionsService.getInstance()
+        val planFolder = managedPlanFolder(PlanFiles.getInstance().store.read(), service.folders, session.id)
+        if (planFolder != null) {
+            if (cwdOverride != null) PlanFiles.getInstance().updateManagerCwd(planFolder, cwdOverride)
+            PlanOpener.open(project, planFolder)
+            return true
+        }
+        val reviewFolder = managedReviewFolder(ReviewService.getInstance().reviews, session.id)
+        if (reviewFolder != null) {
+            if (cwdOverride != null) ReviewTabs.getInstance().updateManagerCwd(reviewFolder, cwdOverride)
+            ReviewOpener.open(project, reviewFolder)
+            return true
+        }
+        val canvasFolder = managedCanvasFolder(CanvasService.getInstance().canvases, session.id)
+        if (canvasFolder != null) {
+            if (cwdOverride != null) CanvasTabs.getInstance().updateManagerCwd(canvasFolder, cwdOverride)
+            CanvasOpener.open(project, canvasFolder)
+            return true
+        }
+        val botFolder = managedBotFolder(BotService.getInstance().bots, session.id)
+        if (botFolder != null) {
+            if (cwdOverride != null) BotTabs.getInstance().updateManagerCwd(botFolder, cwdOverride)
+            BotOpener.open(project, botFolder)
+            return true
+        }
+        return false
+    }
+
+    private fun openResumed(project: Project, session: ClaudeSession, cwd: Path, openAnyway: Boolean) {
         val profile = ProfileStore.getInstance().byName(session.profile)
         openTab(
             project,

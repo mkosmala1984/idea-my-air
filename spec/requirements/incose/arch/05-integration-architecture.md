@@ -228,6 +228,7 @@ Every session process gets `CLAUDE_CODE_NO_FLICKER=1` and `CLAUDE_CODE_IDE_SKIP_
 | `my_air_history_restore` | Restore snapshot |
 | `my_air_set_brief` | Set session brief |
 | `my_air_session_start` | Create session |
+| `my_air_session_resume` | Go on with a finished session |
 
 ### 6.3 Registration
 

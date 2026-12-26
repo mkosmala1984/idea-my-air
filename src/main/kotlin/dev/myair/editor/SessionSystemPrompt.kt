@@ -21,6 +21,7 @@ fun appendedSystemPrompt(briefs: Boolean, filing: Boolean): String = listOfNotNu
         "current branch has one, diff, review and target pull requests against that base, not the default branch.",
     "The IDE's MCP server provides My Air tools (details in each tool's description): my_air_sessions_find (search sessions), " +
         "my_air_session_tail (read live status, changed files and latest turns of a session), my_air_session_start (start a new tab only when asked), " +
+        "my_air_session_resume (go on with a finished session, only when asked), " +
         "my_air_folders_get and my_air_folders_apply (apply only after user approval), my_air_history_list and my_air_history_restore (undo).",
     "For projects with plans: call my_air_plan_get (use compact true or plan/status/milestone/task filters for large plans) at the start, " +
         "name the matching task in plan_task" + (if (briefs) " via my_air_set_brief," else ",") +

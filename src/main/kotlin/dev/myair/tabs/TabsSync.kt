@@ -74,9 +74,12 @@ class TabsSync : Disposable {
 
     fun isSelf(ide: IdeTabs) = ide.pid == self
 
+    /** The other IDE that has a tab of [sessionId], or runs it on without one. */
+    fun otherIdeOf(sessionId: String): IdeTabs? = allIdes().firstOrNull { !isSelf(it) && it.tabs.any { tab -> sessionId in tab.sessionIds } }
+
     /** Asks the other IDE whose tab shows [sessionId] to bring it up; false when no other IDE has one. */
     fun focusElsewhere(sessionId: String): Boolean {
-        val ide = allIdes().firstOrNull { !isSelf(it) && it.tabs.any { tab -> sessionId in tab.sessionIds } } ?: return false
+        val ide = otherIdeOf(sessionId) ?: return false
         focusIn(ide, sessionId)
         return true
     }
