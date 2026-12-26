@@ -152,6 +152,22 @@ All tools of this toolset that read or write folders fail with `Cannot read <str
 
 ---
 
+### 3.2a Tool: `my_air_session_resume`
+
+**Purpose:** Go on with a finished Claude Code session, in its own directory and profile, with a new message.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `session` | String | Yes | Session id, as `my_air_sessions_find` returns it |
+| `prompt` | String | Yes | The session's next message |
+
+The response has the `id`, `cwd` and `project` of the session, as `my_air_session_start`'s, and `waitsFor` when the user must first trust the directory in the session's tab.
+
+- Errors: unknown session, a session that is running already (idle ones and background jobs included), one another IDE shows, blank prompt, directory gone, claude not started
+- The tool description tells the agent to resume a session only when the user asked for it; this is not enforced by code
+
+---
+
 ### 3.3 Tool: `my_air_folders_get`
 
 **Purpose:** Read the user's folder tree.
@@ -562,7 +578,7 @@ Approval rules are instructions to the agent in the tool descriptions; no code a
 
 | Operation | Approval the description asks for |
 |-----------|-------------------|
-| `my_air_session_start` | User must ask in conversation |
+| `my_air_session_start`, `my_air_session_resume` | User must ask in conversation |
 | `my_air_folders_apply` | Show table, wait for ok; ask about each delete |
 | `my_air_plan_apply` (delete/move) | User agreed |
 | `my_air_history_restore` | Ask when newer snapshots exist |
@@ -603,7 +619,7 @@ Approval rules are instructions to the agent in the tool descriptions; no code a
 | Tool | FR Coverage | Requirements Doc |
 |------|-------------|------------------|
 | `my_air_sessions_find` | FR-MT-002 | fr/08-mcp-tools.md §FR-MT-002 |
-| `my_air_session_start` | FR-MT-007 | fr/08-mcp-tools.md §FR-MT-007 |
+| `my_air_session_start`, `my_air_session_resume` | FR-MT-007 | fr/08-mcp-tools.md §FR-MT-007 |
 | `my_air_folders_get` | FR-MT-003 | fr/08-mcp-tools.md §FR-MT-003 |
 | `my_air_folders_apply` | FR-MT-003 | fr/08-mcp-tools.md §FR-MT-003 |
 | `my_air_plan_get` | FR-MT-004 | fr/08-mcp-tools.md §FR-MT-004 |
@@ -622,6 +638,7 @@ Approval rules are instructions to the agent in the tool descriptions; no code a
 |------|-----------|----------|
 | `my_air_sessions_find` | Unit tests | Filtering, pagination, sorting |
 | `my_air_session_start` | Unit tests | Merging arguments with a configuration (`SessionStartTest`) |
+| `my_air_session_resume` | Unit tests | Refusals (`SessionResumeTest`) |
 | `my_air_folders_*` | Unit tests | CRUD operations, validation |
 | `my_air_plan_*` | Unit tests | Milestone/task management |
 | `my_air_history_*` | Unit tests | Snapshot listing, restore |

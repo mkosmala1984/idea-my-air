@@ -16,7 +16,9 @@ import dev.myair.claude.TranscriptReplies
 import dev.myair.editor.ClaudeSessionOpener
 import dev.myair.editor.ClaudeSessionVirtualFile
 import dev.myair.editor.SessionTerminals
+import dev.myair.editor.ResumeRefused
 import dev.myair.editor.planPrompt
+import dev.myair.editor.resumeSession
 import dev.myair.editor.PlanStart
 import dev.myair.editor.projectBase
 import dev.myair.folders.ChangeSource
@@ -198,6 +200,26 @@ class FoldersMcpToolset : McpToolset {
             }
         }
         return startedJson(id, cwd, sessionProject)
+    }
+
+    @McpTool
+    @McpDescription(
+        "Resumes a finished Claude Code session in a My Air tab of this IDE: claude goes on with its conversation, in the session's " +
+            "own directory and profile, with prompt as the next message. Resume one only when the user asked for it in this " +
+            "conversation. Refused for an unknown session and for one that is running already (it has a liveStatus in " +
+            "my_air_sessions_find), an idle one included: write to that one instead. Returns the session's id, cwd and project once " +
+            "claude was given the prompt; waitsFor, when present, says what the user must answer in the tab before claude reads it.",
+    )
+    suspend fun my_air_session_resume(
+        @McpDescription("Session id, as returned by my_air_sessions_find.") session: String,
+        @McpDescription("The session's next message. It sees its own conversation, but not this one.") prompt: String,
+    ): String {
+        val resumed = try {
+            resumeSession(currentCoroutineContext().project, session, prompt)
+        } catch (e: ResumeRefused) {
+            throw McpExpectedError(e.message!!)
+        }
+        return resumedJson(session, resumed)
     }
 
     @McpTool

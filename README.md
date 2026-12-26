@@ -41,6 +41,7 @@ A group row shows how many sessions it holds and the most urgent status inside i
 | --- | --- |
 | `my_air_sessions_find` | Find sessions by date, folder, filed/unfiled state and words in the title or project path |
 | `my_air_session_start` | Start a new session in a tab: configuration, model, effort, directory, added directories, a worktree off a named base (maybe on a new branch), a plan task and a folder |
+| `my_air_session_resume` | Go on with a finished session in a tab, in its own directory and profile, with a new message |
 | `my_air_folders_get` | Read the folder structure |
 | `my_air_folders_apply` | Create, rename, move and delete folders, bind and unbind directories, make a folder a plan folder, file sessions — one all-or-nothing write |
 | `my_air_plan_get` | Read the plans of the project a directory belongs to (every plan folder inside its bound folder), with the sessions of each task |

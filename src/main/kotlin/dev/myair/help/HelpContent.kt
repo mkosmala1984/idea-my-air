@@ -604,6 +604,7 @@ val HELP_TOPICS: List<HelpTopic> = listOf(
               <tr><td><code>my_air_sessions_find</code></td><td>Search sessions by date, folder, filed state, and conversation text (FTS5).</td></tr>
               <tr><td><code>my_air_session_tail</code></td><td>Read the most recent messages of a session.</td></tr>
               <tr><td><code>my_air_session_start</code></td><td>Start a new session tab (preset, model, effort, profile, worktree, base, plan task, folder).</td></tr>
+              <tr><td><code>my_air_session_resume</code></td><td>Go on with a finished session in its tab, with a new message.</td></tr>
               <tr><td><code>my_air_folders_get</code> / <code>apply</code></td><td>Read and atomically edit the folder tree and file sessions.</td></tr>
               <tr><td><code>my_air_plan_get</code> / <code>apply</code></td><td>Read and atomically update milestones, tasks, requirements, questions, decisions, and constraints.</td></tr>
               <tr><td><code>my_air_plan_set_manager</code></td><td>Assign a session as a plan's manager.</td></tr>

@@ -10,6 +10,7 @@ The My Air tools offered to agents through the IDE's MCP server. They cover find
   - `my_air_sessions_find(since, until, query, folder, unfiled, offset, limit, include_prompts)`
   - `my_air_session_tail(session, limit)`
   - `my_air_session_start(prompt, dir, model, effort, add_dirs, worktree, base, branch, plan_task, preset, folder, profile)`
+  - `my_air_session_resume(session, prompt)`
   - `my_air_folders_get(include_sessions)`
   - `my_air_folders_apply(changes, full)`
   - `my_air_plan_get(dir, plan, compact, status, milestone, task)`
@@ -61,7 +62,7 @@ The My Air tools offered to agents through the IDE's MCP server. They cover find
   - `fun firstMessage(start, prompt): String`
   - `fun SessionFolders.requireTask(id): Pair<Folder, PlanTask>`
 - `McpJson.kt`, compact JSON (no pretty-print, nulls/empty lists omitted) shapes of the tool results:
-  - `startedJson`, `sessionTailJson`
+  - `startedJson`, `resumedJson`, `sessionTailJson`
   - `SessionPage.toJson` (with `liveStatus`, optional `prompts`)
   - `SessionFolders.treeJson(reviews, canvases, includeSessions)` and `foldersApplyJson`
   - `StructureHistory.toJson`, `PlanFilesStore.historyJson`
@@ -89,6 +90,7 @@ The My Air tools offered to agents through the IDE's MCP server. They cover find
   - requires `base` whenever the result has a worktree;
   - drops the preset's base when `worktree=false`.
 - `my_air_session_start` refuses a `branch` without a worktree, a `folder` with no working or bound directory at or above it, directories that do not exist, an unreadable `presets.json` when a `preset` is named, and a profile not listed (`ProfileStore.byName`; none given: `default`), which it passes to `startNew`.
+- `my_air_session_resume` refuses (`ResumeRefused`) what `resumeRefusal` (`editor/SessionResume.kt`) names: a session that runs anywhere, an idle one and a background job included, an unknown one, one shown by another IDE or by an Air tab; also a blank prompt, a directory that is gone, and a start that failed or was not seen to happen.
 - `requireTask` lists the open tasks when an id is unknown.
 - `planJson` and `plansJson` require a plan folder (`checkNotNull(folder.plan)`). Milestones carry `progress`; tasks are listed with their sessions, newest first, each with its live `status` (null without a process). `manager` is the plan's entry in `plan-managers.json`, null without one. The plan JSON also gives `constraints`, `questions` (`Q<n>` with `resolved`), `decisions` (`D<n>` with `status` `active`/`revoked`), `requirements` (each with its derived `status`) and `review` with its blockers; `my_air_plan_apply` takes the ops of `PlanChanges`, among them `add_question`, `add_requirement` and `add_evidence`. `my_air_plan_get(dir)` also lists plan folders whose `workdir` holds `dir` (`SessionFolders.planFoldersOf`).
 - `managerSetJson` adds a `hint` (set the plan's `workdir`) only when the manager's cwd lies outside the plan's `dirs` and `workdir`.
@@ -102,6 +104,7 @@ The My Air tools offered to agents through the IDE's MCP server. They cover find
   - reads `~/.my-air/presets.json` (`PresetStore.INSTANCE`) when a `preset` is named;
   - for a worktree, runs `git` on `Dispatchers.IO` (`Git.repo`, `createWorktree`), which creates a worktree and possibly a branch, then records the base (`rememberBase`);
   - opens a new session tab in the calling project (`ClaudeSessionOpener.startNew`), and so starts a `claude` process.
+- `my_air_session_resume` opens or focuses the session's tab, or the tab of the folder it manages (`resumeSession`), and so starts a `claude` process that is given the prompt.
 - `my_air_review_apply` stores a changed base as `branch.<branch>.myAirBase` on `Dispatchers.IO` (`storeBase`, refused with its reason), then writes `review.json` (`ReviewService.update`), then calls `ActiveSession.baseStored()`.
 - `my_air_canvas_show` writes `canvas.json` (`CanvasService.update` with `addFrame`) first, so the frame is stored whatever the check says, also an invalid one; then it has a canvas page of this IDE (`CanvasRenderers.validator`) parse the document, waiting at most 5 s off the EDT. Without a page, on the timeout or when the page's tab closes first, the result says `validated: false` with a `note`. `my_air_canvas_apply` writes `canvas.json` through `CanvasService.update` (`CanvasChanges.apply`, all or none). The canvas tools do not know their caller; any session may write to any canvas.
 - `my_air_review_report` refuses a `commit` that is not 7 to 40 lowercase hex characters, then writes `review.json` (`ReviewService.update`).
